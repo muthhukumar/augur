@@ -1,0 +1,175 @@
+package com.muthukumar.augur.core.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * `UsageEvents.Event` types kept by `EventIngestor` (spec: resumed, paused, screen interactive /
+ * non-interactive, keyguard hidden), plus Augur's own [GAP] marker.
+ */
+object UsageEventType {
+    const val ACTIVITY_RESUMED = 1
+    const val ACTIVITY_PAUSED = 2
+    const val SCREEN_INTERACTIVE = 15
+    const val SCREEN_NON_INTERACTIVE = 16
+    const val KEYGUARD_HIDDEN = 18
+
+    /** Not a system type: ingestion found a hole in the log. `ts` = the hole's start. */
+    const val GAP = 1000
+    const val GAP_PKG = "__GAP__"
+
+    val KEPT = setOf(ACTIVITY_RESUMED, ACTIVITY_PAUSED, SCREEN_INTERACTIVE, SCREEN_NON_INTERACTIVE, KEYGUARD_HIDDEN)
+}
+
+enum class LaunchSource { PREDICTION_ROW, DOCK, SEARCH, APP_LIST, WIDGET, NOTIFICATION, OTHER }
+enum class Motion { STILL, WALKING, RUNNING, BICYCLE, VEHICLE, UNKNOWN }
+enum class ShownSurface { ROW, STACK, SEARCH_ZERO }
+enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP }
+enum class ExperimentArm { A, B }
+
+// ------------------------------------------------------------------ raw tables (append-only)
+
+@Entity(indices = [Index("ts"), Index("pkg", "ts")])
+data class UsageEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val pkg: String,
+    val cls: String?,
+    val type: Int,
+    /** = the [ScreenOn.id] of the screen session the event belongs to. */
+    val sessionId: Long,
+)
+
+@Entity(indices = [Index("ts"), Index("screenOnId")])
+data class Launch(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val pkg: String,
+    val shortcutId: String?,
+    val source: LaunchSource,
+    val slot: Int?,
+    val screenOnId: Long,
+    val homeOriginated: Boolean,
+)
+
+/**
+ * One screen session (SCREEN_INTERACTIVE → SCREEN_NON_INTERACTIVE). Its id doubles as
+ * [UsageEvent.sessionId]. `unlockTs` is filled once, when the session's KEYGUARD_HIDDEN arrives;
+ * `homeShownTs` stays null until Augur is the home app (M2).
+ */
+@Entity(indices = [Index("ts")])
+data class ScreenOn(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val unlockTs: Long?,
+    val homeShownTs: Long?,
+    val contextId: Long,
+    val experimentArm: ExperimentArm?,
+)
+
+@Entity(indices = [Index("ts")])
+data class ContextSnapshot(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    /** 0–167, `dayOfWeek(Mon=0) * 24 + hour`, local time zone. */
+    val hourOfWeek: Int,
+    val isWeekend: Boolean,
+    val placeId: Long?,
+    val motion: Motion,
+    val headphones: Boolean,
+    val charging: Boolean,
+    /** `AudioManager.RINGER_MODE_*`. */
+    val ringer: Int,
+    val prevPkg: String?,
+    val modeId: Long?,
+)
+
+@Entity(indices = [Index("screenOnId")])
+data class Shown(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val screenOnId: Long,
+    val surface: ShownSurface,
+    val rank: Int,
+    val pkg: String,
+    val shortcutId: String?,
+    val widgetId: Int?,
+    val score: Float,
+    val rungMask: Int,
+    val modelVersion: Int,
+)
+
+@Entity(indices = [Index("ts")])
+data class Feedback(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val kind: FeedbackKind,
+    val pkg: String?,
+    val widgetId: Int?,
+    val contextId: Long,
+)
+
+@Entity(indices = [Index("pkg", "ts")])
+data class NotificationEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val pkg: String,
+    val isConversation: Boolean,
+    /** SHA-256 of the sender key plus a per-install salt; never the raw key. */
+    val senderKey: String?,
+)
+
+/**
+ * Raw input for `PlaceClusterer`: one Wi-Fi BSSID or one location fix, recorded when the context
+ * sampler reads it. Not in the spec's table list; place clustering ("seen on 2+ separate days")
+ * needs the history and `Place` holds only the result.
+ */
+@Entity(indices = [Index("ts")])
+data class PlaceObservation(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val bssid: String?,
+    val lat: Double?,
+    val lng: Double?,
+    val accuracyM: Float?,
+)
+
+// ------------------------------------------------------------------ derived (rebuildable from raw)
+
+@Entity(primaryKeys = ["pkg"])
+data class AppCount(
+    val pkg: String,
+    val decayedCount: Double,
+    val lastTs: Long,
+)
+
+@Entity(primaryKeys = ["prevPkg", "nextPkg"])
+data class TransitionCount(
+    /** A package, or [UNLOCK] at the start of a screen session. */
+    val prevPkg: String,
+    val nextPkg: String,
+    val count: Double,
+) {
+    companion object { const val UNLOCK = "__UNLOCK__" }
+}
+
+/** Fractional counts are allowed (L2 neighbour hours add 0.5; widget feedback weights later). */
+@Entity(primaryKeys = ["featureKey", "pkg"], indices = [Index("pkg")])
+data class FeatureCount(
+    val featureKey: String,
+    val pkg: String,
+    val count: Double,
+)
+
+// ------------------------------------------------------------------ configuration
+
+@Entity
+data class Place(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String?,
+    val bssids: List<String>,
+    val centroidLat: Double?,
+    val centroidLng: Double?,
+    val radiusM: Float,
+    val visitCount: Int,
+)

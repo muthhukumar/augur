@@ -1,0 +1,73 @@
+package com.muthukumar.augur
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muthukumar.augur.core.design.AugurTheme
+import dagger.hilt.android.AndroidEntryPoint
+
+/** M1: a plain app (not yet a home app) whose only screen is the logger's debug view. */
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+    private val vm: DebugViewModel by viewModels()
+
+    private val runtime = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.onPermissionsResult()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AugurTheme {
+                val permissions by vm.permissions.collectAsStateWithLifecycle()
+                val cursor by vm.cursor.collectAsStateWithLifecycle()
+                val lastResult by vm.lastResult.collectAsStateWithLifecycle()
+                val motion by vm.motionNow.collectAsStateWithLifecycle()
+                val gaps by vm.gaps.collectAsStateWithLifecycle()
+                val places by vm.places.collectAsStateWithLifecycle()
+                val launches by vm.launches.collectAsStateWithLifecycle()
+                val events by vm.events.collectAsStateWithLifecycle()
+                DebugScreen(
+                    permissions = permissions,
+                    cursor = cursor,
+                    lastResult = lastResult,
+                    motionNow = motion,
+                    gaps = gaps,
+                    places = places,
+                    launches = launches,
+                    events = events,
+                    label = vm::label,
+                    onGrantUsage = {
+                        startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:$packageName")),
+                        )
+                    },
+                    onGrantRuntime = {
+                        runtime.launch(
+                            arrayOf(
+                                Manifest.permission.ACTIVITY_RECOGNITION,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onResume()
+    }
+}
