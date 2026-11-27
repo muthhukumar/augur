@@ -8,6 +8,8 @@ import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.Launch
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.Motion
+import com.muthukumar.augur.core.data.NonLaunchPackage
+import com.muthukumar.augur.core.data.RebuildCountsUseCase
 import com.muthukumar.augur.core.data.ScreenOn
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.UsageEvent
@@ -32,6 +34,14 @@ fun interface UsageEventSource {
 /** Packages whose foreground time is not a launch: Augur itself and the current home app. */
 fun interface ExcludedPackages {
     fun get(): Set<String>
+}
+
+/**
+ * True for an installed package that has no launcher activity (System UI, permission dialogs, the
+ * package installer). Its resumes are not launches and don't end the current app's run.
+ */
+fun interface NonLaunchPackages {
+    fun isNonLaunch(pkg: String): Boolean
 }
 
 /** Live context signals the ingestor copies onto screen sessions it reconstructs. */
@@ -71,10 +81,26 @@ class EventIngestor @Inject constructor(
     private val counts: CountUpdater,
     private val clock: Clock,
     private val zone: ZoneId,
+    private val nonLaunch: NonLaunchPackages,
 ) {
     private val mutex = Mutex()
 
+    /**
+     * One-time repair of the M1/M2 log: record the non-launch packages that were logged as
+     * launches, then rebuild the counts without them. The raw `Launch` rows stay.
+     */
+    private suspend fun repairOnce() {
+        if (settings.data.first().launchRepairVersion >= 1) return
+        val log = db.logDao()
+        for (pkg in log.otherLaunchPackages()) {
+            if (nonLaunch.isNonLaunch(pkg)) log.insertNonLaunch(NonLaunchPackage(pkg, clock.millis()))
+        }
+        RebuildCountsUseCase(db, counts)()
+        settings.updateData { it.toBuilder().setLaunchRepairVersion(1).build() }
+    }
+
     suspend fun ingest(): IngestResult = mutex.withLock {
+        repairOnce()
         val now = clock.millis()
         val cursor = settings.data.first().lastIngestedTs
         val from = if (cursor == 0L) now - FIRST_RUN_LOOKBACK_MS else cursor + 1
@@ -103,6 +129,7 @@ class EventIngestor @Inject constructor(
             val clicks = if (events.isEmpty()) emptyList()
             else log.notificationClicks(events.first().ts - NOTIFICATION_MATCH_MS, events.last().ts)
             val homeSeen = ArrayList<Launch>()
+            val nonLaunchMemo = HashMap<String, Boolean>()
             var launches = 0
 
             suspend fun count(launch: Launch) {
@@ -168,7 +195,10 @@ class EventIngestor @Inject constructor(
                 when (e.type) {
                     UsageEventType.SCREEN_NON_INTERACTIVE -> open = false
                     UsageEventType.KEYGUARD_HIDDEN -> log.setUnlockTs(s.id, e.ts)
-                    UsageEventType.ACTIVITY_RESUMED -> {
+                    UsageEventType.ACTIVITY_RESUMED -> if (e.pkg !in excluded && nonLaunchMemo.getOrPut(e.pkg) { nonLaunch.isNonLaunch(e.pkg) }) {
+                        // Transparent: not a launch, and the app underneath is still the last resumed one.
+                        log.insertNonLaunch(NonLaunchPackage(e.pkg, e.ts))
+                    } else {
                         if (e.pkg !in excluded && e.pkg != lastResumed && !fromHome(e)) {
                             val clicked = clicks.any { it.pkg == e.pkg && e.ts - it.ts in 0..NOTIFICATION_MATCH_MS }
                             val source = if (clicked) LaunchSource.NOTIFICATION else LaunchSource.OTHER

@@ -92,6 +92,7 @@ class EventIngestorTest {
         counts = CountUpdater(zone),
         clock = Clock.fixed(Instant.ofEpochMilli(clockAt), zone),
         zone = zone,
+        nonLaunch = { it == SYSTEM_UI },
     )
 
     private fun ev(ts: Long, type: Int, pkg: String = "android") = RawUsageEvent(ts, pkg, null, type).also { log += it }
@@ -140,6 +141,49 @@ class EventIngestorTest {
         assertEquals(events, db.logDao().eventCount())
         assertEquals(launches, db.logDao().launchCount())
         assertEquals(countsBefore, counts())
+    }
+
+    @Test fun nonLaunchPackagesAreTransparent() = runBlocking {
+        // maps → pull the shade (System UI resumes) → back to maps → mail.
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "maps")
+        ev(t0 + 2_000, ACTIVITY_PAUSED, "maps")
+        ev(t0 + 3_000, ACTIVITY_RESUMED, SYSTEM_UI)
+        ev(t0 + 4_000, ACTIVITY_PAUSED, SYSTEM_UI)
+        ev(t0 + 5_000, ACTIVITY_RESUMED, "maps")
+        ev(t0 + 6_000, ACTIVITY_PAUSED, "maps")
+        ev(t0 + 7_000, ACTIVITY_RESUMED, "mail")
+        ev(t0 + 8_000, SCREEN_NON_INTERACTIVE)
+        now = t0 + 5 * min
+        ingestor().ingest()
+
+        val rows = db.logDao().launchesSince(0).first().sortedBy { it.ts }
+        assertEquals(listOf("maps", "mail"), rows.map { it.pkg }) // System UI isn't a launch; maps is one launch
+        assertEquals(listOf(null, "maps"), rows.map { it.prevPkg })
+        assertTrue(db.countDao().allAppCounts().none { it.pkg == SYSTEM_UI })
+        assertEquals(1, db.logDao().nonLaunchCount())
+    }
+
+    @Test fun repairSkipsOldNonLaunchRowsAndRebuildsCounts() = runBlocking {
+        // An M1/M2 log written before the rule: System UI was logged as a launch, between maps and mail.
+        val log = db.logDao()
+        val ctx = log.insertContext(ContextSnapshot(0, t0, HourOfWeek.of(t0, zone), false, null, Motion.STILL, false, false, 2, null, null))
+        val so = log.insertScreenOn(com.muthukumar.augur.core.data.ScreenOn(0, t0, null, null, ctx, null))
+        for ((i, pkg) in listOf("maps", SYSTEM_UI, "mail").withIndex()) {
+            val l = Launch(0, t0 + i * 1_000L, pkg, null, LaunchSource.OTHER, null, so, false)
+            CountUpdater(zone).apply(db.countDao(), l.copy(id = log.insertLaunch(l)), log.context(ctx)!!, log.prevLaunchPkg(so, l.ts, Long.MAX_VALUE))
+        }
+        assertTrue(db.countDao().allAppCounts().any { it.pkg == SYSTEM_UI })
+
+        now = t0 + hour
+        ingestor().ingest() // runs the one-time repair first
+
+        assertEquals(3, log.launchCount()) // raw rows stay
+        assertEquals(listOf("maps", "mail"), log.allLaunches().map { it.pkg })
+        assertTrue(db.countDao().allAppCounts().none { it.pkg == SYSTEM_UI })
+        assertTrue(db.countDao().allTransitions().any { it.prevPkg == "maps" && it.nextPkg == "mail" })
+        assertTrue(db.countDao().allTransitions().none { it.prevPkg == SYSTEM_UI || it.nextPkg == SYSTEM_UI })
+        assertEquals(1, settings.data.first().launchRepairVersion)
     }
 
     @Test fun launchesCarryTheirContextAndPrevApp() = runBlocking {
@@ -280,4 +324,6 @@ class EventIngestorTest {
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("augur-test").toFile()
+
+    private companion object { const val SYSTEM_UI = "com.android.systemui" }
 }

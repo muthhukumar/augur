@@ -58,6 +58,16 @@ class AndroidExcludedPackages @Inject constructor(@ApplicationContext private va
     }
 }
 
+class AndroidNonLaunchPackages @Inject constructor(@ApplicationContext private val context: Context) : NonLaunchPackages {
+    override fun isNonLaunch(pkg: String): Boolean {
+        val installed = runCatching { context.packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0)) }.isSuccess
+        if (!installed) return false // uninstalled since: keep treating its resumes as launches
+        val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        val users = context.getSystemService(android.os.UserManager::class.java).userProfiles
+        return users.none { runCatching { launcherApps.getActivityList(pkg, it) }.getOrDefault(emptyList()).isNotEmpty() }
+    }
+}
+
 /** The 15-minute backstop: ingest, then re-cluster places. No constraints (spec). */
 @HiltWorker
 class IngestWorker @AssistedInject constructor(
@@ -98,6 +108,7 @@ class BootReceiver : BroadcastReceiver() {
 abstract class ContextModule {
     @Binds abstract fun usageSource(impl: AndroidUsageEventSource): UsageEventSource
     @Binds abstract fun excluded(impl: AndroidExcludedPackages): ExcludedPackages
+    @Binds abstract fun nonLaunch(impl: AndroidNonLaunchPackages): NonLaunchPackages
     @Binds abstract fun liveSampler(impl: ContextSampler): LiveSampler
 
     companion object {

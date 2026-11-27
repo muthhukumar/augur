@@ -34,6 +34,8 @@ message AugurSettings {
   repeated RungState rungs = 11;
   // When that replay ran (ReplayResult.runTs).
   int64 last_replay_ts = 12;
+  // 1 = the one-time repair ran: NonLaunchPackage filled from the existing log, counts rebuilt.
+  int32 launch_repair_version = 13;
 }
 
 message RungState {

@@ -96,10 +96,16 @@ data class PhoneRow(val runTs: Long, val label: String, val scope: Scope, val me
 
 /** Reads the raw tables from a plain (exported, decrypted) copy of `augur.db`. */
 object SqliteSource {
+    private fun hasTable(conn: Connection, name: String) = conn.createStatement().use { st ->
+        st.executeQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '$name'").use { it.next() }
+    }
+
     fun read(conn: Connection): ReplayData {
         val launches = ArrayList<RLaunch>()
+        // Same rule as the phone's LogDao.allLaunches: launches of non-launch packages don't count.
+        val skip = if (hasTable(conn, "NonLaunchPackage")) " WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage)" else ""
         conn.createStatement().use { st ->
-            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated FROM Launch").use { r ->
+            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated FROM Launch$skip").use { r ->
                 while (r.next()) launches += RLaunch(r.getLong(1), r.getLong(2), r.getString(3), r.getLong(4), r.getInt(5) != 0)
             }
         }
@@ -118,10 +124,7 @@ object SqliteSource {
     }
 
     fun latestPhoneRun(conn: Connection): List<PhoneRow> {
-        val exists = conn.createStatement().use { st ->
-            st.executeQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ReplayResult'").use { it.next() }
-        }
-        if (!exists) return emptyList()
+        if (!hasTable(conn, "ReplayResult")) return emptyList()
         val out = ArrayList<PhoneRow>()
         conn.createStatement().use { st ->
             st.executeQuery(

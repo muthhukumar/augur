@@ -145,6 +145,12 @@ class ReplayTest {
             assertEquals(data.launches, read.launches)
             assertEquals(data.contexts, read.contexts)
             assertTrue(SqliteSource.latestPhoneRun(c).isEmpty())
+            // Launches of non-launch packages (System UI) are skipped, as on the phone.
+            c.createStatement().use { st ->
+                st.execute("CREATE TABLE NonLaunchPackage (pkg TEXT PRIMARY KEY, firstSeenTs INTEGER)")
+                st.execute("INSERT INTO NonLaunchPackage VALUES ('chat', 0)")
+            }
+            assertEquals(data.launches.filter { it.pkg != "chat" }, SqliteSource.read(c).launches)
         }
     }
 }

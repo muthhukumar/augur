@@ -2,6 +2,7 @@ package com.muthukumar.augur.core.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
@@ -40,6 +41,7 @@ interface LogDao {
     /** Last package resumed in a session (any package, including home). */
     @Query(
         "SELECT pkg FROM UsageEvent WHERE sessionId = :sessionId AND type = ${UsageEventType.ACTIVITY_RESUMED} " +
+            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) " +
             "ORDER BY ts DESC, id DESC LIMIT 1",
     )
     suspend fun lastResumedPkg(sessionId: Long): String?
@@ -54,6 +56,7 @@ interface LogDao {
      */
     @Query(
         "SELECT pkg FROM Launch WHERE screenOnId = :screenOnId AND (ts < :ts OR (ts = :ts AND id < :id)) " +
+            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) " +
             "ORDER BY ts DESC, id DESC LIMIT 1",
     )
     suspend fun prevLaunchPkg(screenOnId: Long, ts: Long, id: Long): String?
@@ -88,8 +91,15 @@ interface LogDao {
     )
     suspend fun nearestContext(ts: Long, withinMs: Long): ContextSnapshot?
 
-    @Query("SELECT * FROM Launch ORDER BY ts, id")
+    /** Every launch, minus those of [NonLaunchPackage]s: what counts and replay read. */
+    @Query("SELECT * FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
     suspend fun allLaunches(): List<Launch>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertNonLaunch(p: NonLaunchPackage)
+
+    @Query("SELECT COUNT(*) FROM NonLaunchPackage") suspend fun nonLaunchCount(): Int
+
+    @Query("SELECT DISTINCT pkg FROM Launch WHERE homeOriginated = 0") suspend fun otherLaunchPackages(): List<String>
 
     @Query("SELECT * FROM ScreenOn")
     suspend fun allScreenOns(): List<ScreenOn>
@@ -108,7 +118,7 @@ interface LogDao {
     suspend fun feedbackSince(fromTs: Long): List<Feedback>
 
     /** The previous launch in a screen session (L1's prev for a ranking made now). */
-    @Query("SELECT pkg FROM Launch WHERE screenOnId = :screenOnId ORDER BY ts DESC, id DESC LIMIT 1")
+    @Query("SELECT pkg FROM Launch WHERE screenOnId = :screenOnId AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts DESC, id DESC LIMIT 1")
     suspend fun lastLaunchPkg(screenOnId: Long): String?
 
     @Query("SELECT COUNT(*) FROM UsageEvent")
@@ -124,9 +134,10 @@ interface LogDao {
             "c.placeId AS placeId, c.motion AS motion, c.headphones AS headphones, c.charging AS charging, " +
             "c.hourOfWeek AS screenOnHourOfWeek, c.ts AS contextTs, " +
             "(SELECT p.pkg FROM Launch p WHERE p.screenOnId = l.screenOnId AND (p.ts < l.ts OR (p.ts = l.ts AND p.id < l.id)) " +
+            "  AND p.pkg NOT IN (SELECT pkg FROM NonLaunchPackage) " +
             "  ORDER BY p.ts DESC, p.id DESC LIMIT 1) AS prevPkg " +
             "FROM Launch l JOIN ScreenOn s ON s.id = l.screenOnId JOIN ContextSnapshot c ON c.id = s.contextId " +
-            "WHERE l.ts >= :fromTs ORDER BY l.ts DESC, l.id DESC",
+            "WHERE l.ts >= :fromTs AND l.pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY l.ts DESC, l.id DESC",
     )
     fun launchesSince(fromTs: Long): Flow<List<LaunchWithContext>>
 
