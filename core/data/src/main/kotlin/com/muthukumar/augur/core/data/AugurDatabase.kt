@@ -7,15 +7,16 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 
 @Database(
-    version = 2,
+    version = 3,
     exportSchema = true,
     // v2 (M2): AppMeta and WidgetSlot. Adding tables is automatic; the M1 log is kept.
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    // v3 (M3): ReplayResult.
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
     entities = [
         UsageEvent::class, Launch::class, ScreenOn::class, ContextSnapshot::class, Shown::class,
         Feedback::class, NotificationEvent::class, PlaceObservation::class,
         AppCount::class, TransitionCount::class, FeatureCount::class,
-        Place::class, AppMeta::class, WidgetSlot::class,
+        Place::class, AppMeta::class, WidgetSlot::class, ReplayResult::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -24,6 +25,7 @@ abstract class AugurDatabase : RoomDatabase() {
     abstract fun countDao(): CountDao
     abstract fun placeDao(): PlaceDao
     abstract fun homeDao(): HomeDao
+    abstract fun evalDao(): EvalDao
 
     companion object { const val NAME = "augur.db" }
 }

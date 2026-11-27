@@ -36,6 +36,7 @@ protobuf {
 }
 
 dependencies {
+    api(project(":engine"))
     api(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

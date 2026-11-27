@@ -28,6 +28,22 @@ message AugurSettings {
   // Current onboarding step (1–6; 0 = not started). Shared by both entry points, because granting
   // the home role brings HomeActivity to the front mid-onboarding.
   int32 onboarding_step = 10;
+
+  // M3. FlagController's latest decision, one entry per decided rung (L0–L2; L3/L4 join in M5),
+  // written by the replay job. Empty until the first replay: then only L0 is on.
+  repeated RungState rungs = 11;
+  // When that replay ran (ReplayResult.runTs).
+  int64 last_replay_ts = 12;
+}
+
+message RungState {
+  string rung = 1;        // "L0", "L1", ...
+  bool on = 2;
+  string reason = 3;      // why, shown in Settings → Intelligence
+  double weight = 4;      // live blend weight
+  // Manual override from Settings: 0 = automatic, 1 = forced on, 2 = forced off. Logged on change.
+  int32 override = 5;
+  int64 override_ts = 6;
 }
 
 message FocusDay {

@@ -23,6 +23,7 @@ object DataModule {
     @Provides fun countDao(db: AugurDatabase): CountDao = db.countDao()
     @Provides fun placeDao(db: AugurDatabase): PlaceDao = db.placeDao()
     @Provides fun homeDao(db: AugurDatabase): HomeDao = db.homeDao()
+    @Provides fun evalDao(db: AugurDatabase): EvalDao = db.evalDao()
 
     @Provides @Singleton
     fun settings(@ApplicationContext context: Context): SettingsStore =

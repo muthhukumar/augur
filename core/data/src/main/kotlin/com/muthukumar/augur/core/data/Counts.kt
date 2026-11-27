@@ -1,6 +1,8 @@
 package com.muthukumar.augur.core.data
 
 import androidx.room.withTransaction
+import com.muthukumar.augur.engine.Features
+import com.muthukumar.augur.engine.LaunchFeatures
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.pow
@@ -28,24 +30,22 @@ class CountUpdater(private val zone: ZoneId, private val halfLifeMs: Long = DEFA
         for ((key, delta) in features(launch.ts, ctx, prevPkg)) dao.addFeature(key, pkg, delta)
     }
 
-    fun features(ts: Long, ctx: ContextSnapshot, prevPkg: String?): List<Pair<String, Double>> {
-        val how = HourOfWeek.of(ts, zone)
-        return listOf(
-            "n" to 1.0,
-            "how:$how" to 1.0,
-            "how:${(how + 167) % 168}" to 0.5,
-            "how:${(how + 1) % 168}" to 0.5,
-            "weekend:${if (HourOfWeek.isWeekend(ts, zone)) 1 else 0}" to 1.0,
-            "place:${ctx.placeId ?: "none"}" to 1.0,
-            "motion:${ctx.motion.name}" to 1.0,
-            "headphones:${if (ctx.headphones) 1 else 0}" to 1.0,
-            "charging:${if (ctx.charging) 1 else 0}" to 1.0,
-            "prev:${prevPkg ?: TransitionCount.UNLOCK}" to 1.0,
+    /** The same keys the in-memory engine counts and replay use (`:engine` `Features`). */
+    fun features(ts: Long, ctx: ContextSnapshot, prevPkg: String?): List<Pair<String, Double>> =
+        Features.forLaunch(
+            LaunchFeatures(
+                hourOfWeek = HourOfWeek.of(ts, zone),
+                isWeekend = HourOfWeek.isWeekend(ts, zone),
+                placeId = ctx.placeId,
+                motion = ctx.motion.name,
+                headphones = ctx.headphones,
+                charging = ctx.charging,
+                prevPkg = prevPkg,
+            ),
         )
-    }
 
     companion object {
-        const val DEFAULT_HALF_LIFE_MS = 7L * 24 * 60 * 60 * 1000
+        const val DEFAULT_HALF_LIFE_MS = com.muthukumar.augur.engine.Counts.DEFAULT_HALF_LIFE_MS
     }
 }
 

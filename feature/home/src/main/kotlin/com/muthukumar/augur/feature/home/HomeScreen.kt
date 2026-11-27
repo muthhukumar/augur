@@ -461,9 +461,9 @@ private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () 
             Text("Rungs on", style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.width(84.dp))
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("L0", "L1", "L2", "L3", "L4").forEach { RungChip(it, on = false) }
+                    listOf("L0", "L1", "L2", "L3", "L4").forEach { RungChip(it, on = i != null && it in i.rungsOn) }
                 }
-                Text("Predictions are off until Augur has enough history.", style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary, modifier = Modifier.padding(top = 4.dp))
+                Text(if (i == null || i.rungsOn.size <= 1) "Context rungs switch on once replay shows they help." else "Switched on by the weekly replay.", style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary, modifier = Modifier.padding(top = 4.dp))
             }
         }
         Box(Modifier.padding(top = 12.dp, bottom = 4.dp).fillMaxWidth().height(1.dp).background(c.line))
