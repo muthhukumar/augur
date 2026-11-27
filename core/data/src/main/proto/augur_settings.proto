@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+option java_package = "com.muthukumar.augur.core.data.settings";
+option java_multiple_files = true;
+
+// Jetpack DataStore (Proto). M1 holds ingestion and motion state; flags, thresholds, user tags and
+// experiment state join it in later milestones.
+message AugurSettings {
+  // Query cursor for UsageStatsManager.queryEvents. Advanced only after the insert commits.
+  int64 last_ingested_ts = 1;
+  // Latest Activity Recognition transition (never polled). Name of a Motion enum value.
+  string motion = 2;
+  int64 motion_since_ts = 3;
+  // The motion before `motion`, so a screen session that started before the latest transition
+  // still gets the motion it happened in.
+  string previous_motion = 4;
+}
