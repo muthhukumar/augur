@@ -11,14 +11,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
+import com.muthukumar.augur.core.data.SettingsStore
+import com.muthukumar.augur.feature.onboarding.OnboardingFlow
+import com.muthukumar.augur.feature.onboarding.OnboardingViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import javax.inject.Inject
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.design.AugurTheme
 import dagger.hilt.android.AndroidEntryPoint
 
-/** M1: a plain app (not yet a home app) whose only screen is the logger's debug view. */
+/**
+ * The launcher-icon entry. Before onboarding it runs onboarding (then hands over to home); after,
+ * and when home's context sheet opens "Logger", it shows the M1 logger's debug screen.
+ */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val vm: DebugViewModel by viewModels()
+    private val onboarding: OnboardingViewModel by viewModels()
+    @Inject lateinit var settings: SettingsStore
 
     private val runtime = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         vm.onPermissionsResult()
@@ -27,8 +40,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val onboarded = settings.data.map { it.onboarded }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         setContent {
             AugurTheme {
+                val done by onboarded.collectAsStateWithLifecycle()
+                when (done) {
+                    null -> {}
+                    false -> OnboardingFlow(onboarding, onDone = {
+                        startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        finish()
+                    })
+                    true -> Logger()
+                }
+            }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun Logger() {
                 val permissions by vm.permissions.collectAsStateWithLifecycle()
                 val cursor by vm.cursor.collectAsStateWithLifecycle()
                 val lastResult by vm.lastResult.collectAsStateWithLifecycle()
@@ -62,12 +91,12 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 )
-            }
-        }
     }
 
     override fun onResume() {
         super.onResume()
         vm.onResume()
     }
+
+    companion object { const val EXTRA_LOGGER = "logger" }
 }

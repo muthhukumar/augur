@@ -19,6 +19,14 @@ object UsageEventType {
     const val GAP = 1000
     const val GAP_PKG = "__GAP__"
 
+    /**
+     * Not a system type: the notification listener saw this package's notification removed with
+     * `REASON_CLICK`. Written as it happens (sessionId 0); ingestion uses it to attribute the next
+     * resume of that package within 3 s as a `NOTIFICATION` launch. Augur's own markers are >= 1000.
+     */
+    const val NOTIFICATION_CLICK = 1001
+    const val FIRST_MARKER = 1000
+
     val KEPT = setOf(ACTIVITY_RESUMED, ACTIVITY_PAUSED, SCREEN_INTERACTIVE, SCREEN_NON_INTERACTIVE, KEYGUARD_HIDDEN)
 }
 
@@ -172,4 +180,27 @@ data class Place(
     val centroidLng: Double?,
     val radiusM: Float,
     val visitCount: Int,
+)
+
+// ------------------------------------------------------------------ user choices (M2)
+
+/** Per-app user choices: dock slot (0–4), focus tag, places where the app is never suggested. */
+@Entity(primaryKeys = ["pkg"])
+data class AppMeta(
+    val pkg: String,
+    val label: String,
+    val installedTs: Long,
+    val pinnedSlot: Int?,
+    val focusTagged: Boolean,
+    val excludedPlaces: List<Long>,
+)
+
+/** One widget in the home stack, in [order]. [pinnedUntil] overrides ranking until then. */
+@Entity(primaryKeys = ["appWidgetId"])
+data class WidgetSlot(
+    val appWidgetId: Int,
+    /** Flattened `ComponentName` of the provider. */
+    val provider: String,
+    val order: Int,
+    val pinnedUntil: Long?,
 )

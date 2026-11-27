@@ -77,6 +77,8 @@ dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:data"))
     implementation(project(":core:context"))
+    implementation(project(":feature:home"))
+    implementation(project(":feature:onboarding"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.work)

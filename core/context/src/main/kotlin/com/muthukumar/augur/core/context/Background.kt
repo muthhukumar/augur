@@ -45,12 +45,16 @@ class AndroidUsageEventSource @Inject constructor(@ApplicationContext private va
 }
 
 class AndroidExcludedPackages @Inject constructor(@ApplicationContext private val context: Context) : ExcludedPackages {
+    /**
+     * Augur and every installed home app: a launcher coming to the front (including the old one
+     * while the home role changes hands) is never an app launch.
+     */
     override fun get(): Set<String> {
-        val home = context.packageManager
-            .resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
-            ?.activityInfo?.packageName
-            ?.takeUnless { it == "android" } // the chooser, when no default home is set
-        return setOfNotNull(context.packageName, home)
+        val homes = context.packageManager
+            .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.ResolveInfoFlags.of(0))
+            .map { it.activityInfo.packageName }
+            .filter { it != "android" } // the chooser
+        return homes.toSet() + context.packageName
     }
 }
 

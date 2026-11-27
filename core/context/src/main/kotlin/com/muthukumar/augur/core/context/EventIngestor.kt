@@ -49,9 +49,17 @@ data class IngestResult(val inserted: Int, val launches: Int, val gap: Boolean, 
  * transaction, so a repeated run, or a DataStore cursor that lags a committed insert, inserts
  * nothing twice. Launches and their L0–L2 count updates are written in the same transaction.
  *
- * Launches (M1, before Augur is the home app): an `ACTIVITY_RESUMED` of a package other than the
- * excluded ones, when the previously resumed package in the session was a different one. All are
- * `source = OTHER`, `homeOriginated = false`.
+ * Launches:
+ * - Home-originated (M2): Augur writes the `Launch` row itself before starting the app
+ *   ([LaunchRecorder]). Ingestion counts it in time order with the others, and the app's own
+ *   `ACTIVITY_RESUMED` within [HOME_MATCH_MS] is not counted again.
+ * - Everything else: an `ACTIVITY_RESUMED` of a package other than the excluded ones, when the
+ *   previously resumed package in the session was a different one. `NOTIFICATION` if the
+ *   listener saw that package's notification clicked within [NOTIFICATION_MATCH_MS] before,
+ *   otherwise `OTHER`. `homeOriginated = false`.
+ *
+ * Counts for every launch are applied in `(ts, id)` order, with `prev` read the same way
+ * `RebuildCountsUseCase` reads it, so rebuilt counts equal live counts.
  */
 @Singleton
 class EventIngestor @Inject constructor(
@@ -78,23 +86,49 @@ class EventIngestor @Inject constructor(
         val stored = settings.data.first()
 
         var result = IngestResult(0, 0, false, cursor)
+        var countedHomeId = stored.lastCountedHomeLaunchId
         db.withTransaction {
             val log = db.logDao()
             val newest = log.maxEventTs()
             val events = if (newest == null) raw else raw.filter { it.ts > newest }
-            if (events.isEmpty()) return@withTransaction
+            val pendingHome = ArrayDeque(log.homeLaunchesAfter(stored.lastCountedHomeLaunchId))
+            if (events.isEmpty() && pendingHome.isEmpty()) return@withTransaction
 
             // Session state, rebuilt from the log itself rather than from DataStore.
             var session = log.latestScreenOn()
             var open = session != null && log.lastScreenEventType(session.id) != UsageEventType.SCREEN_NON_INTERACTIVE
             var lastResumed = session?.let { log.lastResumedPkg(it.id) }
-            var lastLaunch = session?.let { log.lastLaunchPkg(it.id) }
             var ctx = session?.let { log.context(it.contextId) }
+            val contexts = HashMap<Long, com.muthukumar.augur.core.data.ContextSnapshot?>()
+            val clicks = if (events.isEmpty()) emptyList()
+            else log.notificationClicks(events.first().ts - NOTIFICATION_MATCH_MS, events.last().ts)
+            val homeSeen = ArrayList<Launch>()
+            var launches = 0
 
-            val first = events.first()
-            val gap = cursor > 0 && first.ts - cursor > GAP_MS && (
-                (!open && first.type != UsageEventType.SCREEN_INTERACTIVE) ||
-                    (open && first.type == UsageEventType.SCREEN_INTERACTIVE)
+            suspend fun count(launch: Launch) {
+                val c = if (launch.screenOnId == session?.id) ctx
+                else contexts.getOrPut(launch.screenOnId) {
+                    log.screenOn(launch.screenOnId)?.let { log.context(it.contextId) }
+                }
+                if (c != null) {
+                    counts.apply(db.countDao(), launch, c, log.prevLaunchPkg(launch.screenOnId, launch.ts, launch.id))
+                }
+                launches++
+            }
+
+            // Home launches up to [ts] are counted at their place in time.
+            suspend fun drainHome(ts: Long) {
+                while (pendingHome.isNotEmpty() && pendingHome.first().ts <= ts) {
+                    val h = pendingHome.removeFirst()
+                    count(h)
+                    homeSeen += h
+                    countedHomeId = maxOf(countedHomeId, h.id)
+                }
+            }
+
+            val gap = events.isNotEmpty() && cursor > 0 && events.first().ts - cursor > GAP_MS && (
+                (!open && events.first().type != UsageEventType.SCREEN_INTERACTIVE) ||
+                    (open && events.first().type == UsageEventType.SCREEN_INTERACTIVE)
                 )
             if (gap) {
                 log.insertEvent(UsageEvent(0, cursor, UsageEventType.GAP_PKG, null, UsageEventType.GAP, session?.id ?: 0))
@@ -108,12 +142,22 @@ class EventIngestor @Inject constructor(
                 ctx = snapshot.copy(id = contextId)
                 open = true
                 lastResumed = null
-                lastLaunch = null
+            }
+
+            // A resume that Augur's own launch caused: same package, within the match window.
+            suspend fun fromHome(e: RawUsageEvent): Boolean {
+                val i = homeSeen.indexOfLast { it.pkg == e.pkg && e.ts - it.ts in 0..HOME_MATCH_MS }
+                if (i >= 0) {
+                    homeSeen.removeAt(i)
+                    return true
+                }
+                // Counted by an earlier run whose events stopped before this resume.
+                return log.countedHomeLaunches(e.pkg, e.ts - HOME_MATCH_MS, e.ts, stored.lastCountedHomeLaunchId) > 0
             }
 
             val rows = ArrayList<UsageEvent>(events.size)
-            var launches = 0
             for (e in events) {
+                drainHome(e.ts)
                 when (e.type) {
                     UsageEventType.SCREEN_INTERACTIVE -> openSession(e.ts)
                     UsageEventType.SCREEN_NON_INTERACTIVE -> if (session == null) openSession(e.ts)
@@ -125,27 +169,28 @@ class EventIngestor @Inject constructor(
                     UsageEventType.SCREEN_NON_INTERACTIVE -> open = false
                     UsageEventType.KEYGUARD_HIDDEN -> log.setUnlockTs(s.id, e.ts)
                     UsageEventType.ACTIVITY_RESUMED -> {
-                        if (e.pkg !in excluded && e.pkg != lastResumed) {
-                            val launch = Launch(0, e.ts, e.pkg, null, LaunchSource.OTHER, null, s.id, false)
-                            val id = log.insertLaunch(launch)
-                            counts.apply(db.countDao(), launch.copy(id = id), ctx!!, lastLaunch)
-                            lastLaunch = e.pkg
-                            launches++
+                        if (e.pkg !in excluded && e.pkg != lastResumed && !fromHome(e)) {
+                            val clicked = clicks.any { it.pkg == e.pkg && e.ts - it.ts in 0..NOTIFICATION_MATCH_MS }
+                            val source = if (clicked) LaunchSource.NOTIFICATION else LaunchSource.OTHER
+                            val launch = Launch(0, e.ts, e.pkg, null, source, null, s.id, false)
+                            count(launch.copy(id = log.insertLaunch(launch)))
                         }
                         lastResumed = e.pkg
                     }
                 }
             }
+            drainHome(Long.MAX_VALUE)
             log.insertEvents(rows)
-            result = IngestResult(rows.size, launches, gap, maxOf(cursor, events.last().ts))
+            result = IngestResult(rows.size, launches, gap, maxOf(cursor, events.lastOrNull()?.ts ?: cursor))
         }
-        // Advance the cursor only after the commit.
-        if (result.cursor != cursor) {
-            settings.updateData { it.toBuilder().setLastIngestedTs(result.cursor).build() }
+        // Advance the cursors only after the commit.
+        if (result.cursor != cursor || countedHomeId != stored.lastCountedHomeLaunchId) {
+            settings.updateData {
+                it.toBuilder().setLastIngestedTs(result.cursor).setLastCountedHomeLaunchId(countedHomeId).build()
+            }
         }
         result
     }
-
     /**
      * Context for a screen session found in the log. Time fields come from the session start;
      * motion from the stored transitions; place, headphones, charging and ringer from the nearest
@@ -172,6 +217,10 @@ class EventIngestor @Inject constructor(
         const val FIRST_RUN_LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
         const val LIVE_SAMPLE_WINDOW_MS = 15 * 60 * 1000L
         const val RINGER_UNKNOWN = -1
+        /** A resume this soon after Augur launched the same package is that launch, not a new one. */
+        const val HOME_MATCH_MS = 10_000L
+        /** Spec: a notification clicked within 3 s before the resume makes it a NOTIFICATION launch. */
+        const val NOTIFICATION_MATCH_MS = 3_000L
 
         fun motionAt(ts: Long, s: AugurSettings): Motion {
             val current = s.motion.toMotion()
