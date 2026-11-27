@@ -75,6 +75,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Shares the decrypted database export through the share sheet (spec: Settings → Data). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.export"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/export_paths" />
+        </provider>
+
         <!-- WorkManager is initialised on demand with the Hilt worker factory (AugurApp). -->
         <provider
             android:name="androidx.startup.InitializationProvider"

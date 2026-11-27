@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 val places by vm.places.collectAsStateWithLifecycle()
                 val launches by vm.launches.collectAsStateWithLifecycle()
                 val events by vm.events.collectAsStateWithLifecycle()
+                val engine by vm.engine.collectAsStateWithLifecycle()
                 DebugScreen(
                     permissions = permissions,
                     cursor = cursor,
@@ -75,7 +76,11 @@ class MainActivity : ComponentActivity() {
                     places = places,
                     launches = launches,
                     events = events,
+                    engine = engine,
                     label = vm::label,
+                    placeName = vm::placeName,
+                    onRunReplay = vm::runReplay,
+                    onExport = { vm.export(::share) },
                     onGrantUsage = {
                         startActivity(
                             Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:$packageName")),
@@ -91,6 +96,15 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 )
+    }
+
+    private fun share(file: java.io.File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.export", file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("application/vnd.sqlite3")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, "Export augur.db"))
     }
 
     override fun onResume() {

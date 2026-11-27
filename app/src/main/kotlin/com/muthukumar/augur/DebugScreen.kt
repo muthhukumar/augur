@@ -36,6 +36,7 @@ import com.muthukumar.augur.core.design.Augur
 import com.muthukumar.augur.core.design.AugurRadius
 import com.muthukumar.augur.core.design.AugurSize
 import com.muthukumar.augur.core.design.AugurSpace
+import com.muthukumar.augur.engine.render
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -55,7 +56,11 @@ fun DebugScreen(
     places: List<Place>,
     launches: List<LaunchWithContext>,
     events: List<UsageEvent>,
+    engine: EngineUi,
     label: (String) -> String,
+    placeName: (Long) -> String?,
+    onRunReplay: () -> Unit,
+    onExport: () -> Unit,
     onGrantUsage: () -> Unit,
     onGrantRuntime: () -> Unit,
 ) {
@@ -97,6 +102,9 @@ fun DebugScreen(
                 KeyValue("Places", if (places.isEmpty()) "none yet" else places.joinToString { "#${it.id} (${it.visitCount} visits)" })
             }
         }
+
+        item { Overline("Engine") }
+        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport) }
 
         if (gaps.isNotEmpty()) {
             item {
@@ -179,6 +187,83 @@ private fun LaunchRow(l: LaunchWithContext, label: (String) -> String, zone: Zon
         }
         Text(ctx.joinToString(" · "), style = t.footnote, color = c.textSecondary)
         Text("${l.source.name.lowercase()} · screen-on #${l.screenOnId}", style = t.caption, color = c.textTertiary)
+    }
+}
+
+/** M3: rung flags and reasons, the latest replay, and the row the ranker would build right now. */
+@Composable
+private fun EnginePanel(
+    e: EngineUi,
+    label: (String) -> String,
+    placeName: (Long) -> String?,
+    zone: ZoneId,
+    onRunReplay: () -> Unit,
+    onExport: () -> Unit,
+) {
+    val c = Augur.colors
+    val t = Augur.type
+    Column(verticalArrangement = Arrangement.spacedBy(AugurSpace.space2)) {
+        Group {
+            KeyValue("Last replay", if (e.lastReplayTs == 0L) "never" else Instant.ofEpochMilli(e.lastReplayTs).atZone(zone).format(DAY))
+            if (e.rungs.isEmpty()) KeyValue("Rungs", "L0 on (no replay yet)")
+            e.rungs.forEach { r ->
+                Column(Modifier.padding(vertical = AugurSpace.space1)) {
+                    Text("${r.rung} ${if (r.on) "on" else "off"}" + if (r.on) " · w %.2f".format(r.weight) else "", style = t.bodyStrong, color = if (r.on) c.text else c.textSecondary)
+                    Text(r.reason, style = t.footnote, color = c.textSecondary)
+                }
+            }
+            e.status?.let { KeyValue("Status", it) }
+            Row(Modifier.fillMaxWidth()) {
+                ActionText("Run replay now", onRunReplay, Modifier.weight(1f))
+                ActionText("Export database", onExport, Modifier.weight(1f))
+            }
+        }
+        if (e.results.isNotEmpty()) {
+            Group {
+                val w = e.results.first()
+                Text(
+                    "Held-out ${Instant.ofEpochMilli(w.windowStart).atZone(zone).format(DAY)} → ${Instant.ofEpochMilli(w.windowEnd).atZone(zone).format(DAY)}",
+                    style = t.footnote, color = c.textSecondary, modifier = Modifier.padding(vertical = AugurSpace.space2),
+                )
+                for (scope in listOf("HOME", "ALL")) {
+                    Text(if (scope == "HOME") "Home-originated launches" else "All launches", style = t.caption, color = c.textTertiary)
+                    e.results.filter { it.scope == scope }.forEach { r ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(r.rung, style = t.footnote, color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("%5.1f  %5.1f  %.3f  %d".format(r.top1, r.top4, r.mrr, r.nEvents), style = t.mono, color = c.textSecondary)
+                        }
+                    }
+                }
+                Text("top-1 %  top-4 %  MRR  n", style = t.caption, color = c.textTertiary, modifier = Modifier.padding(bottom = AugurSpace.space2))
+            }
+        }
+        e.live?.let { live ->
+            Group {
+                val ctx = live.ctx
+                Text(
+                    "Now: ${DOW[ctx.hourOfWeek / 24]} ${ctx.hourOfWeek % 24}h · " + (ctx.placeId?.let { "place #$it" } ?: "no place") +
+                        " · ${ctx.motion.lowercase()} · after " + (ctx.prevPkg?.let(label) ?: "unlock"),
+                    style = t.footnote, color = c.textSecondary, modifier = Modifier.padding(vertical = AugurSpace.space2),
+                )
+                Text(
+                    "Row: " + live.row.slots.joinToString("  ·  ") { it?.let { r -> label(r.cand.pkg) } ?: "—" },
+                    style = t.bodyStrong, color = c.text,
+                )
+                live.ranked.take(8).forEachIndexed { i, r ->
+                    Column(Modifier.padding(vertical = AugurSpace.space1)) {
+                        Text("${i + 1}. ${label(r.cand.pkg)}  p=%.3f".format(r.p), style = t.body, color = c.text)
+                        r.reason?.let { Text(it.render(label, placeName), style = t.footnote, color = c.textSecondary) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionText(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.heightIn(min = AugurSize.touchMin).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = Augur.type.bodyStrong, color = Augur.colors.accent)
     }
 }
 

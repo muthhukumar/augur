@@ -82,6 +82,8 @@ data class ContextInfo(
     val hourDetail: String,
     val motion: String,
     val motionDetail: String,
+    /** Rungs FlagController (or an override) has on; L0 until the first replay. */
+    val rungsOn: Set<String> = setOf("L0"),
 )
 
 @HiltViewModel
@@ -291,6 +293,7 @@ class HomeViewModel @Inject constructor(
             hourDetail = "Hour ${how + 1} of 168",
             motion = (ctx?.motion?.name ?: "UNKNOWN").lowercase().replaceFirstChar { it.uppercase() },
             motionDetail = motionSince,
+            rungsOn = com.muthukumar.augur.core.context.EngineFlags.of(s).enabled.map { it.name }.toSet(),
         )
     }
 

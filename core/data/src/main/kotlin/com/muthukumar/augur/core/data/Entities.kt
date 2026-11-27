@@ -204,3 +204,24 @@ data class WidgetSlot(
     val order: Int,
     val pinnedUntil: Long?,
 )
+
+// ------------------------------------------------------------------ evaluation (M3)
+
+/**
+ * One configuration's result from one replay run. [rung] is the configuration's label ("L0+L1",
+ * "RECENT", "TUNED L0+L1 (1.00/0.75)"). [scope] is `HOME` (the spec's home-originated launches,
+ * which decide the flags) or `ALL` (every launch, informational).
+ */
+@Entity(indices = [Index("runTs")])
+data class ReplayResult(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val runTs: Long,
+    val rung: String,
+    val scope: String,
+    val top1: Double,
+    val top4: Double,
+    val mrr: Double,
+    val nEvents: Int,
+    val windowStart: Long,
+    val windowEnd: Long,
+)

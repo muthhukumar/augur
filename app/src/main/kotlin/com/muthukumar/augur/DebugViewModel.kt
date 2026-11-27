@@ -7,6 +7,15 @@ import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.EventIngestor
+import com.muthukumar.augur.core.context.LivePrediction
+import com.muthukumar.augur.core.context.LiveRanking
+import com.muthukumar.augur.core.context.ReplayRunner
+import com.muthukumar.augur.core.data.DatabaseExporter
+import com.muthukumar.augur.core.data.EvalDao
+import com.muthukumar.augur.core.data.ReplayResult
+import com.muthukumar.augur.core.data.settings.RungState
+import kotlinx.coroutines.flow.combine
+import java.io.File
 import com.muthukumar.augur.core.context.MotionTracker
 import com.muthukumar.augur.core.context.PlaceRepository
 import com.muthukumar.augur.core.data.LaunchWithContext
@@ -30,6 +39,15 @@ import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
+/** The M3 engine panel: flags, the latest replay, and what the row would show right now. */
+data class EngineUi(
+    val status: String? = null,
+    val lastReplayTs: Long = 0,
+    val rungs: List<RungState> = emptyList(),
+    val results: List<ReplayResult> = emptyList(),
+    val live: LiveRanking? = null,
+)
+
 data class Permissions(val usageAccess: Boolean, val activityRecognition: Boolean, val preciseLocation: Boolean)
 
 /** State for the M1 debug screen: today's launches with their context, raw events, gaps. */
@@ -40,6 +58,10 @@ class DebugViewModel @Inject constructor(
     private val ingestor: EventIngestor,
     private val placeRepository: PlaceRepository,
     private val motion: MotionTracker,
+    private val replay: ReplayRunner,
+    private val livePrediction: LivePrediction,
+    private val exporter: DatabaseExporter,
+    evalDao: EvalDao,
     log: LogDao,
     placeDao: PlaceDao,
     settings: SettingsStore,
@@ -64,6 +86,40 @@ class DebugViewModel @Inject constructor(
 
     private val zoneId = zone
 
+    private val engineStatus = MutableStateFlow<String?>(null)
+    private val live = MutableStateFlow<LiveRanking?>(null)
+    val engine: StateFlow<EngineUi> = combine(engineStatus, settings.data, evalDao.latestRun(), live) { status, s, rows, l ->
+        EngineUi(status, s.lastReplayTs, s.rungsList, rows, l)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, EngineUi())
+
+    fun runReplay() {
+        viewModelScope.launch {
+            engineStatus.value = "Running replay…"
+            val start = System.nanoTime()
+            engineStatus.value = runCatching { replay.run() }.fold(
+                { "Replay done in ${(System.nanoTime() - start) / 1_000_000} ms" },
+                { "Replay failed: ${it.message}" },
+            )
+            refreshLive()
+        }
+    }
+
+    fun export(onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            engineStatus.value = "Exporting…"
+            runCatching { exporter.export() }.fold(
+                { engineStatus.value = "Exported ${it.length() / 1024} KB"; onReady(it) },
+                { engineStatus.value = "Export failed: ${it.message}" },
+            )
+        }
+    }
+
+    private suspend fun refreshLive() {
+        live.value = runCatching { livePrediction.now() }.getOrNull()
+    }
+
+    fun placeName(id: Long): String? = places.value.firstOrNull { it.id == id }?.name
+
     /** Spec trigger: the launcher's onResume. In M1 that is this screen's onResume. */
     fun onResume() {
         _permissions.value = permissions()
@@ -72,6 +128,7 @@ class DebugViewModel @Inject constructor(
         viewModelScope.launch {
             val r = runCatching { ingestor.ingest() }
             placeRepository.recluster()
+            refreshLive()
             _lastResult.update {
                 r.fold(
                     { "+${it.inserted} events, +${it.launches} launches" + if (it.gap) " · GAP" else "" },

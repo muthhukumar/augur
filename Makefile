@@ -3,7 +3,7 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else echo "$${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"; fi)
 export JAVA_HOME
 
-.PHONY: check emu install apk release publish releases test androidtest
+.PHONY: check emu install apk release publish releases test androidtest replay
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "JAVA_HOME=$(JAVA_HOME)"
@@ -23,8 +23,11 @@ apk:              ## Debug APK
 release:          ## Signed release APK (bumps version.properties)
 	./gradlew :app:assembleRelease
 
-test:             ## JVM + Robolectric tests (data layer, ingestion, place clustering)
-	./gradlew testDebugUnitTest -PnoBump
+test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
+	./gradlew :engine:test :eval:test testDebugUnitTest -PnoBump
+
+replay:           ## Replay CLI on an exported database: make replay DB=augur.db [HOLDOUT=7d] [ZONE=Asia/Kolkata]
+	./gradlew :eval:run -q --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(ZONE), --zone $(ZONE))"
 
 androidtest:      ## Instrumented tests on the emulator (SQLCipher encryption)
 	./gradlew :core:data:connectedDebugAndroidTest -PnoBump

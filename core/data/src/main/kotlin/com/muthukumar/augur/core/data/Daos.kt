@@ -97,6 +97,20 @@ interface LogDao {
     @Query("SELECT * FROM ContextSnapshot")
     suspend fun allContexts(): List<ContextSnapshot>
 
+    /** Replay input: every screen session's context. */
+    @Query(
+        "SELECT s.id AS screenOnId, c.placeId AS placeId, c.motion AS motion, c.headphones AS headphones, " +
+            "c.charging AS charging FROM ScreenOn s JOIN ContextSnapshot c ON c.id = s.contextId",
+    )
+    suspend fun sessionContexts(): List<SessionContext>
+
+    @Query("SELECT * FROM Feedback WHERE ts >= :fromTs ORDER BY ts")
+    suspend fun feedbackSince(fromTs: Long): List<Feedback>
+
+    /** The previous launch in a screen session (L1's prev for a ranking made now). */
+    @Query("SELECT pkg FROM Launch WHERE screenOnId = :screenOnId ORDER BY ts DESC, id DESC LIMIT 1")
+    suspend fun lastLaunchPkg(screenOnId: Long): String?
+
     @Query("SELECT COUNT(*) FROM UsageEvent")
     suspend fun eventCount(): Int
 
@@ -129,6 +143,14 @@ interface LogDao {
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts")
     suspend fun gapList(): List<UsageEvent>
 }
+
+data class SessionContext(
+    val screenOnId: Long,
+    val placeId: Long?,
+    val motion: Motion,
+    val headphones: Boolean,
+    val charging: Boolean,
+)
 
 data class LaunchWithContext(
     val launchId: Long,
@@ -197,4 +219,12 @@ interface HomeDao {
     @Upsert suspend fun upsertWidget(slot: WidgetSlot)
     @Query("DELETE FROM WidgetSlot WHERE appWidgetId = :id") suspend fun deleteWidget(id: Int)
     @Query("UPDATE WidgetSlot SET pinnedUntil = :until WHERE appWidgetId = :id") suspend fun pinWidget(id: Int, until: Long?)
+}
+
+@Dao
+interface EvalDao {
+    @Insert suspend fun insertResults(rows: List<ReplayResult>)
+
+    @Query("SELECT * FROM ReplayResult WHERE runTs = (SELECT MAX(runTs) FROM ReplayResult) ORDER BY id")
+    fun latestRun(): Flow<List<ReplayResult>>
 }

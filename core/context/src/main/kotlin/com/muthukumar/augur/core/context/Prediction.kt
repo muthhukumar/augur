@@ -1,0 +1,255 @@
+package com.muthukumar.augur.core.context
+
+import android.content.Context
+import android.util.Log
+import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.muthukumar.augur.core.data.AppMeta
+import com.muthukumar.augur.core.data.AugurDatabase
+import com.muthukumar.augur.core.data.ContextSnapshot
+import com.muthukumar.augur.core.data.Feedback
+import com.muthukumar.augur.core.data.FeedbackKind
+import com.muthukumar.augur.core.data.HourOfWeek
+import com.muthukumar.augur.core.data.ReplayResult
+import com.muthukumar.augur.core.data.SettingsStore
+import com.muthukumar.augur.core.data.settings.AugurSettings
+import com.muthukumar.augur.core.data.settings.RungState
+import com.muthukumar.augur.engine.Cand
+import com.muthukumar.augur.engine.ContextBucket
+import com.muthukumar.augur.engine.Counts
+import com.muthukumar.augur.engine.Ctx
+import com.muthukumar.augur.engine.Engine
+import com.muthukumar.augur.engine.Filters
+import com.muthukumar.augur.engine.Ranked
+import com.muthukumar.augur.engine.Row
+import com.muthukumar.augur.engine.RowRanker
+import com.muthukumar.augur.engine.Rung
+import com.muthukumar.augur.engine.Weights
+import com.muthukumar.augur.eval.RContext
+import com.muthukumar.augur.eval.RLaunch
+import com.muthukumar.augur.eval.ReplayData
+import com.muthukumar.augur.eval.ReplayHarness
+import com.muthukumar.augur.eval.ReplayReport
+import com.muthukumar.augur.eval.ReplayRun
+import com.muthukumar.augur.eval.Window
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** The live flags: which rungs are on and their blend weights. Only L0 until the first replay. */
+data class EngineFlags(val enabled: Set<Rung>, val weights: Weights) {
+    companion object {
+        fun of(s: AugurSettings): EngineFlags {
+            if (s.rungsList.isEmpty()) return EngineFlags(setOf(Rung.L0), Weights.DEFAULT)
+            val on = s.rungsList.filter { it.on }.mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung } }.toSet() + Rung.L0
+            val w = Weights.DEFAULT.w + s.rungsList.mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung }?.let { it to r.weight } }
+            return EngineFlags(on, Weights(w))
+        }
+
+        /** Manual overrides from Settings: forced on / forced off. */
+        fun overrides(s: AugurSettings): Map<Rung, Boolean> = s.rungsList.filter { it.override != 0 }
+            .mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung }?.let { it to (r.override == 1) } }.toMap()
+    }
+}
+
+/**
+ * The engine over the live count tables. The counts are loaded from the database into memory
+ * once, and reloaded only when ingestion has added launches since.
+ */
+@Singleton
+class Predictor @Inject constructor(
+    private val db: AugurDatabase,
+    private val settings: SettingsStore,
+) {
+    private val mutex = Mutex()
+    private var engine: Engine? = null
+    private var loadedAt = -1
+
+    suspend fun engine(): Engine = mutex.withLock {
+        val launches = db.logDao().launchCount()
+        engine?.takeIf { launches == loadedAt } ?: load().also { engine = it; loadedAt = launches }
+    }
+
+    suspend fun flags(): EngineFlags = EngineFlags.of(settings.data.first())
+
+    suspend fun rank(ctx: Ctx, cands: List<Cand>): List<Ranked> {
+        val f = flags()
+        return withContext(Dispatchers.Default) { engine().rank(ctx, cands, f.enabled, f.weights) }
+    }
+
+    /** L1's best candidate and its L1 probability, for the follow-on slot. Null when L1 is off or prev is unset. */
+    suspend fun followOn(ctx: Ctx, cands: List<Cand>): Ranked? {
+        if (ctx.prevPkg == null || Rung.L1 !in flags().enabled || cands.isEmpty()) return null
+        val lp = engine().logProbs(Rung.L1, ctx, cands)
+        val best = lp.indices.maxWith(compareBy<Int> { lp[it] }.thenByDescending { cands[it].key })
+        return Ranked(cands[best], Math.exp(lp[best]), null)
+    }
+
+    private suspend fun load(): Engine = withContext(Dispatchers.IO) {
+        val c = db.countDao()
+        val counts = Counts()
+        c.allAppCounts().forEach { counts.loadApp(it.pkg, it.decayedCount, it.lastTs) }
+        c.allTransitions().forEach { counts.addTransition(it.prevPkg, it.nextPkg, it.count) }
+        c.allFeatures().forEach { counts.addFeature(it.featureKey, it.pkg, it.count) }
+        Engine(counts)
+    }
+}
+
+/**
+ * One-tap corrections and the filters they produce (spec: `RowRanker` step 1). NOT_NOW hides an
+ * app in this context bucket for 2 hours; NEVER_HERE hides it at this place for good.
+ */
+class Corrections @Inject constructor(
+    private val db: AugurDatabase,
+    private val settings: SettingsStore,
+    private val clock: Clock,
+    private val zone: ZoneId,
+) {
+    suspend fun notNow(pkg: String, contextId: Long) {
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NOT_NOW, pkg, null, contextId))
+    }
+
+    suspend fun neverHere(pkg: String, placeId: Long?, contextId: Long) {
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NEVER_HERE, pkg, null, contextId))
+        if (placeId == null) return
+        val home = db.homeDao()
+        val meta = home.appMeta(pkg) ?: AppMeta(pkg, pkg, 0L, null, false, emptyList())
+        if (placeId !in meta.excludedPlaces) home.upsertAppMeta(meta.copy(excludedPlaces = meta.excludedPlaces + placeId))
+    }
+
+    suspend fun filters(ctx: Ctx): Filters {
+        val log = db.logDao()
+        val meta = db.homeDao().appMetaList()
+        val bucket = ContextBucket.of(ctx.hourOfWeek, ctx.placeId)
+        val notNow = log.feedbackSince(ctx.ts - Filters.NOT_NOW_MS)
+            .filter { it.kind == FeedbackKind.NOT_NOW && it.pkg != null }
+            .filter { f -> log.context(f.contextId)?.let { ContextBucket.of(HourOfWeek.of(f.ts, zone), it.placeId) } == bucket }
+            .mapNotNull { it.pkg }.toSet()
+        return Filters(
+            focusActive = focusActive(settings.data.first(), ctx.ts),
+            focusTagged = meta.filter { it.focusTagged }.map { it.pkg }.toSet(),
+            neverHere = if (ctx.placeId == null) emptySet() else meta.filter { ctx.placeId in it.excludedPlaces }.map { it.pkg }.toSet(),
+            notNow = notNow,
+        )
+    }
+
+    private fun focusActive(s: AugurSettings, ts: Long): Boolean {
+        val t = Instant.ofEpochMilli(ts).atZone(zone)
+        val f = s.focusDaysList.firstOrNull { it.day == t.dayOfWeek.value - 1 && it.enabled } ?: return false
+        return t.hour * 60 + t.minute in f.startMin until f.endMin
+    }
+}
+
+/** What the row would show right now, for the debug screen until the row itself arrives (M4). */
+data class LiveRanking(val ctx: Ctx, val flags: EngineFlags, val ranked: List<Ranked>, val row: Row, val filters: Filters)
+
+class LivePrediction @Inject constructor(
+    private val predictor: Predictor,
+    private val corrections: Corrections,
+    private val catalog: AppCatalog,
+    private val sampler: ContextSampler,
+    private val db: AugurDatabase,
+) {
+    suspend fun now(): LiveRanking {
+        val session = db.logDao().latestScreenOn()
+        val prev = session?.let { db.logDao().lastLaunchPkg(it.id) }
+        val ctx = sampler.snapshot(prev).toCtx()
+        val docked = db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
+        val cands = catalog.apps.value.map { it.pkg }.distinct().filter { it !in docked }.sorted().map { Cand(it) }
+        val ranked = predictor.rank(ctx, cands)
+        val filters = corrections.filters(ctx)
+        val row = RowRanker().rank(ranked, filters, followOn = predictor.followOn(ctx, cands))
+        return LiveRanking(ctx, predictor.flags(), ranked, row, filters)
+    }
+}
+
+fun ContextSnapshot.toCtx() = Ctx(ts, hourOfWeek, isWeekend, placeId, motion.name, headphones, charging, prevPkg)
+
+/**
+ * Runs the replay harness over the raw tables on the phone, stores a `ReplayResult` row per
+ * configuration, and applies `FlagController`'s decision and the tuned weights to DataStore.
+ */
+@Singleton
+class ReplayRunner @Inject constructor(
+    private val db: AugurDatabase,
+    private val settings: SettingsStore,
+    private val clock: Clock,
+    private val zone: ZoneId,
+) {
+    private val mutex = Mutex()
+
+    suspend fun run(holdoutMs: Long = HOLDOUT_MS): ReplayReport = mutex.withLock {
+        val log = db.logDao()
+        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated) }
+        val contexts = log.sessionContexts().associate { it.screenOnId to RContext(it.placeId, it.motion.name, it.headphones, it.charging) }
+        val now = clock.millis()
+        val current = settings.data.first()
+        val report = withContext(Dispatchers.Default) {
+            ReplayRun(ReplayHarness(zone)).run(ReplayData(launches, contexts), Window.endingAt(now, holdoutMs), EngineFlags.overrides(current))
+        }
+        db.evalDao().insertResults(
+            report.rows.map {
+                ReplayResult(0, now, it.label, it.scope.name, it.metrics.top1, it.metrics.top4, it.metrics.mrr, it.metrics.n, it.window.start, it.window.end)
+            },
+        )
+        settings.updateData { s ->
+            val old = s.rungsList.associateBy { it.rung }
+            s.toBuilder().clearRungs().addAllRungs(
+                report.decision.rungs.map { d ->
+                    RungState.newBuilder()
+                        .setRung(d.rung.name).setOn(d.on).setReason(d.reason).setWeight(report.decision.weights[d.rung])
+                        .setOverride(old[d.rung.name]?.override ?: 0).setOverrideTs(old[d.rung.name]?.overrideTs ?: 0L)
+                        .build()
+                },
+            ).setLastReplayTs(now).build()
+        }
+        Log.i(TAG, "replay: ${report.rows.size} rows, on=${report.decision.enabled}")
+        report
+    }
+
+    companion object {
+        private const val TAG = "AugurReplay"
+        /** "the latest held-out week". */
+        const val HOLDOUT_MS = 7L * 24 * 60 * 60 * 1000
+    }
+}
+
+/** Weekly replay on the phone, while charging and idle (spec). */
+@HiltWorker
+class ReplayWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    private val runner: ReplayRunner,
+) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        runner.run()
+        return Result.success()
+    }
+
+    companion object {
+        private const val NAME = "replay-weekly"
+        fun schedule(context: Context) {
+            val constraints = Constraints.Builder().setRequiresCharging(true).setRequiresDeviceIdle(true).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<ReplayWorker>(7, TimeUnit.DAYS).setConstraints(constraints).build(),
+            )
+        }
+    }
+}
