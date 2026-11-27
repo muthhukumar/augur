@@ -78,10 +78,11 @@ class Predictor @Inject constructor(
 ) {
     private val mutex = Mutex()
     private var engine: Engine? = null
-    private var loadedAt = -1
+    private var loadedAt = -1L
 
     suspend fun engine(): Engine = mutex.withLock {
-        val launches = db.logDao().launchCount()
+        // Reload when launches were added or packages stopped counting as launches.
+        val launches = db.logDao().launchCount() * 100_000L + db.logDao().nonLaunchCount()
         engine?.takeIf { launches == loadedAt } ?: load().also { engine = it; loadedAt = launches }
     }
 

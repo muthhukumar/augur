@@ -142,6 +142,18 @@ data class PlaceObservation(
     val accuracyM: Float?,
 )
 
+/**
+ * An installed package with no launcher activity whose foreground time is not a launch: System
+ * UI (shade, recents), permission dialogs, the package installer. Ingestion records it when it
+ * first sees one resume and skips the resume. `Launch` rows of these packages logged before this
+ * rule existed (M1/M2) stay in the append-only log, but counts, replay and the CLI skip them.
+ */
+@Entity(primaryKeys = ["pkg"])
+data class NonLaunchPackage(
+    val pkg: String,
+    val firstSeenTs: Long,
+)
+
 // ------------------------------------------------------------------ derived (rebuildable from raw)
 
 @Entity(primaryKeys = ["pkg"])
