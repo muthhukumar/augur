@@ -1,18 +1,21 @@
 package com.muthukumar.augur.core.data
 
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 
 @Database(
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // v2 (M2): AppMeta and WidgetSlot. Adding tables is automatic; the M1 log is kept.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
     entities = [
         UsageEvent::class, Launch::class, ScreenOn::class, ContextSnapshot::class, Shown::class,
         Feedback::class, NotificationEvent::class, PlaceObservation::class,
         AppCount::class, TransitionCount::class, FeatureCount::class,
-        Place::class,
+        Place::class, AppMeta::class, WidgetSlot::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -20,6 +23,7 @@ abstract class AugurDatabase : RoomDatabase() {
     abstract fun logDao(): LogDao
     abstract fun countDao(): CountDao
     abstract fun placeDao(): PlaceDao
+    abstract fun homeDao(): HomeDao
 
     companion object { const val NAME = "augur.db" }
 }
@@ -40,4 +44,6 @@ internal class Converters {
     // BSSIDs are colon-separated hex, so a comma is a safe separator.
     @TypeConverter fun strings(v: List<String>): String = v.joinToString(",")
     @TypeConverter fun strings(v: String): List<String> = if (v.isEmpty()) emptyList() else v.split(",")
+    @TypeConverter fun longs(v: List<Long>): String = v.joinToString(",")
+    @TypeConverter fun longs(v: String): List<Long> = if (v.isEmpty()) emptyList() else v.split(",").map(String::toLong)
 }

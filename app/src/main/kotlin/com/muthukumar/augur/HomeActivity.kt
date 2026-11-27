@@ -1,0 +1,157 @@
+package com.muthukumar.augur
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.muthukumar.augur.core.data.SettingsStore
+import com.muthukumar.augur.core.design.AugurTheme
+import com.muthukumar.augur.feature.home.HomeActions
+import com.muthukumar.augur.feature.home.HomeScreen
+import com.muthukumar.augur.feature.home.HomeViewModel
+import com.muthukumar.augur.feature.home.MissingPermission
+import com.muthukumar.augur.feature.onboarding.OnboardingFlow
+import com.muthukumar.augur.feature.onboarding.OnboardingViewModel
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import javax.inject.Inject
+
+/**
+ * The default home (spec: MAIN + HOME + DEFAULT, singleTask, excluded from recents). Shows
+ * onboarding until it has been completed, then home. Back never leaves home; Home while home is
+ * showing closes search and sheets.
+ */
+@AndroidEntryPoint
+class HomeActivity : ComponentActivity(), HomeActions {
+    private val vm: HomeViewModel by viewModels()
+    private val onboarding: OnboardingViewModel by viewModels()
+    @Inject lateinit var settings: SettingsStore
+
+    /** Widget waiting for the bind prompt or its configure activity. */
+    private var pendingWidget: Pair<Int, AppWidgetProviderInfo>? = null
+
+    private val bind = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val (id, info) = pendingWidget ?: return@registerForActivityResult
+        if (r.resultCode == Activity.RESULT_OK) configureOrAdd(id, info) else refuse(id, info)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Wallpaper behind everything; system bar icons follow the theme.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = Unit // Home is the bottom of the stack.
+        })
+        val onboarded = settings.data.map { it.onboarded }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+        setContent {
+            AugurTheme {
+                val done by onboarded.collectAsStateWithLifecycle()
+                when (done) {
+                    null -> Unit
+                    false -> OnboardingFlow(onboarding, onDone = { vm.onResume() })
+                    true -> HomeScreen(vm, this)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.widgetHost.startListening()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.widgetHost.stopListening()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onResume()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) vm.closeOverlays()
+    }
+
+    // ---------------------------------------------------------------- HomeActions
+
+    override fun addWidget(info: AppWidgetProviderInfo) {
+        val id = vm.widgetHost.allocate()
+        pendingWidget = id to info
+        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(id, info)
+        else bind.launch(vm.widgetHost.bindIntent(id, info))
+    }
+
+    private fun configureOrAdd(id: Int, info: AppWidgetProviderInfo) {
+        val needsConfig = info.configure != null &&
+            (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0
+        if (needsConfig) {
+            runCatching { vm.widgetHost.startConfigure(this, id, REQUEST_CONFIGURE) }
+                .onFailure { refuse(id, info) }
+        } else {
+            pendingWidget = null
+            vm.addWidget(id, info)
+        }
+    }
+
+    @Deprecated("AppWidgetHost.startAppWidgetConfigureActivityForResult reports here.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CONFIGURE) return
+        val (id, info) = pendingWidget ?: return
+        pendingWidget = null
+        val returned = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
+        if (resultCode == Activity.RESULT_OK && returned == id) vm.addWidget(id, info) else vm.widgetHost.delete(id)
+    }
+
+    private fun refuse(id: Int, info: AppWidgetProviderInfo) {
+        pendingWidget = null
+        vm.widgetHost.delete(id)
+        vm.bindRefused(info)
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT)
+    }
+
+    override fun fixPermission(missing: MissingPermission) {
+        val intent = when (missing) {
+            MissingPermission.USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:$packageName"))
+            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))
+        }
+        startActivity(intent)
+    }
+
+    /** Spec: StatusBarManager via reflection with EXPAND_STATUS_BAR; if unavailable, do nothing. */
+    @SuppressLint("WrongConstant")
+    override fun expandNotifications() {
+        runCatching {
+            val sb = getSystemService("statusbar")
+            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb)
+        }
+    }
+
+    override fun openLogger() {
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_LOGGER, true))
+    }
+
+    private companion object { const val REQUEST_CONFIGURE = 41 }
+}

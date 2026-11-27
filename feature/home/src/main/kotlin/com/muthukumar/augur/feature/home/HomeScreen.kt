@@ -1,0 +1,539 @@
+package com.muthukumar.augur.feature.home
+
+import android.appwidget.AppWidgetProviderInfo
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.data.LaunchSource
+import com.muthukumar.augur.core.design.AppIcon
+import com.muthukumar.augur.core.design.Augur
+import com.muthukumar.augur.core.design.AugurGlyphs
+import com.muthukumar.augur.core.design.AugurRadius
+import com.muthukumar.augur.core.design.AugurSheet
+import com.muthukumar.augur.core.design.AugurSize
+import com.muthukumar.augur.core.design.AugurSpace
+import com.muthukumar.augur.core.design.AugurTransitions
+import com.muthukumar.augur.core.design.Glyph
+import com.muthukumar.augur.core.design.SheetRow
+import com.muthukumar.augur.core.design.homeGlass
+import com.muthukumar.augur.core.design.homeTextStyle
+import com.muthukumar.augur.core.design.pressable
+import com.muthukumar.augur.core.design.rememberAugurHaptics
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** What home needs from its activity: things that start other screens or need activity results. */
+interface HomeActions {
+    fun addWidget(info: AppWidgetProviderInfo)
+    fun fixPermission(missing: MissingPermission)
+    fun expandNotifications()
+    fun openLogger()
+}
+
+/**
+ * Home: one screen, bottom-anchored so the row, dock and search never move (M0 layout):
+ * mode chip → widget stack → 0–1 card → prediction row → dock → search.
+ */
+@Composable
+fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
+    val apps by vm.apps.collectAsStateWithLifecycle()
+    val dock by vm.dock.collectAsStateWithLifecycle()
+    val widgets by vm.widgets.collectAsStateWithLifecycle()
+    val card by vm.card.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    val focusUntil by vm.focusUntil.collectAsStateWithLifecycle()
+    val overlay by vm.overlay.collectAsStateWithLifecycle()
+    val refused by vm.bindRefused.collectAsStateWithLifecycle()
+    val haptics = rememberAugurHaptics()
+    val launchOptions = rememberLaunchOptions()
+    val scope = rememberCoroutineScope()
+    val swipe = with(LocalDensity.current) { 48.dp.toPx() }
+
+    // Pin countdown and focus hours move on while home is visible; ranking never does.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            vm.tick()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        HomeScrim()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    var total = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { total = 0f },
+                        onVerticalDrag = { change, dy ->
+                            total += dy
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            when {
+                                total < -swipe -> vm.show(Overlay.Search)
+                                total > swipe -> actions.expandNotifications()
+                            }
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onLongPress = {
+                        haptics.longPress()
+                        vm.show(Overlay.Context)
+                    })
+                }
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = AugurSpace.space4),
+            verticalArrangement = Arrangement.Bottom,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AnimatedVisibility(focusUntil != null, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+                Column {
+                    FocusChip(focusUntil.orEmpty()) { vm.show(Overlay.Context) }
+                    Spacer(Modifier.height(AugurSpace.space2))
+                }
+            }
+            Box(Modifier.semantics { traversalIndex = 0f }) {
+                WidgetStack(vm, widgets, now, onAdd = { vm.show(Overlay.WidgetPicker) })
+            }
+            Spacer(Modifier.height(AugurSpace.space2))
+            // Cards enter only on return home (the card flow changes then), never while visible.
+            val cardIn = AugurTransitions.cardEnter()
+            val cardOut = AugurTransitions.fadeExit()
+            AnimatedContent(
+                targetState = card,
+                transitionSpec = { cardIn togetherWith cardOut },
+                contentKey = { it?.let { c -> c::class to (c as? HomeCard.Permission)?.missing } },
+                label = "card",
+            ) { c ->
+                if (c != null) {
+                    Column {
+                        HomeCardView(c, onClick = {
+                            when (c) {
+                                is HomeCard.Permission -> actions.fixPermission(c.missing)
+                                else -> Unit
+                            }
+                        }, onDismiss = { vm.dismiss(c) })
+                        Spacer(Modifier.height(AugurSpace.space3))
+                    }
+                }
+            }
+            PredictionTray(Modifier.semantics { traversalIndex = 1f })
+            Spacer(Modifier.height(AugurSpace.space4))
+            Dock(
+                dock = dock,
+                vm = vm,
+                modifier = Modifier.semantics { traversalIndex = 2f },
+                onLaunch = { app, slot, bounds ->
+                    scope.launch {
+                        if (!vm.launch(app, LaunchSource.DOCK, slot, launchOptions.rect(bounds), launchOptions.bundle(bounds))) haptics.reject()
+                    }
+                },
+            )
+            Spacer(Modifier.height(AugurSpace.space2))
+            SearchPill(Modifier.semantics { traversalIndex = 3f }) { vm.show(Overlay.Search) }
+        }
+
+        AnimatedVisibility(
+            visible = overlay == Overlay.Search,
+            enter = AugurTransitions.screenEnter(),
+            exit = AugurTransitions.screenExit(),
+        ) {
+            SearchScreen(vm, apps, launchOptions, onClose = vm::closeOverlays)
+        }
+
+        when (val o = overlay) {
+            Overlay.Context -> ContextSheet(vm, onDismiss = vm::closeOverlays, onLogger = {
+                vm.closeOverlays()
+                actions.openLogger()
+            })
+            Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
+            is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
+            else -> Unit
+        }
+    }
+}
+
+/** Spec: wallpaper shows through, with a subtle scrim behind the bottom zones (from 52% down). */
+@Composable
+private fun HomeScrim() {
+    val scrim = Augur.colors.homeScrim
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            val top = size.height * 0.52f
+            drawRect(
+                Brush.verticalGradient(0f to Color.Transparent, 0.42f to scrim, 1f to scrim, startY = top, endY = size.height),
+                topLeft = androidx.compose.ui.geometry.Offset(0f, top),
+            )
+        },
+    )
+}
+
+@Composable
+private fun FocusChip(until: String, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = AugurSize.gutter), contentAlignment = Alignment.CenterStart) {
+        Row(
+            Modifier
+                .height(AugurSize.modeChipHeight)
+                .homeGlass(RoundedCornerShape(AugurRadius.radiusFull))
+                .pressable(onClick = onClick)
+                .padding(horizontal = 12.dp)
+                .semantics { contentDescription = "Focus hours until $until. Opens the context sheet." },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Glyph(AugurGlyphs.focus, AugurSize.iconSm, Augur.colors.homeText)
+            Text("Focus until $until", style = homeTextStyle(Augur.type.caption))
+        }
+    }
+}
+
+/**
+ * The prediction row's tray. M2 has no predictions, so it shows the designed "no confident
+ * predictions" state: an empty tray with its page dots. Predictions fill it from M4.
+ */
+@Composable
+private fun PredictionTray(modifier: Modifier) {
+    Box(
+        modifier
+            .padding(horizontal = AugurSize.gutter)
+            .fillMaxWidth()
+            .height(AugurSize.rowTrayHeight)
+            .homeGlass(RoundedCornerShape(AugurRadius.radiusXl))
+            .semantics { contentDescription = "Suggested apps. None yet." },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(2) { i ->
+                Box(Modifier.size(AugurSize.stackDot).alpha(if (i == 0) 1f else 0.4f).clip(CircleShape).background(Augur.colors.homeText))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Dock(dock: List<AppEntry?>, vm: HomeViewModel, modifier: Modifier, onLaunch: (AppEntry, Int, androidx.compose.ui.geometry.Rect?) -> Unit) {
+    val haptics = rememberAugurHaptics()
+    Row(modifier.padding(horizontal = AugurSize.gutter).fillMaxWidth().height(AugurSize.dockHeight)) {
+        dock.forEachIndexed { slot, app ->
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (app == null) {
+                    EmptyDockSlot(slot) { vm.show(Overlay.DockPicker(slot)) }
+                } else {
+                    var menu by remember { mutableStateOf(false) }
+                    val bounds = rememberBounds()
+                    AppIcon(
+                        key = app.key,
+                        size = AugurSize.dockIcon,
+                        contentDescription = "${app.label}, dock",
+                        modifier = Modifier
+                            .trackBounds(bounds)
+                            .pressable(onLongClick = {
+                                haptics.longPress()
+                                menu = true
+                            }) { onLaunch(app, slot, bounds.value) },
+                    ) { vm.icon(app, it) }
+                    DropdownMenu(
+                        expanded = menu,
+                        onDismissRequest = { menu = false },
+                        containerColor = Augur.colors.overlay,
+                        shape = RoundedCornerShape(AugurRadius.radiusMd),
+                    ) {
+                        Text(app.label, style = Augur.type.caption, color = Augur.colors.textTertiary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        MenuItem(AugurGlyphs.pinOff, "Unpin") {
+                            menu = false
+                            haptics.correction()
+                            vm.unpin(app)
+                        }
+                        MenuItem(AugurGlyphs.dock, "Replace") {
+                            menu = false
+                            vm.show(Overlay.DockPicker(slot))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyDockSlot(slot: Int, onClick: () -> Unit) {
+    val c = Augur.colors
+    Box(
+        Modifier
+            .size(AugurSize.dockIcon)
+            .drawBehind {
+                drawRoundRect(
+                    color = c.homeText.copy(alpha = 0.35f),
+                    cornerRadius = CornerRadius(size.minDimension / 2),
+                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))),
+                )
+            }
+            .clip(CircleShape)
+            .pressable(onClick = onClick)
+            .semantics { contentDescription = "Empty dock slot ${slot + 1}. Add an app." },
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(AugurGlyphs.plus, AugurSize.iconMd, c.homeText.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+private fun SearchPill(modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .padding(horizontal = AugurSize.gutter)
+            .fillMaxWidth()
+            .height(AugurSize.searchHeight)
+            .homeGlass(RoundedCornerShape(AugurRadius.radiusFull))
+            .pressable(pressedScale = 0.98f, onClick = onClick, onClickLabel = "Search")
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Glyph(AugurGlyphs.search, AugurSize.iconMd, Augur.colors.homeText)
+        Text("Search", style = Augur.type.body, color = Augur.colors.homeTextSecondary)
+    }
+}
+
+// ---------------------------------------------------------------- cards
+
+/** One 72 dp card. Tap acts on it; a sideways swipe past 40% of its width dismisses it. */
+@Composable
+private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> Unit) {
+    val c = Augur.colors
+    val haptics = rememberAugurHaptics()
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    var past by remember { mutableStateOf(false) }
+    val motion = Augur.motion
+    val (icon, title, body, tone) = when (card) {
+        is HomeCard.Permission -> CardContent(AugurGlyphs.alert, card.missing.title, card.missing.body, Tone.DANGER)
+        is HomeCard.Gap -> CardContent(AugurGlyphs.alert, "Some activity wasn't recorded", "${card.range}. Suggestions may be less sure today.", Tone.INFO)
+        is HomeCard.Message -> CardContent(AugurGlyphs.alert, card.text, "Tap to dismiss.", Tone.PLAIN)
+    }
+    val (well, glyph) = when (tone) {
+        Tone.DANGER -> c.dangerSoft to c.danger
+        Tone.INFO -> c.infoSoft to c.info
+        Tone.PLAIN -> c.accentSoft to c.text
+    }
+    BoxWithConstraints(Modifier.padding(horizontal = AugurSize.gutter).fillMaxWidth()) {
+        val width = constraints.maxWidth.toFloat()
+        val shape = RoundedCornerShape(AugurRadius.radiusMd)
+        Row(
+            Modifier
+                .offset { IntOffset(offset.value.roundToInt(), 0) }
+                .graphicsLayer { alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) }
+                .fillMaxWidth()
+                .height(AugurSize.cardHeight)
+                .clip(shape)
+                .background(c.raised, shape)
+                .border(1.dp, c.line, shape)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { d ->
+                        scope.launch { offset.snapTo(offset.value + d) }
+                        val now = abs(offset.value) > width * 0.4f
+                        if (now != past) {
+                            past = now
+                            if (now) haptics.threshold() else haptics.thresholdCancel()
+                        }
+                    },
+                    onDragStopped = { v ->
+                        if (abs(offset.value) > width * 0.4f || abs(v) > 2000f) {
+                            val dir = if (offset.value + v * 0.05f < 0) -1 else 1
+                            offset.animateTo(dir * width, motion.drag())
+                            onDismiss()
+                        } else {
+                            offset.animateTo(0f, motion.drag())
+                        }
+                        past = false
+                    },
+                )
+                .pressable(pressedScale = 0.98f) { if (card is HomeCard.Message) onDismiss() else onClick() }
+                .semantics {
+                    customActions = listOf(CustomAccessibilityAction("Dismiss card") { onDismiss(); true })
+                }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(AugurRadius.radiusSm)).background(well), contentAlignment = Alignment.Center) {
+                Glyph(icon, AugurSize.iconMd, glyph)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (card is HomeCard.Permission) Glyph(AugurGlyphs.chevR, AugurSize.iconMd)
+        }
+    }
+}
+
+private enum class Tone { DANGER, INFO, PLAIN }
+private data class CardContent(val icon: androidx.compose.ui.graphics.vector.ImageVector, val title: String, val body: String, val tone: Tone)
+
+// ---------------------------------------------------------------- sheets
+
+/** Long-press on empty home space: the context the layout was read in. */
+@Composable
+private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () -> Unit) {
+    val c = Augur.colors
+    val info by produceState<ContextInfo?>(null) { value = vm.contextInfo() }
+    AugurSheet(onDismiss = onDismiss) {
+        Text("Why this layout", style = Augur.type.title2, color = c.text)
+        Text("Read when the screen turned on at ${info?.readAt ?: "…"}", style = Augur.type.footnote, color = c.textSecondary)
+        Spacer(Modifier.height(AugurSpace.space2))
+        val i = info
+        KeyValue(AugurGlyphs.pin, "Place", i?.place ?: "…", i?.placeDetail.orEmpty())
+        KeyValue(AugurGlyphs.clock, "Hour block", i?.hourBlock ?: "…", i?.hourDetail.orEmpty())
+        KeyValue(AugurGlyphs.walk, "Motion", i?.motion ?: "…", i?.motionDetail.orEmpty())
+        KeyValue(AugurGlyphs.building, "Mode", "None", "No routines detected yet")
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Glyph(AugurGlyphs.bars)
+            Text("Rungs on", style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.width(84.dp))
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("L0", "L1", "L2", "L3", "L4").forEach { RungChip(it, on = false) }
+                }
+                Text("Predictions are off until Augur has enough history.", style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        Box(Modifier.padding(top = 12.dp, bottom = 4.dp).fillMaxWidth().height(1.dp).background(c.line))
+        SheetRow(AugurGlyphs.database, "Logger", "Ingestion status, gaps and today's launches", onClick = onLogger) {
+            Glyph(AugurGlyphs.chevR, 18.dp)
+        }
+    }
+}
+
+@Composable
+private fun KeyValue(icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, value: String, detail: String) {
+    val c = Augur.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).drawBehind {
+            drawLine(c.line, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1.dp.toPx())
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Glyph(icon)
+        Text(key, style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.width(84.dp))
+        Column {
+            Text(value, style = Augur.type.bodyStrong, color = c.text)
+            if (detail.isNotEmpty()) Text(detail, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary)
+        }
+    }
+}
+
+@Composable
+private fun RungChip(name: String, on: Boolean) {
+    val c = Augur.colors
+    val shape = RoundedCornerShape(AugurRadius.radiusXs)
+    Text(
+        name,
+        style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily),
+        color = if (on) c.onAccent else c.textTertiary,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (on) c.accent else Color.Transparent, shape)
+            .border(1.dp, if (on) c.accent else c.line, shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+/** Choose the app for a dock slot (empty slot tap, or Replace). */
+@Composable
+private fun DockPicker(vm: HomeViewModel, apps: List<AppEntry>, onPick: (AppEntry) -> Unit, onDismiss: () -> Unit) {
+    val c = Augur.colors
+    val haptics = rememberAugurHaptics()
+    AugurSheet(onDismiss = onDismiss) {
+        Text("Choose a dock app", style = Augur.type.title2, color = c.text)
+        Text("The dock never changes on its own.", style = Augur.type.footnote, color = c.textSecondary)
+        LazyColumn(Modifier.padding(top = AugurSpace.space2).heightIn(max = 560.dp)) {
+            items(apps, key = { it.key }) { app ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(AugurRadius.radiusSm))
+                        .pressable(pressedScale = 0.98f) {
+                            haptics.correction()
+                            onPick(app)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    AppIcon(app.key, 36.dp, null) { vm.icon(app, it) }
+                    Text(app.label, style = Augur.type.body, color = c.text)
+                }
+            }
+        }
+    }
+}

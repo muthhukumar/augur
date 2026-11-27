@@ -9,6 +9,9 @@ import com.muthukumar.augur.core.data.AugurSettingsSerializer
 import com.muthukumar.augur.core.data.ContextSnapshot
 import com.muthukumar.augur.core.data.CountUpdater
 import com.muthukumar.augur.core.data.HourOfWeek
+import com.muthukumar.augur.core.data.Launch
+import com.muthukumar.augur.core.data.UsageEvent
+import com.muthukumar.augur.core.data.UsageEventType.NOTIFICATION_CLICK
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.Motion
 import com.muthukumar.augur.core.data.RebuildCountsUseCase
@@ -221,6 +224,59 @@ class EventIngestorTest {
         now = t0 + min
         val r = ingestor().ingest()
         assertEquals(2, r.launches)
+    }
+
+    /** What `AppLauncher` does on a tap: the Launch row first, before the app resumes. */
+    private suspend fun homeLaunch(ts: Long, pkg: String, slot: Int = 0): Long {
+        val sid = db.logDao().latestScreenOn()?.id ?: 0
+        return db.logDao().insertLaunch(Launch(0, ts, pkg, null, LaunchSource.DOCK, slot, sid, homeOriginated = true))
+    }
+
+    @Test fun homeLaunchIsCountedOnceAndItsResumeIsNotASecondLaunch() = runBlocking {
+        // Augur is home here: its own resumes are excluded.
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        now = t0 + 2_000
+        ingestor().ingest() // HomeActivity.onResume
+
+        homeLaunch(t0 + 5_000, "maps")
+        ev(t0 + 5_400, ACTIVITY_RESUMED, "maps")
+        ev(t0 + 60_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        ev(t0 + 61_000, ACTIVITY_RESUMED, "mail") // not from Augur (e.g. recents): OTHER
+        now = t0 + 2 * min
+        val r = ingestor().ingest()
+
+        assertEquals(2, r.launches)
+        val rows = db.logDao().allLaunches()
+        assertEquals(listOf("maps" to true, "mail" to false), rows.map { it.pkg to it.homeOriginated })
+        assertEquals(LaunchSource.DOCK, rows[0].source)
+        // L1: mail followed maps in the same session.
+        assertEquals(1.0, db.countDao().allTransitions().single { it.nextPkg == "mail" && it.prevPkg == "maps" }.count, 0.0)
+
+        // Counted once: a re-run doesn't count the home launch again.
+        val before = counts()
+        now = t0 + 3 * min
+        ingestor().ingest()
+        assertEquals(before, counts())
+
+        RebuildCountsUseCase(db, CountUpdater(zone))()
+        assertEquals(before, counts())
+    }
+
+    @Test fun notificationClickWithin3sIsANotificationLaunch() = runBlocking {
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        db.logDao().insertEvent(UsageEvent(0, t0 + 10_000, "chat", null, NOTIFICATION_CLICK, 0))
+        ev(t0 + 11_000, ACTIVITY_RESUMED, "chat")
+        ev(t0 + 20_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        db.logDao().insertEvent(UsageEvent(0, t0 + 30_000, "mail", null, NOTIFICATION_CLICK, 0))
+        ev(t0 + 34_000, ACTIVITY_RESUMED, "mail") // 4 s later: too late, OTHER
+        now = t0 + min
+        ingestor().ingest()
+
+        val rows = db.logDao().allLaunches()
+        assertEquals(listOf(LaunchSource.NOTIFICATION, LaunchSource.OTHER), rows.map { it.source })
+        assertTrue(rows.none { it.homeOriginated })
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("augur-test").toFile()

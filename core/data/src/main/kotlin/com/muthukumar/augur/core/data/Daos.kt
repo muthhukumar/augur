@@ -22,8 +22,8 @@ interface LogDao {
     @Query("UPDATE ScreenOn SET unlockTs = :ts WHERE id = :id AND unlockTs IS NULL")
     suspend fun setUnlockTs(id: Long, ts: Long)
 
-    /** Newest system event already stored (GAP markers excluded); null on an empty log. */
-    @Query("SELECT MAX(ts) FROM UsageEvent WHERE type != ${UsageEventType.GAP}")
+    /** Newest system event already stored (Augur's own markers excluded); null on an empty log. */
+    @Query("SELECT MAX(ts) FROM UsageEvent WHERE type < ${UsageEventType.FIRST_MARKER}")
     suspend fun maxEventTs(): Long?
 
     @Query("SELECT * FROM ScreenOn ORDER BY id DESC LIMIT 1")
@@ -44,8 +44,36 @@ interface LogDao {
     )
     suspend fun lastResumedPkg(sessionId: Long): String?
 
-    @Query("SELECT pkg FROM Launch WHERE screenOnId = :screenOnId ORDER BY ts DESC, id DESC LIMIT 1")
-    suspend fun lastLaunchPkg(screenOnId: Long): String?
+    /** Fills `homeShownTs` once, the first time home is shown in a screen session. */
+    @Query("UPDATE ScreenOn SET homeShownTs = :ts WHERE id = :id AND homeShownTs IS NULL")
+    suspend fun setHomeShownTs(id: Long, ts: Long)
+
+    /**
+     * The launch before `(ts, id)` in the same screen session: L1's `prev`. The same ordering as
+     * `RebuildCountsUseCase`, so live and rebuilt counts agree.
+     */
+    @Query(
+        "SELECT pkg FROM Launch WHERE screenOnId = :screenOnId AND (ts < :ts OR (ts = :ts AND id < :id)) " +
+            "ORDER BY ts DESC, id DESC LIMIT 1",
+    )
+    suspend fun prevLaunchPkg(screenOnId: Long, ts: Long, id: Long): String?
+
+    /** Launches Augur performed that ingestion hasn't counted yet. */
+    @Query("SELECT * FROM Launch WHERE homeOriginated = 1 AND id > :afterId ORDER BY ts, id")
+    suspend fun homeLaunchesAfter(afterId: Long): List<Launch>
+
+    /** Home launches of [pkg] in `[fromTs, toTs]` that an earlier run already counted (id <= [maxId]). */
+    @Query(
+        "SELECT COUNT(*) FROM Launch WHERE homeOriginated = 1 AND pkg = :pkg AND id <= :maxId " +
+            "AND ts BETWEEN :fromTs AND :toTs",
+    )
+    suspend fun countedHomeLaunches(pkg: String, fromTs: Long, toTs: Long, maxId: Long): Int
+
+    @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.NOTIFICATION_CLICK} AND ts BETWEEN :fromTs AND :toTs ORDER BY ts")
+    suspend fun notificationClicks(fromTs: Long, toTs: Long): List<UsageEvent>
+
+    @Query("SELECT * FROM ScreenOn WHERE id = :id")
+    suspend fun screenOn(id: Long): ScreenOn?
 
     @Query("SELECT * FROM ContextSnapshot WHERE id = :id")
     suspend fun context(id: Long): ContextSnapshot?
@@ -93,6 +121,10 @@ interface LogDao {
 
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts DESC")
     fun gaps(): Flow<List<UsageEvent>>
+
+    /** First system event after [ts]: where a gap that started at [ts] ended. */
+    @Query("SELECT MIN(ts) FROM UsageEvent WHERE ts > :ts AND type < ${UsageEventType.FIRST_MARKER}")
+    suspend fun firstEventAfter(ts: Long): Long?
 
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts")
     suspend fun gapList(): List<UsageEvent>
@@ -149,4 +181,20 @@ interface PlaceDao {
     @Query("SELECT * FROM Place ORDER BY id") fun places(): Flow<List<Place>>
     @Insert suspend fun insertPlace(place: Place): Long
     @Update suspend fun updatePlace(place: Place)
+}
+
+@Dao
+interface HomeDao {
+    @Query("SELECT * FROM AppMeta") fun appMeta(): Flow<List<AppMeta>>
+    @Query("SELECT * FROM AppMeta") suspend fun appMetaList(): List<AppMeta>
+    @Query("SELECT * FROM AppMeta WHERE pkg = :pkg") suspend fun appMeta(pkg: String): AppMeta?
+    @Upsert suspend fun upsertAppMeta(meta: AppMeta)
+    @Query("UPDATE AppMeta SET pinnedSlot = NULL WHERE pinnedSlot = :slot") suspend fun clearSlot(slot: Int)
+    @Query("UPDATE AppMeta SET pinnedSlot = NULL WHERE pkg = :pkg") suspend fun unpin(pkg: String)
+
+    @Query("SELECT * FROM WidgetSlot ORDER BY `order`") fun widgets(): Flow<List<WidgetSlot>>
+    @Query("SELECT * FROM WidgetSlot ORDER BY `order`") suspend fun widgetList(): List<WidgetSlot>
+    @Upsert suspend fun upsertWidget(slot: WidgetSlot)
+    @Query("DELETE FROM WidgetSlot WHERE appWidgetId = :id") suspend fun deleteWidget(id: Int)
+    @Query("UPDATE WidgetSlot SET pinnedUntil = :until WHERE appWidgetId = :id") suspend fun pinWidget(id: Int, until: Long?)
 }

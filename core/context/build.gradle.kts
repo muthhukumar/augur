@@ -25,6 +25,7 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.core.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
