@@ -46,6 +46,11 @@ data class RowEntry(val ranked: Ranked, val app: AppEntry, val shortcut: Shortcu
     val slot: Int get() = ranked.slot
 }
 
+/** A tile the actions strip offers, with its "why". */
+data class TileSuggestion(val tile: Tile, val ranked: Ranked, val why: String?) {
+    val key: String get() = ranked.cand.key
+}
+
 /** A widget in the stack, ranked for this moment. */
 data class WidgetRank(val widgetId: Int, val pkg: String, val p: Double, val why: String?)
 
@@ -71,6 +76,8 @@ data class LiveRow(
     val bucket: String = "",
     /** The confirmed mode this context matches (its chip, dock and widget), if any. */
     val mode: com.muthukumar.augur.core.data.Mode? = null,
+    /** The actions strip (launcher step 4): up to 2 tiles, ranked with the row and frozen with it. */
+    val tiles: List<TileSuggestion> = emptyList(),
 ) {
     val keys: List<String?> get() = slots.map { it?.key }
 }
@@ -154,6 +161,7 @@ class RowGate(
         slots = slots.map { e -> e?.takeIf { it.key != key } },
         more = more.filter { it.key != key },
         top8 = top8.filter { it.key != key },
+        tiles = tiles.filter { it.key != key },
     )
 }
 
@@ -174,6 +182,8 @@ class RowController @Inject constructor(
     private val bandit: BanditStore,
     private val modes: ModeRepository,
     private val settings: com.muthukumar.augur.core.data.SettingsStore,
+    private val tileRanker: TileRanker,
+    private val tileController: TileController,
     @AppScope private val scope: CoroutineScope,
     private val clock: Clock,
 ) {
@@ -240,6 +250,8 @@ class RowController @Inject constructor(
                 Shown(0, id, ShownSurface.ROW, rank, x.cand.pkg, x.cand.shortcutId, null, x.p.toFloat(), r.rungMask, MODEL_VERSION, slot = x.slot.takeIf { it > 0 })
             } + r.widgets.mapIndexed { i, w ->
                 Shown(0, id, ShownSurface.STACK, i + 1, w.pkg, null, w.widgetId, w.p.toFloat(), r.rungMask, MODEL_VERSION)
+            } + r.tiles.mapIndexed { i, t ->
+                Shown(0, id, ShownSurface.TILES, i + 1, t.ranked.cand.pkg, t.ranked.cand.shortcutId, null, t.ranked.p.toFloat(), TILE_RUNG_MASK, MODEL_VERSION, slot = i + 1)
             }
             runCatching { db.logDao().insertShown(rows) }
         }
@@ -280,6 +292,11 @@ class RowController @Inject constructor(
         }
 
         val widgets = widgetRanker.rank(ctx, db.homeDao().widgetList(), flags.enabled) { places[it] }
+        // The strip: tile state first (what's playing, the next event decide which tiles are candidates).
+        runCatching { tileController.refresh() }
+        val tiles = runCatching { tileRanker.strip(ctx, tileController.states.value, filters) }
+            .onFailure { android.util.Log.w("AugurTiles", "strip", it) }.getOrDefault(emptyList())
+            .mapNotNull { r -> com.muthukumar.augur.engine.TileModel.tileOf(r.cand.key)?.let(Tile::of)?.let { TileSuggestion(it, r, r.reason?.render({ k -> labels[k.substringBefore('/')] ?: k }, { places[it] }, tile = true)) } }
         LiveRow(
             slots = row.slots.map { it?.let(::entry) },
             more = row.more.mapNotNull(::entry),
@@ -295,6 +312,7 @@ class RowController @Inject constructor(
             explored = row.explored,
             bucket = com.muthukumar.augur.engine.ContextBucket.of(ctx.hourOfWeek, ctx.placeId),
             mode = mode,
+            tiles = tiles,
         )
     }
 
@@ -312,6 +330,7 @@ class RowController @Inject constructor(
         const val PLACE_WAIT_MS = 200L
         const val CATALOG_WAIT_MS = 2_000L
         const val SHORTCUT_MIN_LAUNCHES = 3
+        val TILE_RUNG_MASK = Rung.mask(com.muthukumar.augur.engine.TileModel.RUNGS)
     }
 }
 

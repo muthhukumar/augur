@@ -87,6 +87,14 @@ G = {
     "send": '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
     "nav": '<path d="m3 11 19-9-9 19-2-8z"/>',
     "keyboard": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/>',
+    # Launcher step 4: tiles.
+    "flashlight": '<path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z"/><path d="M7 6h10M12 13v2"/>',
+    "bluetooth": '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+    "rotate": '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    "timer": '<circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 14l3-3"/>',
+    "dnd": '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
 }
 
 # key: (label, colour, glyph, distracting)

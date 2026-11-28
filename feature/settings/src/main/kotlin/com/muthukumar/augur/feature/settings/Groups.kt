@@ -89,6 +89,10 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
     val layout by vm.layout.collectAsStateWithLifecycle()
     val locked by vm.rowSizeLocked.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf<Int?>(null) }
+    val tiles by vm.tiles.collectAsStateWithLifecycle()
+    var capturing by remember { mutableStateOf(false) }
+    val targets = remember(capturing) { if (capturing) vm.captureTargets() else emptyList() }
+    val captureLabel = remember(tiles.capturePkg) { tiles.capturePkg.ifEmpty { null }?.let { p -> apps.firstOrNull { it.pkg == p }?.label ?: p } }
     fun openHome(what: String) = context.startActivity(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -160,6 +164,34 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
             }
         }
 
+        Overline("Actions", Modifier.padding(top = AugurSpace.space4))
+        Info(vm.stripStatus(tiles))
+        Group {
+            SwitchLine("Suggested actions", !tiles.stripOff) { vm.setStrip(it) }
+            Divider()
+            SwitchLine("Double-tap to lock", !tiles.doubleTapOff) { vm.setDoubleTap(it) }
+            Divider()
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pressedScale = 0.99f) { capturing = true }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Capture sends to", style = Augur.type.bodyStrong, color = Augur.colors.text)
+                    Text(captureLabel ?: "Ask the first time", style = Augur.type.footnote, color = Augur.colors.textSecondary)
+                }
+                Glyph(AugurGlyphs.chevR, 18.dp)
+            }
+        }
+        if (tiles.hiddenCount > 0) Group(Modifier.padding(top = AugurSpace.space2)) {
+            tiles.hiddenList.forEachIndexed { i, id ->
+                if (i > 0) Divider()
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(com.muthukumar.augur.core.context.Tile.of(id)?.label ?: id, style = Augur.type.bodyStrong, color = Augur.colors.text)
+                        Text("Never suggested", style = Augur.type.footnote, color = Augur.colors.textSecondary)
+                    }
+                    CardButton("Show again", primary = false) { haptics.toggleOn(); vm.showTile(id) }
+                }
+            }
+        }
+
         Overline("Widgets", Modifier.padding(top = AugurSpace.space4))
         if (widgets.isEmpty()) Info("No widgets yet. Place several on the home grid, resize them, or stack them; a stack shows the one you need most.")
         else Group {
@@ -179,6 +211,20 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
         }
         ActionRow(AugurGlyphs.plus, "Add a widget", "Opens the widget picker on home") { openHome(SettingsLinks.OPEN_WIDGET_PICKER) }
         ActionRow(AugurGlyphs.pencil, "Move and resize widgets", "Opens Edit home") { openHome(SettingsLinks.OPEN_EDIT_HOME) }
+    }
+    if (capturing) {
+        com.muthukumar.augur.core.design.AugurSheet(onDismiss = { capturing = false }) {
+            Overline("Capture sends to")
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                item { com.muthukumar.augur.core.design.SheetRow(AugurGlyphs.x, "Ask the first time", onClick = { vm.setCapture(null); capturing = false }) }
+                items(targets.size) { i ->
+                    val t = targets[i]
+                    com.muthukumar.augur.core.design.SheetRow(AugurGlyphs.pencil, t.label, onClick = { haptics.toggleOn(); vm.setCapture(t.pkg); capturing = false }) {
+                        if (t.pkg == tiles.capturePkg) Glyph(AugurGlyphs.check, 18.dp, Augur.colors.accent)
+                    }
+                }
+            }
+        }
     }
     picking?.let { slot ->
         AppPicker(
@@ -529,6 +575,10 @@ internal fun PermissionsGroup(vm: SettingsViewModel, onBack: () -> Unit) {
                             ),
                         )
                         PERM_HOME -> role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
+                        PERM_LOCK -> context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        PERM_DND -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        PERM_WRITE_SETTINGS -> context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).setData(Uri.parse("package:${context.packageName}")))
+                        PERM_CALENDAR -> runtime.launch(arrayOf(android.Manifest.permission.READ_CALENDAR))
                     }
                 }
             }

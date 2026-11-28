@@ -107,4 +107,11 @@ object AugurGlyphs {
     val send by lazy { glyph("send", "M22 2 11 13M22 2l-7 20-4-9-9-4z") }
     val nav by lazy { glyph("nav", "M3 11l19-9-9 19-2-8z") }
     val keyboard by lazy { glyph("keyboard", "M4 5.0h16.0a2 2 0 0 1 2 2.0v10.0a2 2 0 0 1 -2 2.0h-16.0a2 2 0 0 1 -2 -2.0v-10.0a2 2 0 0 1 2 -2.0z M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10") }
+    val flashlight by lazy { glyph("flashlight", "M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z M7 6h10M12 13v2") }
+    val bluetooth by lazy { glyph("bluetooth", "M7 7l10 10-5 5V2l5 5L7 17") }
+    val rotate by lazy { glyph("rotate", "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5") }
+    val sun by lazy { glyph("sun", "M8 12.0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4") }
+    val globe by lazy { glyph("globe", "M3 12.0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18") }
+    val timer by lazy { glyph("timer", "M4 14.0a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z M10 2h4M12 14l3-3") }
+    val dnd by lazy { glyph("dnd", "M3 12.0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z M8 12h8") }
 }

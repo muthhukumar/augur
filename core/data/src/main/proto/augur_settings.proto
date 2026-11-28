@@ -70,6 +70,25 @@ message AugurSettings {
 
   // Launcher step 2. How home is laid out (edit mode, Settings → Home). Unset = the M0 layout.
   HomeLayout home_layout = 28;
+
+  // Launcher step 4. Tiles: the strip's options and its replay gate.
+  TileSettings tiles = 29;
+}
+
+message TileSettings {
+  bool strip_off = 1;          // Settings → Home: "Suggested actions" turned off
+  bool double_tap_off = 2;     // double-tap empty space to lock (on by default)
+  string capture_pkg = 3;      // the app Capture sends to; empty = ask
+  // TileReplay's latest decision (weekly). judged = false: not enough tile uses yet, strip on.
+  bool judged = 4;
+  bool gate_on = 5;
+  string reason = 6;
+  double hit_rate = 7;
+  double precision = 8;
+  int32 uses = 9;
+  int64 replay_ts = 10;
+  // Tiles hidden from the strip and search ("Hide this action").
+  repeated string hidden = 11;
 }
 
 // Home's zones and their options. Every field is written whenever the message is set.

@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -92,6 +94,12 @@ sealed interface SearchResult {
         override val key get() = "s:" + s.key
         override val label get() = s.label
     }
+
+    /** A built-in action (launcher step 4), matched by name or keyword ("torch" finds Flashlight). */
+    data class Action(val tile: com.muthukumar.augur.core.context.Tile, override val match: Match, override val p: Double = 0.0) : SearchResult {
+        override val key get() = "t:" + tile.id
+        override val label get() = tile.label
+    }
 }
 
 /**
@@ -101,14 +109,16 @@ sealed interface SearchResult {
  * the top result. Back, Home, or a pull down at the list top closes it.
  */
 @Composable
-fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchOptions, onClose: () -> Unit) {
+fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchOptions, onTile: (com.muthukumar.augur.core.context.Tile) -> Unit, onClose: () -> Unit) {
     val shortcuts by produceState(emptyList<ShortcutEntry>()) { value = vm.shortcuts() }
     val suggested = remember { vm.suggested() } // read once: the grid doesn't change while search is open
+    val hidden = vm.tileSettings.collectAsState().value.hiddenList.toSet()
     LaunchedEffect(Unit) { vm.zeroQueryShown() }
     SearchContent(
         apps = apps,
         shortcuts = shortcuts,
         suggested = suggested,
+        tiles = com.muthukumar.augur.core.context.Tile.entries.filter { it.id !in hidden },
         p = { vm.p(it) },
         icons = object : SearchIcons {
             override suspend fun app(a: AppEntry, px: Int) = vm.icon(a, px)
@@ -121,6 +131,7 @@ fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchO
                 vm.launch(s, launchOptions.rect(bounds), launchOptions.bundle(bounds))
             override suspend fun suggested(e: RowEntry, rank: Int, bounds: androidx.compose.ui.geometry.Rect?) =
                 vm.launch(e, LaunchSource.SEARCH, rank, launchOptions.rect(bounds), launchOptions.bundle(bounds))
+            override fun tile(t: com.muthukumar.augur.core.context.Tile) = onTile(t)
         },
         onClose = onClose,
     )
@@ -135,14 +146,23 @@ interface SearchLauncher {
     suspend fun app(a: AppEntry, source: LaunchSource, slot: Int?, bounds: androidx.compose.ui.geometry.Rect?): Boolean
     suspend fun shortcut(s: ShortcutEntry, bounds: androidx.compose.ui.geometry.Rect?): Boolean
     suspend fun suggested(e: RowEntry, rank: Int, bounds: androidx.compose.ui.geometry.Rect?): Boolean
+    /** Closes search and runs [t] (outlives search, which may open the tile's own sheet). */
+    fun tile(t: com.muthukumar.augur.core.context.Tile) = Unit
 }
 
 /** Typed-query order (spec): match kind, then blended p, then label A–Z. */
-internal fun searchResults(query: String, apps: List<AppEntry>, shortcuts: List<ShortcutEntry>, p: (String) -> Double): List<SearchResult> {
+internal fun searchResults(
+    query: String,
+    apps: List<AppEntry>,
+    shortcuts: List<ShortcutEntry>,
+    p: (String) -> Double,
+    tiles: List<com.muthukumar.augur.core.context.Tile> = emptyList(),
+): List<SearchResult> {
     if (query.isBlank()) return emptyList()
     val a = SearchMatcher.rank(apps, query, { it.label }).map { SearchResult.App(it.first, it.second, p(it.first.pkg)) }
     val s = SearchMatcher.rank(shortcuts, query, { it.label }).map { SearchResult.Shortcut(it.first, it.second, p("${it.first.pkg}/${it.first.id}")) }
-    return (a + s).sortedWith(
+    val t = tiles.mapNotNull { tile -> SearchMatcher.matchAction(tile.label, tile.keywords, query)?.let { SearchResult.Action(tile, it) } }
+    return (a + s + t).sortedWith(
         compareBy<SearchResult> { it.match.kind.ordinal }.thenByDescending { it.p }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
     )
 }
@@ -157,18 +177,25 @@ fun SearchContent(
     icons: SearchIcons,
     launcher: SearchLauncher,
     onClose: () -> Unit,
+    tiles: List<com.muthukumar.augur.core.context.Tile> = emptyList(),
 ) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    val results = remember(query, apps, shortcuts) { searchResults(query, apps, shortcuts, p) }
+    val results = remember(query, apps, shortcuts, tiles) { searchResults(query, apps, shortcuts, p, tiles) }
 
     fun launch(r: SearchResult, bounds: androidx.compose.ui.geometry.Rect?) {
+        // An action may open its own sheet (timer, brightness): the launcher closes search and runs it.
+        if (r is SearchResult.Action) {
+            launcher.tile(r.tile)
+            return
+        }
         scope.launch {
             val ok = when (r) {
                 is SearchResult.App -> launcher.app(r.app, LaunchSource.SEARCH, null, bounds)
                 is SearchResult.Shortcut -> launcher.shortcut(r.s, bounds)
+                is SearchResult.Action -> true
             }
             if (!ok) haptics.reject()
             onClose()
@@ -235,7 +262,7 @@ fun SearchContent(
                 if (results.isEmpty()) {
                     item(key = "none") {
                         Text(
-                            "No apps match “${query.trim()}”.",
+                            "Nothing matches “${query.trim()}”.",
                             style = Augur.type.footnote,
                             color = c.textTertiary,
                             modifier = Modifier.padding(12.dp),
@@ -301,7 +328,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, onGo: () -> U
     ) {
         Glyph(AugurGlyphs.search)
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search apps and shortcuts", style = Augur.type.body, color = c.textTertiary)
+            if (query.isEmpty()) Text("Search apps, shortcuts and actions", style = Augur.type.body, color = c.textTertiary)
             BasicTextField(
                 value = query,
                 onValueChange = onChange,
@@ -333,6 +360,7 @@ private fun ResultRow(r: SearchResult, top: Boolean, icons: SearchIcons, modifie
             MatchKind.FUZZY -> "App · fuzzy match"
         }
         is SearchResult.Shortcut -> "Shortcut · ${r.s.appLabel}"
+        is SearchResult.Action -> "Action"
     }
     Row(
         modifier
@@ -351,6 +379,9 @@ private fun ResultRow(r: SearchResult, top: Boolean, icons: SearchIcons, modifie
         when (r) {
             is SearchResult.App -> AppIcon(r.app.key, AugurSize.listIcon, null) { icons.app(r.app, it) }
             is SearchResult.Shortcut -> AppIcon(r.s.key, AugurSize.listIcon, null) { icons.shortcut(r.s, it) }
+            is SearchResult.Action -> Box(Modifier.size(AugurSize.listIcon).clip(CircleShape).background(if (top) c.raised else c.accentSoft), contentAlignment = Alignment.Center) {
+                Glyph(tileGlyph(r.tile), AugurSize.iconMd, c.accent)
+            }
         }
         Column(Modifier.weight(1f)) {
             Text(highlight(r.label, r.match.indices, c.text), style = Augur.type.body, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

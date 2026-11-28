@@ -34,4 +34,25 @@ class SearchMatcherTest {
         assertEquals(MatchKind.WORD_START, SearchMatcher.match("TeamChat", "chat")!!.kind)
         assertNull(SearchMatcher.match("Maps", ""))
     }
+
+    @Test fun actionsMatchByNameOrKeywordButNotFuzzy() {
+        assertEquals(MatchKind.PREFIX, SearchMatcher.matchAction("Flashlight", "torch light lamp", "fla")!!.kind)
+        // A keyword finds it, with nothing in the name bold.
+        val torch = SearchMatcher.matchAction("Flashlight", "torch light lamp", "tor")!!
+        assertEquals(MatchKind.WORD_START, torch.kind)
+        assertEquals(emptyList<Int>(), torch.indices)
+        // "fsh" would be a fuzzy match on the name: actions don't take fuzzy matches.
+        assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "fsh"))
+        // One letter matches the name only, never a keyword.
+        assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "t"))
+    }
+
+    @Test fun actionsAreSearchResults() {
+        val tiles = com.muthukumar.augur.core.context.Tile.entries
+        assertEquals(listOf("Flashlight"), searchResults("torch", emptyList(), emptyList(), { 0.0 }, tiles).map { it.label })
+        // "dnd" is a keyword of Do Not Disturb; "ti" is the start of Timer.
+        assertEquals(listOf("Do Not Disturb"), searchResults("dnd", emptyList(), emptyList(), { 0.0 }, tiles).map { it.label })
+        assertEquals("Timer", searchResults("ti", emptyList(), emptyList(), { 0.0 }, tiles).first().label)
+        assertEquals(emptyList<SearchResult>(), searchResults("torch", emptyList(), emptyList(), { 0.0 }))
+    }
 }
