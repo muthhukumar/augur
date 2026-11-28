@@ -28,9 +28,8 @@ class HomeSession @Inject constructor(
 ) {
     @Volatile private var ingest: Job? = null
 
-    fun onHomeShown(canIngest: Boolean) {
+    fun onHomeShown(canIngest: Boolean, shownAt: Long = clock.millis()) {
         if (!canIngest) return
-        val shownAt = clock.millis()
         ingest = scope.launch {
             runCatching { ingestor.ingest() }
             log.latestScreenOn()?.let { log.setHomeShownTs(it.id, shownAt) }

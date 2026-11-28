@@ -91,6 +91,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
         android.os.Trace.beginAsyncSection("Augur.returnHome", 0)
         window.decorView.viewTreeObserver.registerFrameCommitCallback {
             android.os.Trace.endAsyncSection("Augur.returnHome", 0)
+            vm.firstFrameDrawn()
         }
         vm.onResume()
     }

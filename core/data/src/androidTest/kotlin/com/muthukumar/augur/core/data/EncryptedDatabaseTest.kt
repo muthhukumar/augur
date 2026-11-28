@@ -25,15 +25,60 @@ class EncryptedDatabaseTest {
     private val name = "augur-enc-test.db"
     private val file: File get() = context.getDatabasePath(name)
 
+    private val marker: File get() = File(context.noBackupFilesDir, "$name.rawkey")
+
     @Before fun setUp() {
         System.loadLibrary("sqlcipher")
         context.deleteDatabase(name)
+        marker.delete()
         val db = EncryptedDatabase.open(context, DatabaseKey(context).passphrase(), name)
         runBlocking { db.logDao().insertEvent(UsageEvent(0, 1L, "com.example.secret", null, UsageEventType.ACTIVITY_RESUMED, 1)) }
         db.close()
     }
 
-    @After fun tearDown() { context.deleteDatabase(name) }
+    @After fun tearDown() {
+        context.deleteDatabase(name)
+        marker.delete()
+    }
+
+    // ---- M4: raw key (no PBKDF2)
+
+    @Test fun aNewDatabaseUsesTheRawKeyNotThePassphrase() {
+        val secret = DatabaseKey(context).passphrase()
+        assertTrue(marker.exists())
+        openWith(EncryptedDatabase.rawKey(secret)) // opens
+        assertRejected(secret) // the old passphrase form no longer does
+    }
+
+    @Test fun aPassphraseDatabaseIsReEncryptedWithItsDataIntact() {
+        // A pre-M4 database: the same secret used as a passphrase, in WAL mode, with a row.
+        context.deleteDatabase(name)
+        marker.delete()
+        val secret = DatabaseKey(context).passphrase()
+        SQLiteDatabase.openOrCreateDatabase(file.path, secret, null, null, null).use { db ->
+            db.rawQuery("PRAGMA journal_mode = WAL", null).use { it.moveToFirst() }
+            db.execSQL("CREATE TABLE old(v TEXT)")
+            db.execSQL("INSERT INTO old VALUES ('kept')")
+        }
+
+        val room = EncryptedDatabase.open(context, secret, name)
+        room.openHelper.writableDatabase.query("SELECT v FROM old").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("kept", it.getString(0))
+        }
+        room.close()
+
+        assertTrue(marker.exists())
+        openWith(EncryptedDatabase.rawKey(secret))
+        assertRejected(secret)
+        // Reopening doesn't rekey again and still works.
+        EncryptedDatabase.open(context, secret, name).also { it.openHelper.writableDatabase }.close()
+    }
+
+    private fun openWith(key: ByteArray) {
+        SQLiteDatabase.openDatabase(file.path, key, null, SQLiteDatabase.OPEN_READONLY, null, null)
+            .use { it.rawQuery("SELECT count(*) FROM sqlite_master", null).use { c -> assertTrue(c.moveToFirst()) } }
+    }
 
     @Test fun fileIsNotPlainSqlite() {
         val header = file.readBytes().copyOfRange(0, 16)
