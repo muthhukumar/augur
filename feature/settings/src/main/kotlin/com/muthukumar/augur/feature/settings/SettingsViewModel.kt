@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.muthukumar.augur.feature.settings
 
 import android.appwidget.AppWidgetManager
@@ -31,6 +33,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import com.muthukumar.augur.core.context.ababSchedule
+import com.muthukumar.augur.core.context.armAt
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Clock
@@ -81,6 +86,10 @@ class SettingsViewModel @Inject constructor(
     private val catalog: AppCatalog,
     private val overrides: RungOverrides,
     private val thresholds: ThresholdsUpdater,
+    private val experiment: com.muthukumar.augur.core.context.ExperimentControl,
+    private val metrics: com.muthukumar.augur.core.context.MetricsSource,
+    private val scorecard: com.muthukumar.augur.core.context.Scorecard,
+    private val log: com.muthukumar.augur.core.data.LogDao,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
@@ -111,6 +120,32 @@ class SettingsViewModel @Inject constructor(
         val awm = AppWidgetManager.getInstance(context)
         slots.mapNotNull { w -> awm.getAppWidgetInfo(w.appWidgetId)?.let { WidgetChoice(w.appWidgetId, it.loadLabel(context.packageManager)) } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Re-read on every open of Experiment or Scorecard (the metrics come from the raw tables). */
+    private val refresh = MutableStateFlow(0)
+    fun refresh() { refresh.value++ }
+
+    val experimentState: StateFlow<ExperimentState?> = combine(settings.data, refresh) { s, _ -> s }.mapLatest { s ->
+        val now = clock.millis()
+        val schedule = s.ababSchedule()
+        val verdict = schedule?.let { com.muthukumar.augur.eval.Abab.evaluate(it, metrics.load(it.startTs, minOf(now, it.endTs)), now) }
+        experimentState(schedule, verdict, now, EngineFlags.of(s).enabled.sortedBy { it.ordinal }.joinToString(", ") { it.name }, zone)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val scorecardState: StateFlow<ScorecardState?> = refresh.mapLatest {
+        val now = clock.millis()
+        val w = scorecard.weeks(now)
+        val labels = catalog.apps.value.associate { it.pkg to it.label }
+        val time = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(zone)
+        val corrections = log.correctionsBetween(w.thisWeekStart, now + 1).sortedByDescending { it.ts }.map {
+            val pkg = it.pkg?.substringBefore('/')
+            CorrectionRow(labels[pkg] ?: pkg ?: "Unknown app", if (it.kind == com.muthukumar.augur.core.data.FeedbackKind.NOT_NOW) "Not now" else "Never here", time.format(Instant.ofEpochMilli(it.ts)))
+        }
+        scorecardState(w.thisWeek, w.lastWeek, w.thisWeekStart, corrections, zone)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun startExperiment() = viewModelScope.launch { experiment.start() }
+    fun stopExperiment() = viewModelScope.launch { experiment.stop() }
 
     private val _rebuilding = MutableStateFlow(false)
     /** True while a half-life change rebuilds the counts. */
@@ -168,6 +203,7 @@ internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model:
         "Last replay ${day.format(Instant.ofEpochMilli(it.runTs))} · held-out week ${date.format(Instant.ofEpochMilli(it.windowStart))}–${date.format(Instant.ofEpochMilli(it.windowEnd))}"
     } ?: "No replay yet. It runs weekly while the phone charges and is idle."
     val states = s.rungsList.associateBy { it.rung }
+    val armA = s.armAt(System.currentTimeMillis()) == com.muthukumar.augur.core.data.ExperimentArm.A
     val enabled = EngineFlags.of(s).enabled
     val l0Top4 = run.firstOrNull { it.scope == "HOME" && it.rung == "L0" && it.nEvents > 0 }?.top4
     val rows = Rung.entries.map { r ->
@@ -190,7 +226,7 @@ internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model:
     val confirmed = modes.count { it.confirmed }
     val proposed = modes.size - confirmed
     return IntelligenceState(
-        header = header,
+        header = if (armA) "$header. Experiment week A: only L0 ranks the row this week." else header,
         rungs = rows,
         modes = when {
             confirmed > 0 -> "$confirmed confirmed" + if (proposed > 0) " · $proposed proposed" else ""

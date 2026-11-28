@@ -61,7 +61,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -94,6 +101,8 @@ interface HomeActions {
     fun expandNotifications()
     fun openLogger()
     fun openSettings()
+    /** Settings → Scorecard: this week's numbers and corrections. */
+    fun openScorecard()
 }
 
 /**
@@ -208,6 +217,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                             when (c) {
                                 is HomeCard.Permission -> actions.fixPermission(c.missing)
                                 is HomeCard.ModeProposal -> vm.saveMode(c)
+                                is HomeCard.Score -> actions.openScorecard()
                                 else -> Unit
                             }
                         }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
@@ -246,6 +256,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             }, onSettings = {
                 vm.closeOverlays()
                 actions.openSettings()
+            }, onScorecard = {
+                vm.closeOverlays()
+                actions.openScorecard()
             })
             Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
             is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
@@ -434,6 +447,7 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
         is HomeCard.PlaceName -> CardContent(AugurGlyphs.pin, "Name this place? ${ordinal(card.visits)} visit", "", Tone.PLAIN)
         HomeCard.FirstRun -> CardContent(AugurGlyphs.sparkle, "Suggestions get better this week", "Started from 30 days of usage history. Swipe to dismiss.", Tone.PLAIN)
         is HomeCard.ModeProposal -> CardContent(AugurGlyphs.clock, "Save this routine as a mode?", card.label, Tone.PLAIN)
+        is HomeCard.Score -> CardContent(AugurGlyphs.bars, "Your next app was in the row ${card.inTen} times in 10", scoreBody(card), Tone.PLAIN)
     }
     val (well, glyph) = when (tone) {
         Tone.DANGER -> c.dangerSoft to c.danger
@@ -486,8 +500,22 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(36.dp).clip(RoundedCornerShape(AugurRadius.radiusSm)).background(well), contentAlignment = Alignment.Center) {
-                Glyph(icon, AugurSize.iconMd, glyph)
+            if (card is HomeCard.Score) {
+                // The M0 scorecard: "7/10" in place of the icon well.
+                Text(
+                    buildAnnotatedString {
+                        append("${card.inTen}")
+                        withStyle(SpanStyle(fontSize = 14.sp, fontWeight = FontWeight(500), color = c.textSecondary)) { append("/10") }
+                    },
+                    style = Augur.type.title1.copy(fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight(600), letterSpacing = (-0.6).sp, fontFeatureSettings = "tnum"),
+                    color = c.text,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(56.dp).clearAndSetSemantics { },
+                )
+            } else {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(AugurRadius.radiusSm)).background(well), contentAlignment = Alignment.Center) {
+                    Glyph(icon, AugurSize.iconMd, glyph)
+                }
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.text, maxLines = if (card is HomeCard.ModeProposal) 2 else 1, overflow = TextOverflow.Ellipsis)
@@ -502,6 +530,16 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
                         }
                         NameChip("Skip", ghost = true, onClick = onDismiss)
                     }
+                } else if (card is HomeCard.Score) {
+                    // "Corrections (4)" is the link (the whole card opens the scorecard).
+                    val link = "Corrections (${card.corrections})"
+                    Text(
+                        buildAnnotatedString {
+                            append(body.removeSuffix(link))
+                            withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(link) }
+                        },
+                        style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 } else {
                     Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = if (card is HomeCard.ModeProposal) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -536,6 +574,16 @@ private fun NameChip(text: String, ghost: Boolean, onClick: () -> Unit) {
     }
 }
 
+internal fun scoreBody(card: HomeCard.Score): String {
+    val change = when {
+        card.lastInTen == null -> "This week"
+        card.inTen > card.lastInTen -> "This week · up from ${card.lastInTen} in 10"
+        card.inTen < card.lastInTen -> "This week · down from ${card.lastInTen} in 10"
+        else -> "This week · same as last week"
+    }
+    return "$change · Corrections (${card.corrections})"
+}
+
 private fun ordinal(n: Int): String {
     val suffix = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
     return "$n$suffix"
@@ -548,7 +596,7 @@ private data class CardContent(val icon: androidx.compose.ui.graphics.vector.Ima
 
 /** Long-press on empty home space: the context the layout was read in. */
 @Composable
-private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () -> Unit, onSettings: () -> Unit) {
+private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () -> Unit, onSettings: () -> Unit, onScorecard: () -> Unit) {
     val c = Augur.colors
     val info by produceState<ContextInfo?>(null) { value = vm.contextInfo() }
     AugurSheet(onDismiss = onDismiss) {
@@ -571,7 +619,10 @@ private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () 
             }
         }
         Box(Modifier.padding(top = 12.dp, bottom = 4.dp).fillMaxWidth().height(1.dp).background(c.line))
-        SheetRow(AugurGlyphs.gear, "Settings", "Intelligence, places and modes", onClick = onSettings) {
+        SheetRow(AugurGlyphs.gear, "Settings", "Intelligence, experiment, places and modes", onClick = onSettings) {
+            Glyph(AugurGlyphs.chevR, 18.dp)
+        }
+        SheetRow(AugurGlyphs.bars, "Scorecard", "This week's hit rate, unlock-to-app time and corrections", onClick = onScorecard) {
             Glyph(AugurGlyphs.chevR, 18.dp)
         }
         SheetRow(AugurGlyphs.database, "Logger", "Ingestion status, gaps and today's launches", onClick = onLogger) {

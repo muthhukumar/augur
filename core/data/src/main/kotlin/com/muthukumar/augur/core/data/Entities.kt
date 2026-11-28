@@ -108,6 +108,8 @@ data class Shown(
     val score: Float,
     val rungMask: Int,
     val modelVersion: Int,
+    /** M6: the visible slot (1–8) a ROW entry sat in; null when it was only logged by rank. Slot churn needs it. */
+    val slot: Int? = null,
 )
 
 @Entity(indices = [Index("ts")])

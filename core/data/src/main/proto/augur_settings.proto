@@ -57,6 +57,18 @@ message AugurSettings {
   // The weekly ModeDetector run, shown in Settings.
   int64 mode_detection_ts = 22;
   string mode_detection_summary = 23;
+
+  // M6. The ABAB experiment (one at a time). start_ts = 0: none started.
+  Experiment experiment = 24;
+  // Start of the week (Monday 00:00) whose scorecard card was swiped away.
+  int64 scorecard_dismissed_week = 25;
+}
+
+message Experiment {
+  int64 start_ts = 1;    // a Monday 00:00, local time
+  int64 stopped_ts = 2;  // 0 = not stopped
+  int64 created_ts = 3;  // when Start was tapped
+  string zone = 4;       // the time zone the weeks were laid out in
 }
 
 message OverrideEntry {

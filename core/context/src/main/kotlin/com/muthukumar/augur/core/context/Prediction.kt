@@ -63,6 +63,13 @@ data class EngineFlags(val enabled: Set<Rung>, val weights: Weights) {
             return EngineFlags(on, Weights(w))
         }
 
+        /**
+         * What actually ranks at [now]: in an ABAB arm-A week, L0 alone with sticky slots (no
+         * follow-on, L3, L4 or boost); otherwise [of] (arm B is the configuration FlagController enabled).
+         */
+        fun live(s: AugurSettings, now: Long): EngineFlags =
+            if (s.armAt(now) == com.muthukumar.augur.core.data.ExperimentArm.A) EngineFlags(setOf(Rung.L0), Weights.DEFAULT) else of(s)
+
         /** Manual overrides from Settings: forced on / forced off. */
         fun overrides(s: AugurSettings): Map<Rung, Boolean> = s.rungsList.filter { it.override != 0 }
             .mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung }?.let { it to (r.override == 1) } }.toMap()
@@ -79,6 +86,7 @@ class Predictor @Inject constructor(
     private val settings: SettingsStore,
     private val models: ModelStore,
     private val bandit: BanditStore,
+    private val clock: Clock,
 ) {
     private val mutex = Mutex()
     private var engine: Engine? = null
@@ -96,7 +104,7 @@ class Predictor @Inject constructor(
     /** Forget the in-memory counts (after a rebuild). */
     suspend fun invalidate() = mutex.withLock { engine = null; loadedAt = "" }
 
-    suspend fun flags(): EngineFlags = EngineFlags.of(settings.data.first())
+    suspend fun flags(): EngineFlags = EngineFlags.live(settings.data.first(), clock.millis())
 
     suspend fun rank(ctx: Ctx, cands: List<Cand>): List<Ranked> {
         val f = flags()

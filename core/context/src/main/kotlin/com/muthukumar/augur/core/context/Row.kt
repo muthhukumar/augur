@@ -236,7 +236,7 @@ class RowController @Inject constructor(
         scope.launch {
             val id = session.screenOnId() // waits briefly for ingestion, so the row is filed under this session
             val rows = r.shown.map { (rank, x) ->
-                Shown(0, id, ShownSurface.ROW, rank, x.cand.pkg, x.cand.shortcutId, null, x.p.toFloat(), r.rungMask, MODEL_VERSION)
+                Shown(0, id, ShownSurface.ROW, rank, x.cand.pkg, x.cand.shortcutId, null, x.p.toFloat(), r.rungMask, MODEL_VERSION, slot = x.slot.takeIf { it > 0 })
             } + r.widgets.mapIndexed { i, w ->
                 Shown(0, id, ShownSurface.STACK, i + 1, w.pkg, null, w.widgetId, w.p.toFloat(), r.rungMask, MODEL_VERSION)
             }
