@@ -4,6 +4,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.app.WallpaperColors
+import android.app.WallpaperManager
+import com.muthukumar.augur.core.design.HomeLegibility
+import com.muthukumar.augur.core.design.HomeTextChoice
+import kotlinx.coroutines.launch
 import com.muthukumar.augur.core.data.Cell
 import android.content.Intent
 import android.net.Uri
@@ -68,8 +73,31 @@ class HomeActivity : ComponentActivity(), HomeActions {
         })
         openRequested(intent)
         val onboarded = settings.data.map { it.onboarded }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+        val textChoice = settings.data.map { HomeTextChoice.entries.getOrElse(it.wallpaper.homeText) { HomeTextChoice.AUTO } }
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, HomeTextChoice.AUTO)
+        watchWallpaperColors()
         setContent {
-            AugurTheme {
+            val colors by wallColors.collectAsStateWithLifecycle()
+            val choice by textChoice.collectAsStateWithLifecycle()
+            val overlay by vm.overlay.collectAsStateWithLifecycle()
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val tone = androidx.compose.runtime.remember(colors, choice, systemDark) {
+                HomeLegibility.of(
+                    choice,
+                    colors?.let { (it.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0 },
+                    colors?.primaryColor?.toArgb()?.let(HomeLegibility::luminance),
+                    systemDark,
+                )
+            }
+            // Status and nav bar icons read against the wallpaper; search is opaque, so it follows the theme.
+            val lightBars = if (overlay == com.muthukumar.augur.feature.home.Overlay.Search) !systemDark else !tone.lightText
+            androidx.compose.runtime.LaunchedEffect(lightBars) {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = lightBars
+                    isAppearanceLightNavigationBars = lightBars
+                }
+            }
+            AugurTheme(home = tone) {
                 val done by onboarded.collectAsStateWithLifecycle()
                 when (done) {
                     null -> Unit
@@ -78,6 +106,25 @@ class HomeActivity : ComponentActivity(), HomeActions {
                 }
             }
         }
+    }
+
+    /** The system wallpaper's colours: read once off the main thread, then on every change. */
+    private val wallColors = kotlinx.coroutines.flow.MutableStateFlow<WallpaperColors?>(null)
+    private val colorsListener = WallpaperManager.OnColorsChangedListener { colors, which ->
+        if ((which and WallpaperManager.FLAG_SYSTEM) != 0) wallColors.value = colors
+    }
+
+    private fun watchWallpaperColors() {
+        val wm = WallpaperManager.getInstance(this)
+        wm.addOnColorsChangedListener(colorsListener, android.os.Handler(mainLooper))
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()?.let { c -> if (wallColors.value == null) wallColors.value = c }
+        }
+    }
+
+    override fun onDestroy() {
+        WallpaperManager.getInstance(this).removeOnColorsChangedListener(colorsListener)
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -102,6 +149,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
             vm.firstFrameDrawn()
         }
         vm.onResume()
+        sendWallpaperBand()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -204,6 +252,24 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     override fun openSettings() {
         startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    /** Last band sent, re-sent on resume (a new wallpaper engine starts without it). */
+    private var wallpaperBand: Pair<Int, Int>? = null
+
+    override fun wallpaperSpace(top: Int, bottom: Int) {
+        wallpaperBand = top to bottom
+        sendWallpaperBand()
+    }
+
+    private fun sendWallpaperBand() {
+        val (top, bottom) = wallpaperBand ?: return
+        val token = window.decorView.windowToken ?: return
+        runCatching { WallpaperManager.getInstance(this).sendWallpaperCommand(token, RhythmWallpaperService.FREE_SPACE, top, bottom, 0, null) }
+    }
+
+    override fun openWallpaper() {
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PAGE, SettingsActivity.PAGE_WALLPAPER))
     }
 
     override fun openScorecard() {

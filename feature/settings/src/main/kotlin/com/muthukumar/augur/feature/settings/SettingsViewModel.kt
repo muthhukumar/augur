@@ -93,6 +93,8 @@ data class DataState(val summary: String, val retentionDays: Int, val busy: Stri
 /** Settings → Permissions: one row per permission. */
 data class PermissionRow(val key: String, val title: String, val granted: Boolean, val disables: String, val required: Boolean)
 
+private const val RHYTHM_SERVICE = "com.muthukumar.augur.RhythmWallpaperService"
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -138,6 +140,89 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setStrip(on: Boolean) = updateTiles { it.setStripOff(!on) }
+
+    // ---- Home → Wallpaper (launcher step 6)
+
+    data class WallpaperPrefs(
+        val homeText: com.muthukumar.augur.core.design.HomeTextChoice,
+        val style: com.muthukumar.augur.engine.RhythmStyle,
+        val rise: Boolean,
+    )
+
+    val wallpaperPrefs: StateFlow<WallpaperPrefs> = settings.data.map {
+        WallpaperPrefs(
+            com.muthukumar.augur.core.design.HomeTextChoice.entries.getOrElse(it.wallpaper.homeText) { com.muthukumar.augur.core.design.HomeTextChoice.AUTO },
+            com.muthukumar.augur.engine.RhythmStyle.entries.getOrElse(it.wallpaper.rhythmStyle) { com.muthukumar.augur.engine.RhythmStyle.RING },
+            it.wallpaper.rhythmRise,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, WallpaperPrefs(com.muthukumar.augur.core.design.HomeTextChoice.AUTO, com.muthukumar.augur.engine.RhythmStyle.RING, false))
+
+    private fun updateWallpaper(f: (com.muthukumar.augur.core.data.settings.WallpaperSettings.Builder) -> Unit) = viewModelScope.launch {
+        settings.updateData { s -> s.toBuilder().setWallpaper(s.wallpaper.toBuilder().also(f).build()).build() }
+    }
+    fun setHomeText(c: com.muthukumar.augur.core.design.HomeTextChoice) = updateWallpaper { it.setHomeText(c.ordinal) }
+    fun setRhythmStyle(st: com.muthukumar.augur.engine.RhythmStyle) = updateWallpaper { it.setRhythmStyle(st.ordinal) }
+    fun setRhythmRise(on: Boolean) = updateWallpaper { it.setRhythmRise(on) }
+
+    /** The rhythm wallpaper's component (the service lives in the app module). */
+    val rhythmComponent: android.content.ComponentName get() = android.content.ComponentName(context.packageName, RHYTHM_SERVICE)
+
+    /** What's on home now, and the tone home picks over it. Read on resume (wallpapers change outside Augur). */
+    data class WallpaperNow(val kind: String, val rhythm: Boolean, val tone: com.muthukumar.augur.core.design.HomeTone?, val hint: String)
+
+    private val _wallpaperNow = MutableStateFlow<WallpaperNow?>(null)
+    val wallpaperNow: StateFlow<WallpaperNow?> = _wallpaperNow.asStateFlow()
+
+    fun refreshWallpaper() = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val wm = android.app.WallpaperManager.getInstance(context)
+        val info = runCatching { wm.wallpaperInfo }.getOrNull()
+        val rhythm = info?.component == rhythmComponent
+        val kind = when {
+            rhythm -> "Rhythm"
+            info != null -> "Live: ${runCatching { info.loadLabel(context.packageManager).toString() }.getOrDefault(info.packageName)}"
+            else -> "Image"
+        }
+        val colors = runCatching { wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM) }.getOrNull()
+        val dark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val supportsDark = colors?.let { (it.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0 }
+        val lum = colors?.primaryColor?.toArgb()?.let(com.muthukumar.augur.core.design.HomeLegibility::luminance)
+        val choice = wallpaperPrefs.value.homeText
+        val tone = com.muthukumar.augur.core.design.HomeLegibility.of(choice, supportsDark, lum, dark)
+        val hint = when {
+            colors == null -> "Android didn't share this wallpaper's colours, so home follows the system theme."
+            choice != com.muthukumar.augur.core.design.HomeTextChoice.AUTO -> "Set by you: ${if (tone.lightText) "light" else "dark"} text."
+            supportsDark == true -> "This wallpaper is light, so home uses dark text."
+            else -> "This wallpaper is dark, so home uses light text."
+        } + " Scrim behind the row and dock: ${(tone.scrimAlpha * 100).toInt()} %."
+        _wallpaperNow.value = WallpaperNow(kind, rhythm, tone, hint)
+    }
+
+    /** Decodes a gallery image for cropping, its longer side at most [maxSide] px. */
+    suspend fun decodeImage(uri: android.net.Uri, maxSide: Int): android.graphics.Bitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(src) { d, info, _ ->
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                d.setTargetSampleSize(CropMath.sampleSize(info.size.width, info.size.height, maxSide))
+            }
+        }.onFailure { android.util.Log.w("AugurWallpaper", "decode failed", it) }.getOrNull()
+    }
+
+    /** Home, lock or both: `WallpaperManager.FLAG_*`. */
+    enum class WallpaperTarget(val label: String, val flags: Int) {
+        HOME("Home", android.app.WallpaperManager.FLAG_SYSTEM),
+        LOCK("Lock", android.app.WallpaperManager.FLAG_LOCK),
+        BOTH("Both", android.app.WallpaperManager.FLAG_SYSTEM or android.app.WallpaperManager.FLAG_LOCK),
+    }
+
+    /** Sets [bitmap] cropped to [crop]; false if Android refused. */
+    suspend fun setImage(bitmap: android.graphics.Bitmap, crop: CropRect, target: WallpaperTarget): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val rect = android.graphics.Rect(crop.left, crop.top, crop.right, crop.bottom)
+            android.app.WallpaperManager.getInstance(context).setBitmap(bitmap, rect, true, target.flags) != 0
+        }.onFailure { android.util.Log.w("AugurWallpaper", "setBitmap failed", it) }.getOrDefault(false)
+            .also { refreshWallpaper() }
+    }
 
     // ---- Home → Moments (launcher step 5)
 

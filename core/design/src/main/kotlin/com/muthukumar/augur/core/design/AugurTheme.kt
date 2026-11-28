@@ -157,6 +157,22 @@ val AugurLightColors = AugurColors(
     homeShadow = Color(0x00FFFFFF),
 )
 
+/**
+ * The home-over-wallpaper roles from the light or dark set, chosen by the wallpaper rather than the
+ * system theme ([HomeTone]); the scrim's alpha adapts to the wallpaper's contrast.
+ */
+fun AugurColors.withHome(tone: HomeTone): AugurColors {
+    val src = if (tone.lightText) AugurDarkColors else AugurLightColors
+    return copy(
+        homeGlass = src.homeGlass,
+        homeGlassLine = src.homeGlassLine,
+        homeScrim = src.homeScrim.copy(alpha = tone.scrimAlpha),
+        homeText = src.homeText,
+        homeTextSecondary = src.homeTextSecondary,
+        homeShadow = src.homeShadow,
+    )
+}
+
 // ------------------------------------------------------------------ space, radius, size
 
 object AugurSpace {
@@ -405,9 +421,10 @@ fun systemReducedMotion(): Boolean {
 fun AugurTheme(
     dark: Boolean = isSystemInDarkTheme(),
     reduceMotion: Boolean = systemReducedMotion(),
+    home: HomeTone? = null,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (dark) AugurDarkColors else AugurLightColors
+    val colors = (if (dark) AugurDarkColors else AugurLightColors).let { base -> if (home == null) base else base.withHome(home) }
     val type = remember { augurType(AugurFonts.Sans, AugurFonts.Mono) }
     val motion = remember(reduceMotion) { AugurMotionScheme(reduceMotion) }
     val m3 = if (dark) {

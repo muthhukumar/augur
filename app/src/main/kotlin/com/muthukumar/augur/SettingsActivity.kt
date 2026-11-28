@@ -21,7 +21,11 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AugurTheme {
-                val start = if (intent.getStringExtra(EXTRA_PAGE) == PAGE_SCORECARD) SettingsPage.Scorecard else SettingsPage.Hub
+                val start = when (intent.getStringExtra(EXTRA_PAGE)) {
+                    PAGE_SCORECARD -> SettingsPage.Scorecard
+                    PAGE_WALLPAPER -> SettingsPage.Wallpaper
+                    else -> SettingsPage.Hub
+                }
                 SettingsScreen(vm, start = start, onClose = ::finish)
             }
         }
@@ -30,5 +34,6 @@ class SettingsActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PAGE = "page"
         const val PAGE_SCORECARD = "scorecard"
+        const val PAGE_WALLPAPER = "wallpaper"
     }
 }

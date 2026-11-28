@@ -102,6 +102,10 @@ interface LogDao {
     )
     suspend fun nearestContext(ts: Long, withinMs: Long): ContextSnapshot?
 
+    /** The confirmed mode of the latest context sample, or null (the rhythm wallpaper's tint). */
+    @Query("SELECT modeId FROM ContextSnapshot ORDER BY ts DESC, id DESC LIMIT 1")
+    suspend fun latestModeId(): Long?
+
     /** Every launch, minus those of [NonLaunchPackage]s: what counts and replay read. */
     @Query("SELECT * FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
     suspend fun allLaunches(): List<Launch>
