@@ -330,6 +330,7 @@ interface HomeDao {
     @Query("SELECT * FROM WidgetSlot ORDER BY `order`") fun widgets(): Flow<List<WidgetSlot>>
     @Query("SELECT * FROM WidgetSlot ORDER BY `order`") suspend fun widgetList(): List<WidgetSlot>
     @Upsert suspend fun upsertWidget(slot: WidgetSlot)
+    @Upsert suspend fun upsertWidgets(slots: List<WidgetSlot>)
     @Query("DELETE FROM WidgetSlot WHERE appWidgetId = :id") suspend fun deleteWidget(id: Int)
     @Query("UPDATE WidgetSlot SET pinnedUntil = :until WHERE appWidgetId = :id") suspend fun pinWidget(id: Int, until: Long?)
 }

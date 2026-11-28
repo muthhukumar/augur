@@ -104,7 +104,8 @@ import kotlin.math.roundToInt
 
 /** What home needs from its activity: things that start other screens or need activity results. */
 interface HomeActions {
-    fun addWidget(info: AppWidgetProviderInfo)
+    /** Bind [info] and add it at [at] (dropped on the grid) or the first free spot, at [spans] cells. */
+    fun addWidget(info: AppWidgetProviderInfo, at: com.muthukumar.augur.core.data.Cell? = null, spans: Pair<Int, Int>? = null)
     fun fixPermission(missing: MissingPermission)
     fun expandNotifications()
     fun openLogger()
@@ -121,7 +122,7 @@ interface HomeActions {
 fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val apps by vm.apps.collectAsStateWithLifecycle()
     val dock by vm.dock.collectAsStateWithLifecycle()
-    val widgets by vm.widgets.collectAsStateWithLifecycle()
+    val widgetGroups by vm.widgetGroups.collectAsStateWithLifecycle()
     val card by vm.card.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
     val focusUntil by vm.focusUntil.collectAsStateWithLifecycle()
@@ -138,6 +139,14 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val scope = rememberCoroutineScope()
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
     val drag = remember { DockDrag() }
+    // A widget dragged out of the picker: released over the grid, it is bound and placed there.
+    val widgetDrop = remember { WidgetDrop() }
+    widgetDrop.onDrop = { item, cell ->
+        if (cell != null) {
+            haptics.correction()
+            actions.addWidget(item.info, cell, item.spanX to item.spanY)
+        }
+    }
     drag.onDrop = {
         drag.end()?.let { (item, slot) ->
             if (slot != null) {
@@ -243,7 +252,13 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 val content: @Composable () -> Unit = {
                     when (zone) {
                         HomeZone.WIDGETS -> Box(Modifier.semantics { traversalIndex = 0f }) {
-                            WidgetStack(vm, widgets, now, visit, best = vm::bestWidget, onAdd = { vm.show(Overlay.WidgetPicker) })
+                            WidgetGridZone(
+                                vm, widgetGroups, now, visit,
+                                editing = edit?.selected == HomeZone.WIDGETS,
+                                selected = edit?.widget,
+                                drop = widgetDrop,
+                                onAdd = { vm.show(Overlay.WidgetPicker) },
+                            )
                         }
                         HomeZone.CARD -> if (editing) EditCardPlaceholder() else CardZone(vm, actions, card)
                         HomeZone.ROW -> PredictionRow(row, visit, rowActions, layout, Modifier.semantics { traversalIndex = 1f })
@@ -267,7 +282,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         zone = zone,
                         selected = edit?.selected == zone,
                         // The dock's icons take touches while it is selected (drag to reorder).
-                        passThrough = zone == HomeZone.DOCK && edit?.selected == HomeZone.DOCK,
+                        // So do the selected grid's widgets (drag to move, handles to resize).
+                        passThrough = (zone == HomeZone.DOCK || zone == HomeZone.WIDGETS) && edit?.selected == zone,
                         reorder = reorder,
                         modifier = Modifier.padding(top = gap),
                         onSelect = { haptics.detent(); vm.select(zone) },
@@ -282,7 +298,12 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             }
         }
 
-        if (editing) EditPanel(vm, edit!!, layout, Modifier.align(Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) })
+        if (editing) EditPanel(
+            vm, edit!!, layout, Modifier.align(if (edit?.selected == HomeZone.WIDGETS) Alignment.BottomCenter else Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) },
+            widget = widgetGroups.firstOrNull { it.key == edit?.widget },
+            onRemoveWidget = { haptics.correction(); vm.removeWidget(it) },
+            onUnstack = { haptics.correction(); vm.unstack(it) },
+        )
 
         AnimatedVisibility(
             visible = overlay == Overlay.Search,
@@ -327,7 +348,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 vm.closeOverlays()
                 actions.openScorecard()
             })
-            Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
+            Overlay.WidgetPicker -> WidgetPicker(vm, refused, widgetDrop, onPick = { info, spans -> actions.addWidget(info, null, spans) }, onDismiss = vm::closeOverlays)
             is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { if (editing) vm.editDockSlot(o.slot, it) else vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
             is Overlay.Action -> ActionSheet(
                 e = o.entry,
@@ -344,6 +365,27 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             )
             is Overlay.DockReplace -> DockReplaceSheet(o.app, dock, rowActions, onPick = { slot -> vm.pinPredicted(o.app, slot) }, onDismiss = vm::closeOverlays)
             else -> Unit
+        }
+
+        // A widget dragged from the picker follows the finger at its size on the grid.
+        widgetDrop.item?.let { item ->
+            val spec = vm.grid.collectAsStateWithLifecycle().value
+            if (spec != null) {
+                val r = root
+                val p = r?.windowToLocal(widgetDrop.pointer) ?: widgetDrop.pointer
+                val wDp = item.spanX * spec.cellW - com.muthukumar.augur.core.data.WidgetGrid.CELL_PAD
+                val hDp = item.spanY * spec.cellH - com.muthukumar.augur.core.data.WidgetGrid.CELL_PAD
+                val d = LocalDensity.current
+                Box(
+                    Modifier
+                        .offset { IntOffset((p.x - with(d) { wDp.dp.toPx() } / 2).roundToInt(), (p.y - with(d) { hDp.dp.toPx() } / 2).roundToInt()) }
+                        .size(wDp.dp, hDp.dp)
+                        .graphicsLayer { scaleX = 1.04f; scaleY = 1.04f; shadowElevation = 16f; shape = RoundedCornerShape(20.dp); clip = true; alpha = 0.92f }
+                        .background(Augur.colors.raised),
+                ) {
+                    item.preview?.let { androidx.compose.foundation.Image(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp)) }
+                }
+            }
         }
     }
     }

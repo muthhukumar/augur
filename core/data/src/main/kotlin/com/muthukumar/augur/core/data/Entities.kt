@@ -1,5 +1,6 @@
 package com.muthukumar.augur.core.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -220,7 +221,12 @@ data class AppMeta(
     val excludedPlaces: List<Long>,
 )
 
-/** One widget in the home stack, in [order]. [pinnedUntil] overrides ranking until then. */
+/**
+ * One widget on the home grid. Widgets with the same [stack] are one smart stack and share its cell
+ * ([col], [row], [spanX] × [spanY]); a widget on its own has `stack = appWidgetId`. [order] orders a
+ * stack's members. [pinnedUntil] overrides ranking until then. DB v9 added the grid columns: widgets
+ * from before have col = -1 and stack = -1 and are placed as one stack on first load.
+ */
 @Entity(primaryKeys = ["appWidgetId"])
 data class WidgetSlot(
     val appWidgetId: Int,
@@ -228,6 +234,11 @@ data class WidgetSlot(
     val provider: String,
     val order: Int,
     val pinnedUntil: Long?,
+    @ColumnInfo(defaultValue = "-1") val col: Int = -1,
+    @ColumnInfo(defaultValue = "-1") val row: Int = -1,
+    @ColumnInfo(defaultValue = "0") val spanX: Int = 0,
+    @ColumnInfo(defaultValue = "0") val spanY: Int = 0,
+    @ColumnInfo(defaultValue = "-1") val stack: Int = -1,
 )
 
 // ------------------------------------------------------------------ evaluation (M3)

@@ -16,23 +16,30 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 
-/** Gestures the stack reacts to, reported by [StackWidgetHostView]. */
+/** Gestures the grid reacts to, reported by [StackWidgetHostView]. */
 interface WidgetGestures {
-    fun onLongPress(appWidgetId: Int)
+    /** Held still: the menu opens at ([x], [y]), the finger's position in this view. */
+    fun onLongPress(appWidgetId: Int, x: Float, y: Float)
+    /** Horizontal drag of [dx] px since the finger went down (stacks only). */
     fun onDrag(dx: Float)
     fun onDragEnd(velocityX: Float)
     fun onTap(appWidgetId: Int)
 }
 
 /**
- * A hosted widget that lets the widget keep taps and vertical scrolls, but takes horizontal swipes
- * (next widget) and long-presses (widget menu) for the stack.
+ * A hosted widget that lets the widget keep taps and scrolls, but takes long-presses (the widget
+ * menu) and, in a stack ([swipes]), horizontal swipes. Movement is measured in screen coordinates,
+ * because the view itself moves with the swipe.
  */
 class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
     var gestures: WidgetGestures? = null
+    /** A stack takes horizontal swipes; a widget on its own leaves them to the widget. */
+    var swipes = false
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var downRawX = 0f
+    private var downRawY = 0f
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
@@ -42,13 +49,15 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
     private val longPress = Runnable {
         longPressed = true
         // The next event is intercepted, which sends the widget's own views ACTION_CANCEL.
-        gestures?.onLongPress(appWidgetId)
+        gestures?.onLongPress(appWidgetId, downX, downY)
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         track(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX
+                downRawY = ev.rawY
                 downX = ev.x
                 downY = ev.y
                 dragging = false
@@ -57,13 +66,13 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
                 postDelayed(longPress, longPressMs)
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = ev.x - downX
-                val dy = ev.y - downY
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
                 if (abs(dx) > slop || abs(dy) > slop) {
                     moved = true
                     removeCallbacks(longPress)
                 }
-                if (!dragging && abs(dx) > slop && abs(dx) > abs(dy) * 1.2f) {
+                if (swipes && !dragging && abs(dx) > slop && abs(dx) > abs(dy) * 1.2f) {
                     dragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
@@ -85,7 +94,7 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         track(ev)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> if (dragging) gestures?.onDrag(ev.x - downX)
+            MotionEvent.ACTION_MOVE -> if (dragging) gestures?.onDrag(ev.rawX - downRawX)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (dragging) {
                     velocity?.computeCurrentVelocity(1000)
@@ -98,10 +107,14 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
         return dragging || longPressed || super.onTouchEvent(ev)
     }
 
+    /** Velocity in screen coordinates too. */
     private fun track(ev: MotionEvent) {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) recycleVelocity()
         val v = velocity ?: VelocityTracker.obtain().also { velocity = it }
-        v.addMovement(ev)
+        val e = MotionEvent.obtain(ev)
+        e.setLocation(ev.rawX, ev.rawY)
+        v.addMovement(e)
+        e.recycle()
     }
 
     private fun recycleVelocity() {
@@ -109,7 +122,7 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
         velocity = null
     }
 
-    /** Spec: resize the widget to the stack width (and its stack height). */
+    /** Tells the widget its real size on the grid, in dp. */
     fun fitTo(widthDp: Float, heightDp: Float) {
         updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
     }
