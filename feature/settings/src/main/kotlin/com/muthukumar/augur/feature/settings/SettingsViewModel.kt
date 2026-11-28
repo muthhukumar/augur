@@ -169,7 +169,7 @@ internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model:
     } ?: "No replay yet. It runs weekly while the phone charges and is idle."
     val states = s.rungsList.associateBy { it.rung }
     val enabled = EngineFlags.of(s).enabled
-    val l0Top4 = run.firstOrNull { it.scope == "HOME" && it.rung == "L0" }?.top4
+    val l0Top4 = run.firstOrNull { it.scope == "HOME" && it.rung == "L0" && it.nEvents > 0 }?.top4
     val rows = Rung.entries.map { r ->
         val st = states[r.name]
         val numbers = when {
