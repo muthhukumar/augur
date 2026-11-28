@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +111,10 @@ interface HomeActions {
     fun expandNotifications()
     fun openLogger()
     fun openSettings()
+    /** The free band above home's zones (window px), for the rhythm wallpaper to fit into. */
+    fun wallpaperSpace(top: Int, bottom: Int) = Unit
+    /** Settings → Wallpaper (home menu). */
+    fun openWallpaper() = openSettings()
     /** Settings → Scorecard: this week's numbers and corrections. */
     fun openScorecard()
     /** Starts [intent] from the activity (tiles: settings panels, clock, calendar, grant screens). False if nothing handles it. */
@@ -208,6 +213,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     CompositionLocalProvider(LocalDockDrag provides drag, LocalPeek provides peekStarter) {
     // The first touch anywhere freezes the row until home is left (no refinement after it).
     var root by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var contentTop by remember { mutableStateOf(0) }
+    var searchBottom by remember { mutableStateOf(0) }
     Box(
         Modifier.fillMaxSize().onGloballyPositioned { root = it }.pointerInput(Unit) {
             awaitPointerEventScope {
@@ -257,6 +264,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Marks the top of the bottom-anchored zones: the free band ends here (rhythm wallpaper).
+            Spacer(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { contentTop = it.positionInWindow().y.toInt() })
             // Mode chip: the confirmed mode, plus the focus glyph and end time during focus hours.
             AnimatedVisibility(!editing && (mode != null || focusUntil != null), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
                 Column {
@@ -347,7 +356,19 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
         // Drawn after the full-screen gesture column, which would otherwise take its taps.
         // In edit mode the panel covers it; its position is in the panel.
         if (layout.search == SearchPosition.TOP && !editing) {
-            SearchPill(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = AugurSpace.space2)) { vm.show(Overlay.Search) }
+            SearchPill(
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = AugurSpace.space2)
+                    .onGloballyPositioned { searchBottom = (it.positionInWindow().y + it.size.height).toInt() },
+            ) { vm.show(Overlay.Search) }
+        }
+        val statusTop = WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current)
+        val freeTop = if (layout.search == SearchPosition.TOP && !editing) maxOf(searchBottom, statusTop) else statusTop
+        // Not while editing: the edit panel and frames come and go; the band settles on Done.
+        LaunchedEffect(freeTop, contentTop, editing) {
+            if (!editing && contentTop > freeTop) {
+                delay(300) // let zone animations settle before the wallpaper redraws
+                actions.wallpaperSpace(freeTop, contentTop)
+            }
         }
 
         if (editing) EditPanel(
@@ -390,6 +411,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 onEdit = { haptics.correction(); vm.startEdit() },
                 onWhy = { vm.show(Overlay.Context) },
                 onSettings = { vm.closeOverlays(); actions.openSettings() },
+                onWallpaper = { vm.closeOverlays(); actions.openWallpaper() },
                 onDismiss = vm::closeOverlays,
             )
             Overlay.Context -> ContextSheet(vm, onDismiss = vm::closeOverlays, onLogger = {
@@ -530,11 +552,12 @@ private fun CardZone(vm: HomeViewModel, actions: HomeActions, card: HomeCard?) {
 
 /** Long-press on empty space: actions, lock, edit the layout, see why it looks like this, or open Settings. */
 @Composable
-private fun HomeMenu(onActions: () -> Unit, onLock: () -> Unit, onEdit: () -> Unit, onWhy: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+private fun HomeMenu(onActions: () -> Unit, onLock: () -> Unit, onEdit: () -> Unit, onWhy: () -> Unit, onSettings: () -> Unit, onWallpaper: () -> Unit, onDismiss: () -> Unit) {
     AugurSheet(onDismiss = onDismiss) {
         SheetRow(AugurGlyphs.bolt, "Actions", "Flashlight, timer, Do Not Disturb and more", onClick = onActions) { Glyph(AugurGlyphs.chevR, 18.dp) }
         SheetRow(AugurGlyphs.lock, "Lock screen", "Or double-tap empty space", onClick = onLock)
         SheetRow(AugurGlyphs.pencil, "Edit home", "Move, resize and hide the row, dock, widgets and search", onClick = onEdit)
+        SheetRow(AugurGlyphs.image, "Wallpaper", "Your rhythm, a photo, or the system picker", onClick = onWallpaper) { Glyph(AugurGlyphs.chevR, 18.dp) }
         SheetRow(AugurGlyphs.info, "Why this layout", "The context the row was ranked in", onClick = onWhy) { Glyph(AugurGlyphs.chevR, 18.dp) }
         SheetRow(AugurGlyphs.gear, "Settings", onClick = onSettings) { Glyph(AugurGlyphs.chevR, 18.dp) }
     }

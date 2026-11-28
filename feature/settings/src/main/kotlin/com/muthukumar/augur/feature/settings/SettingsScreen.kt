@@ -73,6 +73,7 @@ import kotlin.math.roundToInt
 sealed interface SettingsPage {
     data object Hub : SettingsPage
     data object Home : SettingsPage
+    data object Wallpaper : SettingsPage
     data object Focus : SettingsPage
     data object Data : SettingsPage
     data object Permissions : SettingsPage
@@ -100,7 +101,8 @@ fun SettingsScreen(vm: SettingsViewModel, start: SettingsPage = SettingsPage.Hub
         ) { p ->
             when (p) {
                 SettingsPage.Hub -> Hub(vm, ::back) { stack += it }
-                SettingsPage.Home -> HomeGroup(vm, ::back)
+                SettingsPage.Home -> HomeGroup(vm, ::back) { stack += SettingsPage.Wallpaper }
+                SettingsPage.Wallpaper -> WallpaperPage(vm, ::back)
                 SettingsPage.Focus -> FocusGroup(vm, ::back)
                 SettingsPage.Data -> DataGroup(vm, ::back)
                 SettingsPage.Permissions -> PermissionsGroup(vm, ::back)

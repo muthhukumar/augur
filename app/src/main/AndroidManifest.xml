@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Swipe down on home expands the notification shade (StatusBarManager). -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Settings → Wallpaper sets a gallery image on home, lock or both (WallpaperManager.setBitmap). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
     <queries>
         <intent>
@@ -80,6 +82,20 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- The rhythm wallpaper (launcher step 6): your week, drawn only when shown and on the hour. -->
+        <service
+            android:name=".RhythmWallpaperService"
+            android:exported="true"
+            android:label="@string/rhythm_wallpaper"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/rhythm_wallpaper" />
+        </service>
 
         <!-- Shares the decrypted database export through the share sheet (spec: Settings → Data). -->
         <provider

@@ -80,6 +80,17 @@ message AugurSettings {
   // The clipboard chip (idea 1) and the ongoing pill (idea 4) are on unless these are set.
   bool clip_chip_off = 31;
   bool ongoing_pill_off = 32;
+
+  // Launcher step 6. Wallpaper: home text over it, and the rhythm wallpaper's options.
+  WallpaperSettings wallpaper = 33;
+}
+
+message WallpaperSettings {
+  int32 home_text = 1;     // 0 auto (from the wallpaper's colours), 1 light text, 2 dark text
+  int32 rhythm_style = 2;  // RhythmStyle ordinal: 0 ring, 1 arc
+  // Opt-in calm animation: the week rises in for 600 ms each time the wallpaper is shown, within a
+  // frame budget (a frame over budget ends it at the final picture). Off = drawn once, static.
+  bool rhythm_rise = 3;
 }
 
 message TileSettings {

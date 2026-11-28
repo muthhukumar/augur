@@ -80,7 +80,7 @@ object SettingsLinks {
 // ---------------------------------------------------------------- Home
 
 @Composable
-internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
+internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit, onWallpaper: () -> Unit) {
     val dock by vm.dock.collectAsStateWithLifecycle()
     val widgets by vm.widgets.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
@@ -101,6 +101,7 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
     )
     Frame("Home", onBack) {
         ActionRow(AugurGlyphs.pencil, "Edit home", "Move, hide and resize each part, with a live preview") { openHome(SettingsLinks.OPEN_EDIT_HOME) }
+        ActionRow(AugurGlyphs.image, "Wallpaper", "Your rhythm, a photo, or the system picker; home text over it") { onWallpaper() }
 
         Overline("Layout", Modifier.padding(top = AugurSpace.space4))
         Group {
@@ -253,7 +254,7 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun LayoutLine(label: String, control: @Composable () -> Unit) {
+internal fun LayoutLine(label: String, control: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = Augur.type.bodyStrong, color = Augur.colors.text, modifier = Modifier.weight(1f))
         control()
@@ -261,7 +262,7 @@ private fun LayoutLine(label: String, control: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchLine(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchLine(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val haptics = rememberAugurHaptics()
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pressedScale = 0.99f) { if (on) haptics.toggleOff() else haptics.toggleOn(); onChange(!on) }
@@ -274,7 +275,7 @@ private fun SwitchLine(label: String, on: Boolean, onChange: (Boolean) -> Unit) 
 }
 
 @Composable
-private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Augur.colors.line))
+internal fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Augur.colors.line))
 
 /** A row with move up / move down / remove buttons. */
 @Composable
