@@ -184,11 +184,21 @@ class HomeViewModel @Inject constructor(
         _permissions.value = permissionsReader.read()
         _now.value = clock.millis()
         transient.value = null
-        session.onHomeShown(canIngest = _permissions.value.usageAccess)
+        resumedAt = clock.millis()
         rows.onShown()
         visitStart = clock.millis()
         launchedThisVisit = false
         widgetSince = visitStart
+    }
+
+    private var resumedAt = 0L
+
+    /**
+     * The first frame after `onResume` is on screen: now run ingestion (spec trigger:
+     * `HomeActivity.onResume`). Started a frame later so it doesn't compete with that frame for CPU.
+     */
+    fun firstFrameDrawn() {
+        session.onHomeShown(canIngest = _permissions.value.usageAccess, shownAt = resumedAt)
     }
 
     /** Home left the screen (an app opened, or the screen turned off). */
