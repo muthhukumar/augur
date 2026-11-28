@@ -69,11 +69,11 @@ class L1Scorer(private val counts: Counts, private val alpha: Double = 1.0) : Sc
  * L2, naive Bayes over context features: `ln p(a) + Σ_f ln p(f | a)`, with
  * `p(f | a) = (n(f,a) + 1) / (n(a) + |V_f|)`. Normalised over the candidates.
  */
-class L2Scorer(private val counts: Counts) : Scorer {
+class L2Scorer(private val counts: Counts, private val useClip: Boolean = true) : Scorer {
     override val rung = Rung.L2
 
     override fun logProbs(ctx: Ctx, cands: List<Cand>): DoubleArray {
-        val keys = Features.forQuery(ctx)
+        val keys = Features.forQuery(ctx, useClip)
         val vocab = keys.map { vocab(Family.of(it)!!, ctx, cands.size) }
         val out = DoubleArray(cands.size)
         for (i in cands.indices) {
@@ -93,6 +93,7 @@ class L2Scorer(private val counts: Counts) : Scorer {
         Family.MOTION -> 6.0
         Family.PLACE -> (counts.placeKeys + Features.place(ctx.placeId)).size.toDouble()
         Family.PREV -> nCands + 1.0
+        Family.CLIP -> ClipKind.entries.size.toDouble()
     }
 
     override fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>) = Unit
@@ -106,7 +107,7 @@ class L2Scorer(private val counts: Counts) : Scorer {
         val nApps = counts.apps.size
         var best: Reason.Feature? = null
         var bestLlr = 0.0
-        for (key in Features.forQuery(ctx)) {
+        for (key in Features.forQuery(ctx, useClip)) {
             val family = Family.of(key)!!
             if (key in UNINFORMATIVE) continue
             val hits = counts.feature(key, a)

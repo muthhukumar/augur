@@ -171,6 +171,40 @@ interface LogDao {
     @Query("SELECT screenOnId, pkg, shortcutId FROM Shown WHERE surface = 'ROW' ORDER BY id")
     suspend fun shownRowKeys(): List<ShownKey>
 
+    // ---- launcher step 5
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertClip(c: ClipSeen): Long
+
+    @Query("SELECT * FROM ClipSeen ORDER BY ts, id") suspend fun allClips(): List<ClipSeen>
+
+    /** The newest clip seen at or before [ts]: the clip feature of a launch at [ts] (`engine.ClipFeature`). */
+    @Query("SELECT * FROM ClipSeen WHERE ts <= :ts ORDER BY ts DESC, id DESC LIMIT 1") suspend fun clipAt(ts: Long): ClipSeen?
+
+    /** Row slots of home launches from the row since [fromTs], for the bounce rate per slot. */
+    @Query("SELECT slot FROM Launch WHERE homeOriginated = 1 AND source = 'PREDICTION_ROW' AND slot IS NOT NULL AND ts >= :fromTs AND ts < :toTs")
+    suspend fun rowLaunchSlots(fromTs: Long, toTs: Long): List<Int>
+
+    @Query("SELECT slot FROM Feedback WHERE kind = 'BOUNCE' AND slot IS NOT NULL AND ts >= :fromTs AND ts < :toTs")
+    suspend fun bounceSlots(fromTs: Long, toTs: Long): List<Int>
+
+    @Query("SELECT COUNT(*) FROM Feedback WHERE kind = :kind AND ts >= :fromTs AND ts < :toTs") suspend fun feedbackCount(kind: FeedbackKind, fromTs: Long, toTs: Long): Int
+
+    /** How often each key sat in each visible row slot, for sessions since [fromTs] (slots that keep their place). */
+    @Query(
+        "SELECT sh.pkg AS pkg, sh.shortcutId AS shortcutId, sh.slot AS slot, COUNT(*) AS n FROM Shown sh " +
+            "JOIN ScreenOn s ON s.id = sh.screenOnId WHERE sh.surface = 'ROW' AND sh.slot BETWEEN 1 AND :maxSlot " +
+            "AND s.ts >= :fromTs GROUP BY sh.pkg, sh.shortcutId, sh.slot",
+    )
+    suspend fun slotCounts(fromTs: Long, maxSlot: Int): List<SlotCount>
+
+    /** Launch counts per shortcut key launched through Augur at least [min] times (people candidates). */
+    @Query("SELECT pkg, shortcutId FROM Launch WHERE homeOriginated = 1 AND shortcutId IS NOT NULL AND pkg = :pkg GROUP BY shortcutId HAVING COUNT(*) >= :min")
+    suspend fun launchedShortcuts(pkg: String, min: Int): List<ShortcutKey>
+
+    /** The newest notification per sender hash since [fromTs] (the People line's order after p). */
+    @Query("SELECT senderKey AS sender, MAX(ts) AS ts FROM NotificationEvent WHERE senderKey IS NOT NULL AND ts >= :fromTs GROUP BY senderKey")
+    suspend fun latestBySender(fromTs: Long): List<SenderTs>
+
     /** Screen sessions since [fromTs] with their context, for ModeDetector. */
     @Query(
         "SELECT s.id AS screenOnId, s.ts AS ts, c.hourOfWeek AS hourOfWeek, c.placeId AS placeId, c.motion AS motion " +
@@ -238,6 +272,10 @@ interface LogDao {
 }
 
 data class ShortcutKey(val pkg: String, val shortcutId: String)
+data class SlotCount(val pkg: String, val shortcutId: String?, val slot: Int, val n: Int) {
+    val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
+}
+data class SenderTs(val sender: String, val ts: Long)
 
 data class PkgTs(val pkg: String, val ts: Long)
 
@@ -344,6 +382,10 @@ interface HomeDao {
     @Upsert suspend fun upsertWidgets(slots: List<WidgetSlot>)
     @Query("DELETE FROM WidgetSlot WHERE appWidgetId = :id") suspend fun deleteWidget(id: Int)
     @Query("UPDATE WidgetSlot SET pinnedUntil = :until WHERE appWidgetId = :id") suspend fun pinWidget(id: Int, until: Long?)
+
+    @Query("SELECT * FROM PeekWidget") fun peekWidgets(): Flow<List<PeekWidget>>
+    @Upsert suspend fun upsertPeek(p: PeekWidget)
+    @Query("DELETE FROM PeekWidget WHERE pkg = :pkg") suspend fun deletePeek(pkg: String)
 }
 
 @Dao
@@ -398,6 +440,7 @@ interface MaintenanceDao {
     @Query("DELETE FROM NotificationEvent WHERE ts < :before") suspend fun pruneNotifications(before: Long): Int
     @Query("DELETE FROM PlaceObservation WHERE ts < :before") suspend fun pruneObservations(before: Long): Int
     @Query("DELETE FROM TileUse WHERE ts < :before") suspend fun pruneTileUses(before: Long): Int
+    @Query("DELETE FROM ClipSeen WHERE ts < :before") suspend fun pruneClips(before: Long): Int
 
     @Query("SELECT MIN(ts) FROM UsageEvent") suspend fun firstEventTs(): Long?
 
@@ -410,6 +453,7 @@ interface MaintenanceDao {
     @Query("DELETE FROM NotificationEvent") suspend fun clearNotifications()
     @Query("DELETE FROM PlaceObservation") suspend fun clearObservations()
     @Query("DELETE FROM TileUse") suspend fun clearTileUses()
+    @Query("DELETE FROM ClipSeen") suspend fun clearClips()
     @Query("DELETE FROM Place") suspend fun clearPlaces()
     @Query("DELETE FROM AppCount") suspend fun clearAppCounts()
     @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()

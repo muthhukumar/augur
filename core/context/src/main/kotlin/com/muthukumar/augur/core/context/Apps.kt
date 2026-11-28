@@ -46,8 +46,14 @@ data class ShortcutEntry(
     val appLabel: String,
     val user: UserHandle,
     internal val info: ShortcutInfo,
+    /** Step 5 idea 3: a cached conversation shortcut, i.e. a person in a messaging app. */
+    val person: Boolean = false,
 ) {
     val key: String get() = "$pkg/$id#${user.hashCode()}"
+    /** The engine's candidate key. */
+    val candKey: String get() = "$pkg/$id"
+    /** When the app last changed it (a person's conversation: their last message, roughly). */
+    val changedTs: Long get() = info.lastChangedTimestamp
 }
 
 /**
@@ -84,6 +90,7 @@ class AppCatalog @Inject constructor(
                 override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
                 override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
                     shortcutCache = null
+                    peopleCache = null
                     _shortcutsVersion.value++
                 }
             },
@@ -93,9 +100,11 @@ class AppCatalog @Inject constructor(
     }
 
     @Volatile private var shortcutCache: List<ShortcutEntry>? = null
+    @Volatile private var peopleCache: List<ShortcutEntry>? = null
 
     fun refresh() {
         shortcutCache = null
+        peopleCache = null
         scope.launch {
             icons.evictAll()
             _apps.value = load()
@@ -152,6 +161,21 @@ class AppCatalog @Inject constructor(
             )
         }
     }
+
+    /**
+     * People (step 5 idea 3): the conversation shortcuts apps cache for the people who message you
+     * (`FLAG_MATCH_CACHED`), with a stable id per person per app. Only the default home can read them.
+     */
+    suspend fun people(): List<ShortcutEntry> = peopleCache ?: withContext(Dispatchers.IO) {
+        if (!canReadShortcuts()) return@withContext emptyList()
+        val labels = _apps.value.associate { it.pkg to it.label }
+        val query = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED)
+        userManager.userProfiles.flatMap { user ->
+            runCatching { launcherApps.getShortcuts(query, user).orEmpty() }.getOrDefault(emptyList())
+        }.filter { it.isEnabled && it.`package` != context.packageName && it.`package` in labels }.map { s ->
+            ShortcutEntry(s.`package`, s.id, (s.shortLabel ?: s.longLabel ?: s.id).toString(), labels.getValue(s.`package`), s.userHandle, s, person = true)
+        }
+    }.also { if (it.isNotEmpty()) peopleCache = it }
 
     suspend fun shortcutIcon(s: ShortcutEntry, sizePx: Int): Bitmap? = withContext(Dispatchers.IO) {
         val key = "${s.key}@$sizePx"

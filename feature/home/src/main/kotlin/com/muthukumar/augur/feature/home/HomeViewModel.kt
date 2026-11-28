@@ -120,6 +120,8 @@ sealed interface Overlay {
     data object HomeMenu : Overlay
     /** Every tile (launcher step 4), from the home menu or the strip's menu. */
     data object Tiles : Overlay
+    /** Hold on the clipboard chip: the other apps that take the clip (step 5). */
+    data class ClipMenu(val chip: com.muthukumar.augur.core.context.ClipChip) : Overlay
     /** Long-press on a strip chip: why, Not now, hide. */
     data class TileMenu(val s: com.muthukumar.augur.core.context.TileSuggestion) : Overlay
     /** A tile that needs a small sheet: timer lengths, brightness, the Capture app. */
@@ -141,6 +143,9 @@ data class EditState(
     /** The widget group (its key) selected on the grid: it shows resize handles. */
     val widget: Int? = null,
 )
+
+private const val PEOPLE_LINE = 4
+private val RowControllerVersion = com.muthukumar.augur.core.context.RowController.MODEL_VERSION
 
 data class ContextInfo(
     val readAt: String,
@@ -175,6 +180,9 @@ class HomeViewModel @Inject constructor(
     private val learn: LearnDao,
     private val dockStore: com.muthukumar.augur.core.context.DockStore,
     val tiles: com.muthukumar.augur.core.context.TileController,
+    private val clips: com.muthukumar.augur.core.context.ClipWatcher,
+    private val ongoingStore: com.muthukumar.augur.core.context.OngoingStore,
+    private val people: com.muthukumar.augur.core.context.PeopleSource,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel(), EditControls {
@@ -293,6 +301,8 @@ class HomeViewModel @Inject constructor(
     }
 
     fun closeOverlays() {
+        // Search closing keeps window focus, so a clip copied inside it is looked at here.
+        if (_overlay.value == Overlay.Search) windowFocused()
         _overlay.value = Overlay.None
     }
 
@@ -328,6 +338,8 @@ class HomeViewModel @Inject constructor(
 
     /** Home left the screen (an app opened, or the screen turned off). */
     fun onStop() {
+        // An app opened from a peek (its widget, or Open) leaves home: that peek opened the app.
+        if (_peek.value != null) { peekOpened = true; endPeek() }
         recordDwell()
         rows.onHidden()
         refreshScore()
@@ -404,6 +416,7 @@ class HomeViewModel @Inject constructor(
 
     /** A predicted app or shortcut: from the row (slots 1–8) or the zero-query grid (source SEARCH). */
     suspend fun launch(e: RowEntry, source: LaunchSource, slot: Int?, bounds: Rect?, opts: Bundle?): Boolean {
+        if (source == LaunchSource.PREDICTION_ROW && slot != null) rows.launched(e.key, slot) // bounce detection
         val s = e.shortcut
         return if (s != null) launch(s, bounds, opts, source, slot) else launch(e.app, source, slot, bounds, opts)
     }
@@ -467,10 +480,135 @@ class HomeViewModel @Inject constructor(
         rows.clear(app.pkg)
     }
 
-    fun appInfo(e: RowEntry, bounds: Rect?) {
+    fun appInfo(e: RowEntry, bounds: Rect?) = appInfo(e.app, bounds)
+
+    fun appInfo(app: AppEntry, bounds: Rect? = null) {
         _overlay.value = Overlay.None
-        runCatching { catalog.openAppInfo(e.app, bounds) }
+        runCatching { catalog.openAppInfo(app, bounds) }
     }
+
+    // ---------------------------------------------------------------- step 5: clip chip, ongoing pill, people, peek
+
+    /** The clipboard chip for a clip copied in the last 10 minutes, offered once (idea 1). */
+    val clip: StateFlow<com.muthukumar.augur.core.context.ClipChip?> = clips.chip
+
+    /** Home has window focus: it may look at the clipboard's description now. */
+    fun windowFocused() { viewModelScope.launch { runCatching { clips.check() } } }
+
+    fun openClip(chip: com.muthukumar.augur.core.context.ClipChip, t: com.muthukumar.augur.core.context.ClipTarget, start: (android.content.Intent) -> Boolean, done: (Boolean) -> Unit) =
+        viewModelScope.launch {
+            launchedThisVisit = true
+            _overlay.value = Overlay.None
+            val ok = clips.open(chip, t, start)
+            if (!ok) transient.value = HomeCard.Message("${t.label} couldn't open that.")
+            done(ok)
+        }
+
+    fun dismissClip() { _overlay.value = Overlay.None; clips.dismiss() }
+
+    /** The newest task in progress (idea 4), unless the pill is off in Settings. */
+    val ongoing: StateFlow<com.muthukumar.augur.core.context.Ongoing?> =
+        combine(ongoingStore.current, settings.data) { o, s -> o.takeIf { !s.ongoingPillOff } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun openOngoing(o: com.muthukumar.augur.core.context.Ongoing, done: (Boolean) -> Unit) = viewModelScope.launch {
+        launchedThisVisit = true
+        done(ongoingStore.open(o))
+    }
+
+    fun ongoingApp(o: com.muthukumar.augur.core.context.Ongoing): AppEntry? = catalog.find(o.pkg)
+
+    /**
+     * The People line in zero-query search (idea 3): up to 4 people, by the engine's p, then who
+     * messaged last, then the conversation that changed last.
+     */
+    suspend fun people(): List<ShortcutEntry> {
+        val all = runCatching { people.all() }.getOrDefault(emptyList())
+        if (all.isEmpty()) return emptyList()
+        val heard = runCatching { people.lastHeard() }.getOrDefault(emptyMap())
+        val p = rows.latest()?.p.orEmpty()
+        return all.sortedWith(
+            compareByDescending<com.muthukumar.augur.core.context.Person> { p[it.key] ?: 0.0 }
+                .thenByDescending { heard[it.sender] ?: 0L }
+                .thenByDescending { it.shortcut.changedTs },
+        ).take(PEOPLE_LINE).map { it.shortcut }
+    }
+
+    /** The People line was shown: logged like the zero-query grid (surface PEOPLE). */
+    fun peopleShown(list: List<ShortcutEntry>) {
+        if (list.isEmpty()) return
+        val p = rows.latest()?.p.orEmpty()
+        val mask = rows.latest()?.rungMask ?: 0
+        viewModelScope.launch {
+            val id = session.screenOnId()
+            log.insertShown(list.mapIndexed { i, s ->
+                com.muthukumar.augur.core.data.Shown(0, id, com.muthukumar.augur.core.data.ShownSurface.PEOPLE, i + 1, s.pkg, s.id, null, (p[s.candKey] ?: 0.0).toFloat(), mask, RowControllerVersion)
+            })
+        }
+    }
+
+    /** A peek (idea 6): the app held, from the row ([entry]) or the dock ([dockSlot]) or search, and where its icon is (window px). */
+    data class Peek(val app: AppEntry, val entry: RowEntry?, val dockSlot: Int?, val anchor: androidx.compose.ui.geometry.Rect?, val fromSearch: Boolean = false)
+
+    private val _peek = MutableStateFlow<Peek?>(null)
+    val peek: StateFlow<Peek?> = _peek.asStateFlow()
+    private var peekOpened = false
+    /** The widget the open peek shows, if one is bound (a peek without one isn't counted). */
+    private var peekWidgetShown: Int? = null
+
+    /** The widget each app peeks with. */
+    val peekWidgets: StateFlow<Map<String, com.muthukumar.augur.core.data.PeekWidget>> =
+        homeDao.peekWidgets().map { l -> l.associateBy { it.pkg } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    @Volatile private var providerCache: List<AppWidgetProviderInfo>? = null
+
+    /** The widgets [pkg] offers, for its first peek. */
+    fun peekProviders(pkg: String): List<AppWidgetProviderInfo> =
+        (providerCache ?: runCatching { widgetHost.providers() }.getOrDefault(emptyList()).also { providerCache = it })
+            .filter { it.provider.packageName == pkg }
+
+    fun startPeek(p: Peek) {
+        _overlay.value = Overlay.None
+        providerCache = null
+        peekOpened = false
+        peekWidgetShown = peekWidgets.value[p.app.pkg]?.appWidgetId?.takeIf { widgetHost.info(it) != null }
+        _peek.value = p
+    }
+
+    /** The hold turned into a drag: it was never a peek. */
+    fun cancelPeek() { _peek.value = null }
+
+    /** The peek closed: a peek that showed a widget and didn't open the app is a saved launch. */
+    fun endPeek() {
+        val p = _peek.value ?: return
+        _peek.value = null
+        val widget = peekWidgetShown ?: return
+        val kind = if (peekOpened) FeedbackKind.PEEK_OPENED else FeedbackKind.PEEK_SAVED
+        viewModelScope.launch { log.insertFeedback(Feedback(0, clock.millis(), kind, p.app.pkg, widget, session.contextId())) }
+    }
+
+    /** "Open" in a peek. */
+    fun openFromPeek(p: Peek, bounds: Rect?, opts: Bundle?, done: (Boolean) -> Unit) = viewModelScope.launch {
+        peekOpened = true
+        val s = p.entry?.shortcut
+        val ok = if (s != null) launch(s, bounds, opts, LaunchSource.PEEK) else launch(p.app, LaunchSource.PEEK, null, bounds, opts)
+        done(ok)
+    }
+
+    /** The peek widget for [pkg] is bound ([id]); one replaced is freed. */
+    fun setPeek(pkg: String, id: Int, info: AppWidgetProviderInfo) = viewModelScope.launch {
+        peekWidgets.value[pkg]?.appWidgetId?.takeIf { it != id }?.let { runCatching { widgetHost.delete(it) } }
+        homeDao.upsertPeek(com.muthukumar.augur.core.data.PeekWidget(pkg, id, info.provider.flattenToString()))
+        if (_peek.value?.app?.pkg == pkg) peekWidgetShown = id
+    }
+
+    /** "Change widget" in a peek: forget it, so the peek asks again. */
+    fun resetPeek(pkg: String) = viewModelScope.launch {
+        peekWidgets.value[pkg]?.let { runCatching { widgetHost.delete(it.appWidgetId) }; homeDao.deletePeek(pkg) }
+        peekWidgetShown = null
+    }
+
+    fun peekWidgetInfo(id: Int): AppWidgetProviderInfo? = widgetHost.info(id)
 
     // ---------------------------------------------------------------- tiles (launcher step 4)
 

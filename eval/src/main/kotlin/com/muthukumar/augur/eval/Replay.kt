@@ -29,7 +29,10 @@ data class RLaunch(
     val homeOriginated: Boolean,
     /** Set for a shortcut launched through Augur: counted under `pkg/shortcutId`, like live. */
     val shortcutId: String? = null,
+    /** `LaunchSource` name. ONGOING launches (the ongoing pill) are counted but never scored: they aren't guesses. */
+    val source: String? = null,
 ) {
+    val scored: Boolean get() = source != "ONGOING"
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }
 
@@ -46,7 +49,10 @@ class ReplayData(
     val contexts: Map<Long, RContext>,
     notes: List<Note> = emptyList(),
     val shown: Map<Long, List<String>> = emptyMap(),
+    /** `ClipSeen` rows (step 5 idea 1): the clip feature of each launch. */
+    clips: List<com.muthukumar.augur.engine.ClipMark> = emptyList(),
 ) {
+    val clips: List<com.muthukumar.augur.engine.ClipMark> = clips.sortedWith(compareBy<com.muthukumar.augur.engine.ClipMark> { it.seenTs }.thenBy { it.clipTs })
     val launches: List<RLaunch> = launches.sortedWith(compareBy<RLaunch> { it.ts }.thenBy { it.id })
     val notes: List<Note> = notes.sortedWith(compareBy<Note> { it.ts }.thenBy { it.pkg }.thenBy { it.sender }.thenBy { it.conversation })
 }
@@ -101,6 +107,8 @@ class EvalPoint(
     val launches: DoubleArray,
     /** L3's context bucket (4-hour block × place) at this launch. */
     val bucket: String,
+    /** The fresh clip's type at this launch, if any (the clip check scores these on their own). */
+    val clip: String? = null,
 )
 
 /**
@@ -113,7 +121,15 @@ class EvalPoint(
  * boost reads only earlier notifications and launches, L4's model is trained on launches before
  * the window ([L4Training]), and the simulated bandit learns from earlier scored launches only.
  */
-class ReplayHarness(private val zone: ZoneId, private val halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
+class ReplayHarness(
+    private val zone: ZoneId,
+    private val halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS,
+    /** L2 reads the clip feature; the clip on/off check runs the harness both ways. */
+    private val useClip: Boolean = true,
+) {
+
+    /** The same harness with L2's clip feature off (the clip on/off check). */
+    fun withoutClip() = ReplayHarness(zone, halfLifeMs, useClip = false)
 
     /** One launch in the stream: its context (with the boost as of just before it) and the keys seen before it. */
     class Step(val launch: RLaunch, val ctx: Ctx, val seen: Set<String>, val engine: Engine)
@@ -123,7 +139,7 @@ class ReplayHarness(private val zone: ZoneId, private val halfLifeMs: Long = Cou
      * Launches without a session context can't be replayed and are skipped.
      */
     fun stream(data: ReplayData, until: Long, model: LinearModel? = null, visit: (Step) -> Unit) {
-        val engine = Engine(Counts(halfLifeMs), model)
+        val engine = Engine(Counts(halfLifeMs), model, useClip = useClip)
         val seen = sortedSetOf<String>()
         val lastInSession = HashMap<Long, String>()
         val boost = BoostTracker()
@@ -143,6 +159,7 @@ class ReplayHarness(private val zone: ZoneId, private val halfLifeMs: Long = Cou
                     charging = c.charging,
                     prevPkg = lastInSession[l.screenOnId],
                     boosted = boost.boosted(l.ts),
+                    clip = com.muthukumar.augur.engine.ClipFeature.at(l.ts, data.clips),
                 )
                 visit(Step(l, ctx, seen, engine))
                 engine.onLaunch(ctx, Cand(l.pkg, l.shortcutId))
@@ -157,7 +174,7 @@ class ReplayHarness(private val zone: ZoneId, private val halfLifeMs: Long = Cou
         val points = ArrayList<EvalPoint>()
         stream(data, window.end, model) { s ->
             val l = s.launch
-            if (l.ts !in window || (scope == Scope.HOME && !l.homeOriginated)) return@stream
+            if (l.ts !in window || !l.scored || (scope == Scope.HOME && !l.homeOriginated)) return@stream
             val keys = (s.seen + l.key).sorted()
             val cands = keys.map { Cand(it) }
             points += EvalPoint(
@@ -169,6 +186,7 @@ class ReplayHarness(private val zone: ZoneId, private val halfLifeMs: Long = Cou
                 lastTs = LongArray(keys.size) { s.engine.counts.lastTs(keys[it]) ?: Long.MIN_VALUE },
                 launches = DoubleArray(keys.size) { s.engine.counts.launches(keys[it]) },
                 bucket = ContextBucket.of(s.ctx.hourOfWeek, s.ctx.placeId),
+                clip = s.ctx.clip,
             )
         }
         return points

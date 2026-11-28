@@ -33,6 +33,8 @@ data class Ctx(
     val prevPkg: String?,
     /** Apps the notification boost lifts right now, with the sender's follow rate ([BoostTracker.boosted]). */
     val boosted: Map<String, Double> = emptyMap(),
+    /** A fresh clip's [ClipKind] name (copied within [ClipKind.FRESH_MS]), or null. */
+    val clip: String? = null,
 )
 
 /**

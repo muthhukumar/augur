@@ -114,6 +114,8 @@ interface HomeActions {
     fun openScorecard()
     /** Starts [intent] from the activity (tiles: settings panels, clock, calendar, grant screens). False if nothing handles it. */
     fun startIntent(intent: android.content.Intent): Boolean
+    /** Step 5, peek: bind [info] as [pkg]'s peek widget (asking for the bind if needed). */
+    fun bindPeek(pkg: String, info: AppWidgetProviderInfo) = Unit
 }
 
 /**
@@ -137,6 +139,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val edit by vm.edit.collectAsStateWithLifecycle()
     val tileStates by vm.tileStates.collectAsStateWithLifecycle()
     val tileSettings by vm.tileSettings.collectAsStateWithLifecycle()
+    val clipChip by vm.clip.collectAsStateWithLifecycle()
+    val ongoing by vm.ongoing.collectAsStateWithLifecycle()
+    val peek by vm.peek.collectAsStateWithLifecycle()
     val editing = edit != null
     val haptics = rememberAugurHaptics()
     val launchOptions = rememberLaunchOptions()
@@ -174,8 +179,20 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                     if (!vm.launch(e, LaunchSource.PREDICTION_ROW, e.slot, launchOptions.rect(bounds), launchOptions.bundle(bounds))) haptics.reject()
                 }
             }
-            override fun menu(e: com.muthukumar.augur.core.context.RowEntry) = vm.show(Overlay.Action(e))
+            override fun menu(e: com.muthukumar.augur.core.context.RowEntry) = peek(e, null)
+            override fun peek(e: com.muthukumar.augur.core.context.RowEntry, anchor: androidx.compose.ui.geometry.Rect?) {
+                if (vm.peek.value?.entry?.key != e.key) vm.startPeek(HomeViewModel.Peek(e.app, e, null, anchor))
+            }
+            override fun cancelPeek() = vm.cancelPeek()
             override fun drop() = drag.onDrop()
+        }
+    }
+    val peekStarter = remember(vm) {
+        object : PeekStarter {
+            override fun start(app: AppEntry, entry: com.muthukumar.augur.core.context.RowEntry?, anchor: androidx.compose.ui.geometry.Rect?) {
+                if (vm.peek.value?.app?.pkg != app.pkg) vm.startPeek(HomeViewModel.Peek(app, entry, null, anchor, fromSearch = true))
+            }
+            override fun cancel() = vm.cancelPeek()
         }
     }
 
@@ -188,7 +205,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     }
     androidx.activity.compose.BackHandler(enabled = editing) { vm.cancelEdit() }
 
-    CompositionLocalProvider(LocalDockDrag provides drag) {
+    CompositionLocalProvider(LocalDockDrag provides drag, LocalPeek provides peekStarter) {
     // The first touch anywhere freezes the row until home is left (no refinement after it).
     var root by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     Box(
@@ -267,6 +284,17 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         }
                         HomeZone.CARD -> if (editing) EditCardPlaceholder() else CardZone(vm, actions, card)
                         HomeZone.ROW -> Column {
+                            // Step 5: the ongoing pill and the clipboard chip, above the strip.
+                            AnimatedVisibility(!editing && (ongoing != null || clipChip != null), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+                                NowLine(
+                                    ongoing, ongoing?.let(vm::ongoingApp), clipChip,
+                                    appIcon = { a, px -> vm.icon(a, px) },
+                                    onOngoing = { o -> vm.openOngoing(o) { ok -> if (ok) haptics.correction() else haptics.reject() } },
+                                    onClip = { c -> vm.openClip(c, c.best, actions::startIntent) { ok -> if (ok) haptics.correction() else haptics.reject() } },
+                                    onClipMenu = { c -> vm.show(Overlay.ClipMenu(c)) },
+                                    modifier = Modifier.padding(bottom = AugurSpace.space2).semantics { traversalIndex = 0.4f },
+                                )
+                            }
                             // The actions strip sits above the row and is ranked with it (launcher step 4).
                             val strip = row?.tiles.orEmpty()
                             AnimatedVisibility(!editing && strip.isNotEmpty(), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
@@ -391,6 +419,12 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             )
             is Overlay.DockReplace -> DockReplaceSheet(o.app, dock, rowActions, onPick = { slot -> vm.pinPredicted(o.app, slot) }, onDismiss = vm::closeOverlays)
             Overlay.Tiles -> TilesSheet(tileStates, tileSettings.hiddenList.toSet(), onUse = { useTile(it, com.muthukumar.augur.core.data.TileSource.SHEET) }, onDismiss = vm::closeOverlays)
+            is Overlay.ClipMenu -> ClipMenuSheet(
+                o.chip,
+                onPick = { t -> vm.openClip(o.chip, t, actions::startIntent) { ok -> if (ok) haptics.correction() else haptics.reject() } },
+                onDismissChip = { haptics.correction(); vm.dismissClip() },
+                onDismiss = vm::closeOverlays,
+            )
             is Overlay.TileMenu -> TileMenuSheet(
                 o.s,
                 onNotNow = { haptics.correction(); vm.notNowTile(o.s) },
@@ -416,6 +450,31 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 else -> Unit
             }
             else -> Unit
+        }
+
+        // Step 5, peek: above everything but a drag; a drag from the hold closes it.
+        peek?.let { p ->
+            val origin = root?.let { r -> r.localToWindow(androidx.compose.ui.geometry.Offset.Zero) } ?: androidx.compose.ui.geometry.Offset.Zero
+            val place = vm.placeNow()
+            PeekLayer(
+                vm, p, origin, place.second, place.first,
+                actions = object : PeekActions {
+                    override fun open(p: HomeViewModel.Peek) { vm.openFromPeek(p, launchOptions.rect(p.anchor), launchOptions.bundle(p.anchor)) { ok ->
+                        if (!ok) haptics.reject()
+                        if (p.fromSearch) vm.closeOverlays()
+                    } }
+                    override fun notNow(e: com.muthukumar.augur.core.context.RowEntry) { vm.endPeek(); vm.notNow(e) }
+                    override fun neverHere(e: com.muthukumar.augur.core.context.RowEntry) { vm.endPeek(); vm.neverHere(e) }
+                    override fun pin(e: com.muthukumar.augur.core.context.RowEntry) { vm.endPeek(); vm.pinToDock(e) }
+                    override fun appInfo(app: AppEntry) { vm.endPeek(); vm.appInfo(app) }
+                    override fun removeFromDock(app: AppEntry) { vm.endPeek(); vm.unpin(app) }
+                    override fun replaceInDock(slot: Int) { vm.endPeek(); vm.show(Overlay.DockPicker(slot)) }
+                    override fun bind(pkg: String, info: AppWidgetProviderInfo) = actions.bindPeek(pkg, info)
+                },
+                rowActions = rowActions,
+                onDismiss = vm::endPeek,
+            )
+            androidx.activity.compose.BackHandler { vm.endPeek() }
         }
 
         // A widget dragged from the picker follows the finger at its size on the grid.
@@ -619,7 +678,6 @@ private fun Dock(
                                     },
                                 ) { vm.icon(app, it) }
                             } else {
-                                var menu by remember { mutableStateOf(false) }
                                 val bounds = rememberBounds()
                                 AppIcon(
                                     key = app.key,
@@ -627,28 +685,12 @@ private fun Dock(
                                     contentDescription = "${app.label}, dock",
                                     modifier = Modifier
                                         .trackBounds(bounds)
+                                        // Hold: peek (its widget, then Remove, Replace and App info).
                                         .pressable(onLongClick = {
                                             haptics.longPress()
-                                            menu = true
+                                            vm.startPeek(HomeViewModel.Peek(app, null, slot, bounds.value))
                                         }) { onLaunch(app, slot, bounds.value) },
                                 ) { vm.icon(app, it) }
-                                DropdownMenu(
-                                    expanded = menu,
-                                    onDismissRequest = { menu = false },
-                                    containerColor = Augur.colors.overlay,
-                                    shape = RoundedCornerShape(AugurRadius.radiusMd),
-                                ) {
-                                    Text(app.label, style = Augur.type.caption, color = Augur.colors.textTertiary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                                    MenuItem(AugurGlyphs.x, "Remove") {
-                                        menu = false
-                                        haptics.correction()
-                                        vm.unpin(app)
-                                    }
-                                    MenuItem(AugurGlyphs.dock, "Replace") {
-                                        menu = false
-                                        vm.show(Overlay.DockPicker(slot))
-                                    }
-                                }
                             }
                         }
                         if (layout.dockLabels) {

@@ -138,6 +138,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setStrip(on: Boolean) = updateTiles { it.setStripOff(!on) }
+
+    // ---- Home → Moments (launcher step 5)
+
+    data class MomentSettings(val clipChip: Boolean, val ongoingPill: Boolean, val stickySlots: Boolean, val experimentLocked: Boolean)
+
+    val moments: StateFlow<MomentSettings> = settings.data.map {
+        MomentSettings(!it.clipChipOff, !it.ongoingPillOff, it.stickySlots, com.muthukumar.augur.core.context.rowSizeLockedAt(it, clock.millis()))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MomentSettings(true, true, false, false))
+
+    fun setClipChip(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setClipChipOff(!on).build() } }
+    fun setOngoingPill(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setOngoingPillOff(!on).build() } }
+    fun setStickySlots(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setStickySlots(on).build() } }
     fun setDoubleTap(on: Boolean) = updateTiles { it.setDoubleTapOff(!on) }
     fun showTile(id: String) = updateTiles { b -> val keep = b.hiddenList.filter { it != id }; b.clearHidden().addAllHidden(keep) }
     fun captureTargets(): List<com.muthukumar.augur.core.context.CaptureTarget> = tileController.captureTargets()
@@ -188,7 +200,12 @@ class SettingsViewModel @Inject constructor(
             val pkg = it.pkg?.substringBefore('/')
             CorrectionRow(labels[pkg] ?: pkg ?: "Unknown app", if (it.kind == com.muthukumar.augur.core.data.FeedbackKind.NOT_NOW) "Not now" else "Never here", time.format(Instant.ofEpochMilli(it.ts)))
         }
-        scorecardState(w.thisWeek, w.lastWeek, w.thisWeekStart, corrections, zone)
+        val lastStart = w.thisWeekStart - 7L * 24 * 60 * 60 * 1000
+        suspend fun moments(from: Long, to: Long) = MomentStats(
+            com.muthukumar.augur.engine.Bounce.ratePerSlot(log.rowLaunchSlots(from, to), log.bounceSlots(from, to)),
+            log.feedbackCount(com.muthukumar.augur.core.data.FeedbackKind.PEEK_SAVED, from, to),
+        )
+        scorecardState(w.thisWeek, w.lastWeek, w.thisWeekStart, corrections, zone, moments(w.thisWeekStart, now + 1) to moments(lastStart, w.thisWeekStart))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun startExperiment() = viewModelScope.launch { experiment.start() }

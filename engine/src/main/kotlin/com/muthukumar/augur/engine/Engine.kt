@@ -18,11 +18,19 @@ data class Weights(val w: Map<Rung, Double>) {
  * database; in replay they are built by streaming launches through [onLaunch]. [model] is L4's
  * trained weights (none yet: L4 scores every candidate the same).
  */
-class Engine(val counts: Counts = Counts(), model: LinearModel? = null, beta: Double = 1.0, tauMs: Long = 30 * 60 * 1000L, alpha: Double = 1.0) {
+class Engine(
+    val counts: Counts = Counts(),
+    model: LinearModel? = null,
+    beta: Double = 1.0,
+    tauMs: Long = 30 * 60 * 1000L,
+    alpha: Double = 1.0,
+    /** L2 reads the fresh clip's type (step 5 idea 1). Replay runs it off too, to compare. */
+    useClip: Boolean = true,
+) {
     private val base: Map<Rung, Scorer> = linkedMapOf(
         Rung.L0 to L0Scorer(counts, beta, tauMs),
         Rung.L1 to L1Scorer(counts, alpha),
-        Rung.L2 to L2Scorer(counts),
+        Rung.L2 to L2Scorer(counts, useClip),
     )
     val l4 = L4Scorer(base, model)
     val scorers: Map<Rung, Scorer> = base + (Rung.L4 to l4) + (Rung.NB to NBScorer())
@@ -70,7 +78,7 @@ class Engine(val counts: Counts = Counts(), model: LinearModel? = null, beta: Do
     }
 }
 
-fun Ctx.toLaunchFeatures() = LaunchFeatures(hourOfWeek, isWeekend, placeId, motion, headphones, charging, prevPkg)
+fun Ctx.toLaunchFeatures() = LaunchFeatures(hourOfWeek, isWeekend, placeId, motion, headphones, charging, prevPkg, clip)
 
 internal fun softmax(x: DoubleArray): DoubleArray {
     val lp = logSoftmax(x)

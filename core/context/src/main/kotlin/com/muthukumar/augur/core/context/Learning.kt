@@ -63,11 +63,12 @@ class ModeRepository @Inject constructor(db: AugurDatabase, @AppScope scope: Cor
 class ReplayInputs @Inject constructor(private val db: AugurDatabase) {
     suspend fun load(): ReplayData = withContext(Dispatchers.IO) {
         val log = db.logDao()
-        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId) }
+        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId, it.source.name) }
         val contexts = log.sessionContexts().associate { it.screenOnId to RContext(it.placeId, it.motion.name, it.headphones, it.charging) }
         val notes = log.allNotifications().map { Note(it.ts, it.pkg, it.senderKey, it.isConversation) }
         val shown = log.shownRowKeys().groupBy({ it.screenOnId }, { it.key })
-        ReplayData(launches, contexts, notes, shown)
+        val clips = log.allClips().map { com.muthukumar.augur.engine.ClipMark(it.ts, it.clipTs, it.kind) }
+        ReplayData(launches, contexts, notes, shown, clips)
     }
 }
 
@@ -81,13 +82,17 @@ class BoostSource @Inject constructor(private val db: AugurDatabase, private val
     private var tracker: BoostTracker? = null
     private var loadedAt = -1L
 
-    suspend fun boosted(now: Long = clock.millis()): Map<String, Double> = mutex.withLock {
+    suspend fun boosted(now: Long = clock.millis()): Map<String, Double> = tracker(now)?.boosted(now).orEmpty()
+
+    /** (app, sender hash) pairs boosted at [now]: people (step 5) are boosted under their own key. */
+    suspend fun boostedSenders(now: Long = clock.millis()): Map<Pair<String, String>, Double> = tracker(now)?.boostedSenders(now).orEmpty()
+
+    private suspend fun tracker(now: Long): BoostTracker? = mutex.withLock {
         val log = db.logDao()
         val notes = log.notificationCount()
-        if (notes == 0) return emptyMap()
+        if (notes == 0) return null
         val stamp = notes * 1_000_000L + log.launchCount()
-        val t = tracker?.takeIf { stamp == loadedAt } ?: build(now).also { tracker = it; loadedAt = stamp }
-        t.boosted(now)
+        tracker?.takeIf { stamp == loadedAt } ?: build(now).also { tracker = it; loadedAt = stamp }
     }
 
     private suspend fun build(now: Long): BoostTracker = withContext(Dispatchers.IO) {

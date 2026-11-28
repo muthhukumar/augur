@@ -112,12 +112,14 @@ sealed interface SearchResult {
 fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchOptions, onTile: (com.muthukumar.augur.core.context.Tile) -> Unit, onClose: () -> Unit) {
     val shortcuts by produceState(emptyList<ShortcutEntry>()) { value = vm.shortcuts() }
     val suggested = remember { vm.suggested() } // read once: the grid doesn't change while search is open
+    val people by produceState(emptyList<ShortcutEntry>()) { value = vm.people().also(vm::peopleShown) }
     val hidden = vm.tileSettings.collectAsState().value.hiddenList.toSet()
     LaunchedEffect(Unit) { vm.zeroQueryShown() }
     SearchContent(
         apps = apps,
         shortcuts = shortcuts,
         suggested = suggested,
+        people = people,
         tiles = com.muthukumar.augur.core.context.Tile.entries.filter { it.id !in hidden },
         p = { vm.p(it) },
         icons = object : SearchIcons {
@@ -178,6 +180,7 @@ fun SearchContent(
     launcher: SearchLauncher,
     onClose: () -> Unit,
     tiles: List<com.muthukumar.augur.core.context.Tile> = emptyList(),
+    people: List<ShortcutEntry> = emptyList(),
 ) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
@@ -283,6 +286,17 @@ fun SearchContent(
                                 SuggestedCell(e, icons, Modifier.weight(1f)) { b -> launchSuggested(e, r * 4 + i + 1, b) }
                             }
                             repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+            if (query.isBlank() && people.isNotEmpty()) {
+                item(key = "pp-title") { Overline("People", Modifier.padding(vertical = AugurSpace.space2)) }
+                item(key = "pp") {
+                    PeopleLine(people, icon = { s, px -> icons.shortcut(s, px) }, appIcon = { s, px -> apps.firstOrNull { it.pkg == s.pkg }?.let { icons.app(it, px) } }) { s, b ->
+                        scope.launch {
+                            if (!launcher.shortcut(s, b)) haptics.reject()
+                            onClose()
                         }
                     }
                 }
@@ -407,7 +421,7 @@ private fun AzRow(app: AppEntry, icons: SearchIcons, onClick: (androidx.compose.
             .height(52.dp)
             .clip(RoundedCornerShape(AugurRadius.radiusSm))
             .trackBounds(bounds)
-            .dragToDock(app, null, pressedScale = 0.98f) { onClick(bounds.value) },
+            .dragToDock(app, null, pressedScale = 0.98f, bounds = bounds) { onClick(bounds.value) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -433,7 +447,7 @@ private fun SuggestedCell(e: RowEntry, icons: SearchIcons, modifier: Modifier, o
             .height(84.dp)
             .clip(RoundedCornerShape(AugurRadius.radiusSm))
             .trackBounds(bounds)
-            .dragToDock(e.app, null) { onClick(bounds.value) }
+            .dragToDock(e.app, e, bounds = bounds) { onClick(bounds.value) }
             .semantics { contentDescription = "${e.label}, suggested" }
             .testTag("suggested:${e.key}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -463,14 +477,15 @@ private fun highlight(text: String, idx: List<Int>, strong: androidx.compose.ui.
  * dragged). Without a drag target (tests, previews) it is a plain tap.
  */
 @Composable
-private fun Modifier.dragToDock(app: AppEntry, entry: RowEntry?, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier {
+private fun Modifier.dragToDock(app: AppEntry, entry: RowEntry?, pressedScale: Float = 0.94f, bounds: Bounds? = null, onClick: () -> Unit): Modifier {
     val drag = LocalDockDrag.current ?: return pressable(pressedScale = pressedScale, onClick = onClick)
     val haptics = com.muthukumar.augur.core.design.rememberAugurHaptics()
+    val peek = LocalPeek.current
     return holdToDrag(
         onTap = onClick,
-        onHold = {},
-        onHoldStart = { haptics.longPress() },
-        onDragStart = { at -> drag.start(DragItem(app, entry, fromSearch = true), at) },
+        onHold = { peek?.start(app, entry, bounds?.value) },
+        onHoldStart = { haptics.longPress(); peek?.start(app, entry, bounds?.value) },
+        onDragStart = { at -> peek?.cancel(); drag.start(DragItem(app, entry, fromSearch = true), at) },
         onDrag = { drag.move(it) },
         onDrop = { drag.onDrop() },
         pressedScale = pressedScale,

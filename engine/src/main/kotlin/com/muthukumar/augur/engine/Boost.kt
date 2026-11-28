@@ -45,12 +45,20 @@ class BoostTracker(
     /** Apps boosted at [now], each with its strength (the best follow rate among its fresh notes' senders). */
     fun boosted(now: Long): Map<String, Double> {
         val out = HashMap<String, Double>()
+        for ((key, r) in boostedSenders(now)) if (r > (out[key.first] ?: 0.0)) out[key.first] = r
+        return out
+    }
+
+    /** (app, sender hash) pairs with a fresh note at [now] from a frequent sender, with their follow rate (step 5: people). */
+    fun boostedSenders(now: Long): Map<Pair<String, String>, Double> {
+        val out = HashMap<Pair<String, String>, Double>()
         for ((pkg, q) in pending) {
             while (q.isNotEmpty() && now - q.first().ts > windowMs) q.removeFirst()
             for (n in q) {
                 if (n.ts > now) continue
                 val r = rate(pkg, n.sender!!, now) ?: continue
-                if (r > (out[pkg] ?: 0.0)) out[pkg] = r
+                val k = pkg to n.sender
+                if (r > (out[k] ?: 0.0)) out[k] = r
             }
         }
         return out
@@ -86,6 +94,8 @@ class BoostTracker(
 /**
  * The boost as a rung (NB): `p(app | a fresh message)` from the sender's follow rate `r`. A
  * boosted app gets `r` (shared with its shortcuts), the other candidates share what is left, so
+ * the log-probabilities are normalised. A person (step 5: a conversation shortcut, `pkg/id`) whose
+ * own message is fresh is boosted by key: it gets its own `r`, outside its app's share. So
  * the log-probabilities are normalised over the candidates and, with nothing boosted, uniform: NB
  * then changes nothing. It is blended, flagged and replayed like L0–L4.
  */
@@ -94,19 +104,28 @@ class NBScorer : Scorer {
 
     override fun logProbs(ctx: Ctx, cands: List<Cand>): DoubleArray {
         if (ctx.boosted.isEmpty()) return logSoftmax(DoubleArray(cands.size))
-        val perPkg = cands.groupingBy { it.pkg }.eachCount()
-        val present = ctx.boosted.filterKeys { it in perPkg }
-        val boostedCount = present.keys.sumOf { perPkg.getValue(it) }
+        val byKey = cands.filter { it.shortcutId != null && it.key in ctx.boosted }.mapTo(HashSet()) { it.key }
+        // An app's share goes to its candidates that aren't boosted on their own.
+        val perPkg = cands.filter { it.key !in byKey }.groupingBy { it.pkg }.eachCount()
+        val present = ctx.boosted.filterKeys { '/' !in it && it in perPkg }
+        val boostedCount = present.keys.sumOf { perPkg.getValue(it) } + byKey.size
         if (boostedCount == 0) return logSoftmax(DoubleArray(cands.size))
-        val rest = (1.0 - present.values.sum()).coerceAtLeast(BoostTracker.MIN_RATE)
+        val rest = (1.0 - present.values.sum() - byKey.sumOf { ctx.boosted.getValue(it) }).coerceAtLeast(BoostTracker.MIN_RATE)
         val others = (cands.size - boostedCount).coerceAtLeast(1)
         return logSoftmax(DoubleArray(cands.size) { i ->
-            val r = present[cands[i].pkg]
-            if (r != null) ln(r / perPkg.getValue(cands[i].pkg)) else ln(rest / others)
+            val c = cands[i]
+            val own = if (c.key in byKey) ctx.boosted.getValue(c.key) else null
+            val r = present[c.pkg]
+            when {
+                own != null -> ln(own)
+                r != null -> ln(r / perPkg.getValue(c.pkg))
+                else -> ln(rest / others)
+            }
         })
     }
 
     override fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>) = Unit
 
-    override fun explain(ctx: Ctx, cand: Cand): Reason? = if (cand.pkg in ctx.boosted) Reason.Notified else null
+    override fun explain(ctx: Ctx, cand: Cand): Reason? =
+        if (cand.pkg in ctx.boosted || (cand.shortcutId != null && cand.key in ctx.boosted)) Reason.Notified else null
 }

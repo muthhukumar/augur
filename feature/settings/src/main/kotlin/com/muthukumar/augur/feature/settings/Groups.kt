@@ -90,6 +90,7 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
     val locked by vm.rowSizeLocked.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf<Int?>(null) }
     val tiles by vm.tiles.collectAsStateWithLifecycle()
+    val moments by vm.moments.collectAsStateWithLifecycle()
     var capturing by remember { mutableStateOf(false) }
     val targets = remember(capturing) { if (capturing) vm.captureTargets() else emptyList() }
     val captureLabel = remember(tiles.capturePkg) { tiles.capturePkg.ifEmpty { null }?.let { p -> apps.firstOrNull { it.pkg == p }?.label ?: p } }
@@ -162,6 +163,19 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
                     onClick = { picking = slot },
                 )
             }
+        }
+
+        Overline("Moments", Modifier.padding(top = AugurSpace.space4))
+        Info(
+            if (moments.experimentLocked) "Slots that keep their place stays off while an experiment is scheduled or running."
+            else "Slots that keep their place puts each app in its usual slot. Run an experiment with it on to see if it helps.",
+        )
+        Group {
+            SwitchLine("Clipboard chip", moments.clipChip) { vm.setClipChip(it) }
+            Divider()
+            SwitchLine("Ongoing pill", moments.ongoingPill) { vm.setOngoingPill(it) }
+            Divider()
+            SwitchLine("Slots that keep their place", moments.stickySlots) { vm.setStickySlots(it) }
         }
 
         Overline("Actions", Modifier.padding(top = AugurSpace.space4))

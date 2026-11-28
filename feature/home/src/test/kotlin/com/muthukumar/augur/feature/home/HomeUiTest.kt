@@ -177,6 +177,61 @@ class HomeUiTest {
         hides("b")
     }
 
+    @Test
+    fun `after a bounce, the next candidate takes the slot before the first frame`() {
+        val hidden = row("a", "b", "c", "d").copy(more = listOf(entry("e", 5), entry("f", 6)))
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, compute = { isRefine -> if (isRefine) null else hidden })
+        compose.setContent { AugurTheme { PredictionRow(gate.row.collectAsState().value, 0, actions) } }
+        gate.onHidden()
+        gate.onShown(bounced = "b")
+        compose.waitForIdle()
+        assertEquals(listOf("a", "e", "c", "d"), gate.row.value!!.keys)
+        assertEquals(2, gate.row.value!!.slots[1]!!.slot)
+        hides("b")
+        // A bounce on an app the row doesn't show changes nothing.
+        gate.onHidden()
+        gate.onShown(bounced = "zz")
+        assertEquals(listOf("a", "b", "c", "d"), gate.row.value!!.keys)
+    }
+
+    @Test
+    fun `the refinement after a bounce fills the bounced slot too`() {
+        // Emulator 2026-11-28: the refine pass filtered the bounced app, stickiness kept the rest in
+        // place and nothing cleared τ for its slot, so slot 1 went blank.
+        val hidden = row("a", "b", "c", "d").copy(more = listOf(entry("e", 5)))
+        val fresh = row(null, "b", "c", "d").copy(more = listOf(entry("f", 5), entry("g", 6)))
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, compute = { isRefine -> if (isRefine) fresh else hidden })
+        compose.setContent { AugurTheme { PredictionRow(gate.row.collectAsState().value, 0, actions) } }
+        gate.onHidden()
+        gate.onShown(bounced = "a")
+        compose.waitForIdle()
+        assertEquals(listOf("f", "b", "c", "d"), gate.row.value!!.keys)
+        assertEquals(1, gate.row.value!!.slots[0]!!.slot)
+    }
+
+    @Test
+    fun `ongoing pill takes navigation, media, calls, stopwatches and progress, only while ongoing`() {
+        val k = com.muthukumar.augur.core.context.OngoingStore
+        assertEquals(com.muthukumar.augur.core.context.OngoingKind.NAVIGATION, k.kindOf(android.app.Notification.CATEGORY_NAVIGATION, null, true))
+        assertEquals(com.muthukumar.augur.core.context.OngoingKind.MEDIA, k.kindOf(null, android.app.Notification.MediaStyle::class.java.name, true))
+        assertEquals(com.muthukumar.augur.core.context.OngoingKind.CALL, k.kindOf(android.app.Notification.CATEGORY_CALL, null, true))
+        assertEquals(null, k.kindOf(android.app.Notification.CATEGORY_NAVIGATION, null, false))
+        assertEquals(null, k.kindOf(android.app.Notification.CATEGORY_MESSAGE, null, true))
+    }
+
+    @Test
+    fun `a bounce writes a BOUNCE with its slot and hides the app here for a while`() {
+        val settings = DataStoreFactory.create(AugurSettingsSerializer, scope = scope) { File(dir, "settings.pb") }
+        val corrections = Corrections(db, settings, Clock.fixed(Instant.ofEpochMilli(t0), zone), zone)
+        runBlocking {
+            corrections.bounce("mail", 1, snapshot)
+            val f = db.logDao().feedbackSince(0).single()
+            assertEquals(FeedbackKind.BOUNCE, f.kind)
+            assertEquals(1, f.slot)
+            assertTrue("mail" in corrections.filters(snapshot.toCtx()).notNow)
+        }
+    }
+
     // ------------------------------------------------------------------ action sheet → Feedback
 
     private lateinit var db: AugurDatabase

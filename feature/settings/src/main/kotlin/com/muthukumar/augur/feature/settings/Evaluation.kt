@@ -88,7 +88,21 @@ data class ScorecardState(
     val corrections: List<CorrectionRow>,
 )
 
-internal fun scorecardState(thisWeek: LiveStats, lastWeek: LiveStats, weekStart: Long, corrections: List<CorrectionRow>, zone: ZoneId): ScorecardState {
+/** Step 5's numbers for one week: bounce rate per row slot, and peeks that saved a launch. */
+data class MomentStats(val bounceRate: Map<Int, Double>, val peeksSaved: Int)
+
+/** "S1 4% · S2 0%": the bounce rate of each slot that had launches. */
+internal fun bounceLine(m: MomentStats?): String =
+    m?.bounceRate?.takeIf { it.isNotEmpty() }?.entries?.joinToString(" · ") { (slot, r) -> "S$slot ${percent(r)}" } ?: "–"
+
+internal fun scorecardState(
+    thisWeek: LiveStats,
+    lastWeek: LiveStats,
+    weekStart: Long,
+    corrections: List<CorrectionRow>,
+    zone: ZoneId,
+    moments: Pair<MomentStats, MomentStats>? = null,
+): ScorecardState {
     val date = DateTimeFormatter.ofPattern("EEE d MMM").withZone(zone)
     val rate = thisWeek.top4
     val headline = if (rate == null) "No home launches yet this week"
@@ -102,6 +116,10 @@ internal fun scorecardState(thisWeek: LiveStats, lastWeek: LiveStats, weekStart:
         ScoreRow("Search share", percent(thisWeek.searchShare), percent(lastWeek.searchShare), "Home launches through search or the A–Z list"),
         ScoreRow("Slot churn", churn(thisWeek), churn(lastWeek), "Changed slots per screen-on (aim: under 1)"),
         ScoreRow("Corrections", corr(thisWeek), corr(lastWeek), "Not now and Never here, and per home visit"),
+        ScoreRow("Bounce rate", bounceLine(moments?.first), bounceLine(moments?.second), "Row apps opened and left within 3 s, per slot. High on slot 1: τ is too low"),
+        ScoreRow("Ongoing returns", "${thisWeek.ongoingLaunches}", "${lastWeek.ongoingLaunches}", "Back to a task in progress from the pill (not counted in the hit rate)"),
+        ScoreRow("Clipboard opens", "${thisWeek.clipLaunches}", "${lastWeek.clipLaunches}", "A copied address, number or link opened from the chip"),
+        ScoreRow("Saved launches", "${moments?.first?.peeksSaved ?: 0}", "${moments?.second?.peeksSaved ?: 0}", "Peeks at a widget that didn't need the app"),
     )
     return ScorecardState(
         headline = headline,

@@ -63,6 +63,7 @@ private fun Reason.Feature.phrase(label: (String) -> String, placeName: (Long) -
     Family.HEADPHONES -> "With headphones in"
     Family.CHARGING -> "While charging"
     Family.PREV -> if (value == Features.UNLOCK) "Right after unlocking" else "After ${label(value)}"
+    Family.CLIP -> "After copying ${ClipKind.of(value)?.noun ?: "something"}"
 }
 
 private fun ago(ms: Long): String {

@@ -193,7 +193,8 @@ class RungOverrides @Inject constructor(private val settings: SettingsStore, pri
 
 /**
  * One-tap corrections and the filters they produce (spec: `RowRanker` step 1). NOT_NOW hides an
- * app in this context bucket for 2 hours; NEVER_HERE hides it at this place for good.
+ * app in this context bucket for 2 hours, and so does a BOUNCE (step 5); NEVER_HERE hides it at
+ * this place for good.
  */
 class Corrections @Inject constructor(
     private val db: AugurDatabase,
@@ -217,6 +218,12 @@ class Corrections @Inject constructor(
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.PIN, pkg, null, id))
     }
 
+    /** Step 5 idea 2: [key] was tapped in [slot] and left at once. A strong NOT_NOW, with its slot. */
+    suspend fun bounce(key: String, slot: Int, ctx: ContextSnapshot) {
+        val id = db.logDao().insertContext(ctx.copy(id = 0))
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.BOUNCE, key, null, id, slot = slot))
+    }
+
     suspend fun neverHere(key: String, ctx: ContextSnapshot) {
         val id = db.logDao().insertContext(ctx.copy(id = 0))
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NEVER_HERE, key, null, id))
@@ -232,7 +239,7 @@ class Corrections @Inject constructor(
         val meta = db.homeDao().appMetaList()
         val bucket = ContextBucket.of(ctx.hourOfWeek, ctx.placeId)
         val notNow = log.feedbackSince(ctx.ts - Filters.NOT_NOW_MS)
-            .filter { it.kind == FeedbackKind.NOT_NOW && it.pkg != null }
+            .filter { (it.kind == FeedbackKind.NOT_NOW || it.kind == FeedbackKind.BOUNCE) && it.pkg != null }
             .filter { f -> log.context(f.contextId)?.let { ContextBucket.of(HourOfWeek.of(f.ts, zone), it.placeId) } == bucket }
             .mapNotNull { it.pkg }.toSet()
         return Filters(

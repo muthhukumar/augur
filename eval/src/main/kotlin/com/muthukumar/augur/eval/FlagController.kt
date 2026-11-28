@@ -92,6 +92,7 @@ class ReplayRun(private val harness: ReplayHarness, private val flags: FlagContr
         memo.forEach { (rungs, m) -> rows += ResultRow(Config.Blend(rungs).label, Scope.HOME, m, window) }
         rows += ResultRow(Config.Recent.label, Scope.HOME, harness.evaluate(home, Config.Recent), window)
         rows += ResultRow(Config.Frequent.label, Scope.HOME, harness.evaluate(home, Config.Frequent), window)
+        rows += clipCheck(data, window, model, home)
         var weights = Weights.DEFAULT
         if (enabled.size >= 2) {
             val (w, m) = harness.tune(home, enabled)
@@ -108,6 +109,22 @@ class ReplayRun(private val harness: ReplayHarness, private val flags: FlagContr
         rows += ResultRow(Config.Blend(CONTEXT, w, tuned = true).label, Scope.ALL, m, window)
 
         return ReplayReport(window, rows, FlagDecision(enabled, decisions, weights), examples.size)
+    }
+
+    /**
+     * Step 5 idea 1's check: L0+L1+L2 with the clip feature off, over every home launch and over the
+     * launches made with a fresh clip (CLIP), next to the same with it on. Informational: the
+     * feature only acts while a clip is fresh, so it stays on unless these rows say otherwise.
+     */
+    private fun clipCheck(data: ReplayData, window: Window, model: com.muthukumar.augur.engine.LinearModel?, home: List<EvalPoint>): List<ResultRow> {
+        val off = harness.withoutClip().collect(data, window, Scope.HOME, model)
+        val config = Config.Blend(CONTEXT)
+        val label = config.label
+        return listOf(
+            ResultRow("$label NO-CLIP", Scope.HOME, harness.evaluate(off, config), window),
+            ResultRow("$label CLIP", Scope.HOME, harness.evaluate(home.filter { it.clip != null }, config), window),
+            ResultRow("$label NO-CLIP CLIP", Scope.HOME, harness.evaluate(off.filter { it.clip != null }, config), window),
+        )
     }
 
     companion object {

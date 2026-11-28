@@ -73,6 +73,13 @@ message AugurSettings {
 
   // Launcher step 4. Tiles: the strip's options and its replay gate.
   TileSettings tiles = 29;
+
+  // Launcher step 5. Slots that keep their place (idea 5): off until its own ABAB; never while an
+  // experiment is scheduled or running.
+  bool sticky_slots = 30;
+  // The clipboard chip (idea 1) and the ongoing pill (idea 4) are on unless these are set.
+  bool clip_chip_off = 31;
+  bool ongoing_pill_off = 32;
 }
 
 message TileSettings {
