@@ -160,15 +160,15 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
             }
         }
 
-        Overline("Widget stack", Modifier.padding(top = AugurSpace.space4))
-        if (widgets.isEmpty()) Info("No widgets yet. The stack shows one at a time and ranks them for the moment.")
+        Overline("Widgets", Modifier.padding(top = AugurSpace.space4))
+        if (widgets.isEmpty()) Info("No widgets yet. Place several on the home grid, resize them, or stack them; a stack shows the one you need most.")
         else Group {
             widgets.forEachIndexed { i, w ->
                 if (i > 0) Divider()
                 OrderedRow(
                     leading = { Glyph(AugurGlyphs.bars, 20.dp) },
                     title = w.label,
-                    subtitle = if (i == 0) "First when nothing is ranked" else "Position ${i + 1}",
+                    subtitle = if (i == 0) "First in its stack when nothing is ranked" else "Position ${i + 1} in its stack",
                     canUp = i > 0, canDown = i < widgets.lastIndex,
                     onUp = { haptics.detent(); vm.moveWidget(w.id, -1) },
                     onDown = { haptics.detent(); vm.moveWidget(w.id, +1) },
@@ -178,6 +178,7 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
             }
         }
         ActionRow(AugurGlyphs.plus, "Add a widget", "Opens the widget picker on home") { openHome(SettingsLinks.OPEN_WIDGET_PICKER) }
+        ActionRow(AugurGlyphs.pencil, "Move and resize widgets", "Opens Edit home") { openHome(SettingsLinks.OPEN_EDIT_HOME) }
     }
     picking?.let { slot ->
         AppPicker(

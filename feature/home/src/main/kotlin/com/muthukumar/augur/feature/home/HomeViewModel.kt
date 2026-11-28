@@ -31,18 +31,25 @@ import com.muthukumar.augur.core.context.ModeDetectionJob
 import com.muthukumar.augur.core.context.ModeRepository
 import com.muthukumar.augur.core.data.PlaceDao
 import com.muthukumar.augur.core.data.SettingsStore
+import com.muthukumar.augur.core.data.Cell
+import com.muthukumar.augur.core.data.ProviderSize
+import com.muthukumar.augur.core.data.SpanLimits
+import com.muthukumar.augur.core.data.WidgetGrid
 import com.muthukumar.augur.core.data.WidgetSlot
+import com.muthukumar.augur.core.data.WidgetSlots
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeLayouts
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.settings.AugurSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -53,15 +60,26 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
+/** A widget on the grid. [info] is null when its app is gone: the cell shows "App removed". */
 data class StackWidget(
     val id: Int,
-    val info: AppWidgetProviderInfo,
+    val info: AppWidgetProviderInfo?,
+    val pkg: String,
     val label: String,
     val appLabel: String,
-    /** Stack height: the widget's own minimum height, capped at 220 dp (spec). */
-    val heightDp: Float,
     val pinnedUntil: Long?,
+    /** Sizes it may take on this grid, in cells. */
+    val limits: SpanLimits,
 )
+
+/** One place on the grid: a widget alone, or a smart stack ([members] > 1) that shares [cell]. */
+data class WidgetGroup(val key: Int, val cell: Cell, val members: List<StackWidget>) {
+    val isStack get() = members.size > 1
+    val limits: SpanLimits get() = members.drop(1).fold(members.first().limits) { a, w -> a.intersect(w.limits) }
+}
+
+/** The grid as measured on this screen: [cols] columns of [cellW] × [cellH] dp, at most [maxRows] rows. */
+data class GridSpec(val cols: Int, val cellW: Float, val cellH: Float, val maxRows: Int)
 
 /** A required permission that is off, and the feature it disables (spec: permission-missing state). */
 enum class MissingPermission(val title: String, val body: String) {
@@ -114,6 +132,8 @@ data class EditState(
     val rowLocked: Boolean = false,
     /** A mode with its own dock applies now (its name): edit mode shows and edits the main dock. */
     val modeDock: String? = null,
+    /** The widget group (its key) selected on the grid: it shows resize handles. */
+    val widget: Int? = null,
 )
 
 data class ContextInfo(
@@ -198,8 +218,38 @@ class HomeViewModel @Inject constructor(
         pkgs.map { p -> p?.let { byPkg[it] } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val widgets: StateFlow<List<StackWidget>> = combine(homeDao.widgets(), catalog.apps) { slots, apps ->
-        slots.mapNotNull { it.toStack(apps) }
+    private val _grid = MutableStateFlow<GridSpec?>(null)
+    /** The grid's measure on this screen; null until home is laid out once. */
+    val grid: StateFlow<GridSpec?> = _grid.asStateFlow()
+
+    /** Home measured the widget zone ([widthDp] wide, on a screen [screenWidthDp] × [screenHeightDp]). */
+    fun gridMeasured(widthDp: Float, screenWidthDp: Float, screenHeightDp: Float) {
+        val cols = WidgetGrid.columns(screenWidthDp)
+        val cellW = widthDp / cols
+        val cellH = WidgetGrid.cellHeight(cellW)
+        // Leave room under the grid for the row, dock and search: about half the screen.
+        val spec = GridSpec(cols, cellW, cellH, maxRows = ((screenHeightDp * 0.5f) / cellH).toInt().coerceIn(2, 8))
+        if (spec != _grid.value) _grid.value = spec
+    }
+
+    /** The edit-mode draft of the grid (all slots); null outside edit mode. Done saves it. */
+    private val widgetDraft = MutableStateFlow<List<WidgetSlot>?>(null)
+    /** The saved slots, made valid for this grid (what edits start from outside edit mode). */
+    @Volatile private var savedSlots: List<WidgetSlot> = emptyList()
+
+    private val normalizedSaved: Flow<List<WidgetSlot>> = combine(homeDao.widgets(), _grid.filterNotNull()) { slots, spec ->
+        val out = WidgetSlots.normalize(slots, spec.cols) { s -> widgetHost.info(s.appWidgetId)?.let { limitsOf(it, spec) }?.let { it.defX to it.defY } ?: (2 to 2) }
+        // Rows from before the grid (or a grid with fewer columns) are saved once in their new place.
+        if (out != slots) viewModelScope.launch { homeDao.upsertWidgets(out) }
+        savedSlots = out
+        out
+    }
+
+    /** What the grid shows: the draft while editing, else the saved layout. */
+    val widgetGroups: StateFlow<List<WidgetGroup>> = combine(normalizedSaved, widgetDraft, catalog.apps, _grid.filterNotNull()) { saved, draft, apps, spec ->
+        WidgetSlots.groups(draft ?: saved).map { g ->
+            WidgetGroup(g.first().stack, with(WidgetSlots) { g.first().cell }, g.map { it.toWidget(apps, spec) })
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val transient = MutableStateFlow<HomeCard.Message?>(null)
@@ -256,7 +306,6 @@ class HomeViewModel @Inject constructor(
         rows.onShown()
         visitStart = clock.millis()
         launchedThisVisit = false
-        widgetSince = visitStart
     }
 
     private var resumedAt = 0L
@@ -303,22 +352,23 @@ class HomeViewModel @Inject constructor(
 
     private var visitStart = 0L
     private var launchedThisVisit = false
-    private var currentWidget: StackWidget? = null
-    private var widgetSince = 0L
+    /** Per group (its key): the widget showing and since when. */
+    private val showing = HashMap<Int, Pair<StackWidget, Long>>()
     private var widgetTappedThisVisit = false
 
-    /** The stack shows [w] from now (first shown, or swiped to). */
-    fun widgetShown(w: StackWidget?) {
-        if (w?.id == currentWidget?.id) return
-        currentWidget = w
-        widgetSince = clock.millis()
+    /** Group [group] shows [w] from now (first shown, or swiped to); null when the group is gone. */
+    fun widgetShown(group: Int, w: StackWidget?) {
+        if (w == null) { showing.remove(group); return }
+        if (showing[group]?.first?.id == w.id) return
+        showing[group] = w to clock.millis()
     }
 
-    /** Spec: dwell ≥ 2 s with no launch counts 0.3 for the widget that was showing. */
+    /** Spec: dwell ≥ 2 s with no launch counts 0.3 for each widget that was showing. */
     private fun recordDwell() {
-        val w = currentWidget
-        if (w != null && !launchedThisVisit && !widgetTappedThisVisit && clock.millis() - maxOf(widgetSince, visitStart) >= DWELL_MS) {
-            viewModelScope.launch { feedback(FeedbackKind.WIDGET_DWELL, w) }
+        if (!launchedThisVisit && !widgetTappedThisVisit) {
+            val now = clock.millis()
+            val dwelt = showing.values.filter { (w, since) -> w.info != null && now - maxOf(since, visitStart) >= DWELL_MS }.map { it.first }
+            if (dwelt.isNotEmpty()) viewModelScope.launch { dwelt.forEach { feedback(FeedbackKind.WIDGET_DWELL, it) } }
         }
         widgetTappedThisVisit = false
     }
@@ -356,10 +406,22 @@ class HomeViewModel @Inject constructor(
     /** Ranks 1–8 for this moment, for the zero-query grid (read when search opens). */
     fun suggested(): List<RowEntry> = rows.latest()?.top8.orEmpty()
 
+    /**
+     * The widget a stack shows on return home: a pinned member until its pin runs out, else the
+     * mode's default widget while it applies, else the member ranked first.
+     */
+    fun bestIn(g: WidgetGroup): Int? {
+        val now = clock.millis()
+        g.members.firstOrNull { (it.pinnedUntil ?: 0) > now }?.let { return it.id }
+        val ids = g.members.map { it.id }.toSet()
+        mode.value?.widgetId?.takeIf { it in ids }?.let { return it }
+        return rows.latest()?.widgets?.firstOrNull { it.widgetId in ids }?.widgetId
+    }
+
     /** The widget to show on return home: the mode's default widget while it applies, else the one ranked first. */
     fun bestWidget(): Int? {
         val r = rows.latest()
-        val own = mode.value?.widgetId?.takeIf { id -> widgets.value.any { it.id == id } }
+        val own = mode.value?.widgetId?.takeIf { id -> widgetGroups.value.any { g -> g.members.any { it.id == id } } }
         return own ?: r?.widgets?.firstOrNull()?.widgetId
     }
 
@@ -440,8 +502,9 @@ class HomeViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- edit mode
 
-    fun startEdit() = viewModelScope.launch {
+    fun startEdit(widget: Int? = null) = viewModelScope.launch {
         _overlay.value = Overlay.None
+        widgetDraft.value = savedSlots
         val s = settings.data.first()
         val meta = homeDao.appMetaList()
         _edit.value = EditState(
@@ -449,6 +512,8 @@ class HomeViewModel @Inject constructor(
             dock = dockStore.slots(meta, HomeLayout.MAX_DOCK),
             rowLocked = com.muthukumar.augur.core.context.rowSizeLockedAt(s, clock.millis()),
             modeDock = modeWithDock()?.name,
+            selected = if (widget != null) HomeZone.WIDGETS else null,
+            widget = widget,
         )
     }
 
@@ -459,7 +524,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    override fun select(z: HomeZone?) { _edit.value = _edit.value?.copy(selected = z) }
+    override fun select(z: HomeZone?) { _edit.value = _edit.value?.copy(selected = z, widget = _edit.value?.widget?.takeIf { z == HomeZone.WIDGETS }) }
+
+    /** Selects widget group [key] on the grid (null clears it); the widgets zone is selected with it. */
+    fun selectWidget(key: Int?) { _edit.value = _edit.value?.copy(selected = HomeZone.WIDGETS, widget = key) }
 
     /** Dock slot [from] moved to [to] in the draft (the others shift). */
     fun editDockMove(from: Int, to: Int) {
@@ -482,7 +550,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    override fun cancelEdit() { _edit.value = null }
+    override fun cancelEdit() {
+        _edit.value = null
+        widgetDraft.value = null
+    }
 
     override fun saveEdit() { viewModelScope.launch {
         val e = _edit.value ?: return@launch
@@ -492,7 +563,9 @@ class HomeViewModel @Inject constructor(
             HomeLayouts.write(s, if (keep) e.layout.copy(rowSlots = HomeLayouts.of(s).rowSlots) else e.layout)
         }
         dockStore.write(e.dock)
+        widgetDraft.value?.let { homeDao.upsertWidgets(it) }
         _edit.value = null
+        widgetDraft.value = null
     } }
 
     /** The Home button: leaves edit mode keeping what you changed, and closes everything else. */
@@ -508,15 +581,65 @@ class HomeViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- widgets
 
-    fun addWidget(id: Int, info: AppWidgetProviderInfo) = viewModelScope.launch {
+    /** The slots edits start from: the draft in edit mode, else the saved layout. */
+    private fun slotsNow(): List<WidgetSlot> = widgetDraft.value ?: savedSlots
+
+    /** In edit mode an edit changes the draft (Done saves it); otherwise it is saved at once. */
+    private fun applySlots(next: List<WidgetSlot>) {
+        if (_edit.value != null && widgetDraft.value != null) widgetDraft.value = next
+        else {
+            savedSlots = next
+            viewModelScope.launch { homeDao.upsertWidgets(next) }
+        }
+    }
+
+    /**
+     * A bound widget joins the grid: at [at] (dropped from the picker; widgets in the way move), or at
+     * the first free spot at [spans] (the size chip) or its default size.
+     */
+    fun addWidget(id: Int, info: AppWidgetProviderInfo, at: Cell? = null, spans: Pair<Int, Int>? = null) = viewModelScope.launch {
+        val spec = _grid.value ?: GridSpec(4, 90f, 90f, 6)
+        val l = limitsOf(info, spec)
+        val size = spans?.let { l.clampX(it.first) to l.clampY(it.second) } ?: (l.defX to l.defY)
         val order = (homeDao.widgetList().maxOfOrNull { it.order } ?: -1) + 1
-        homeDao.upsertWidget(WidgetSlot(id, info.provider.flattenToString(), order, null))
+        val next = WidgetSlots.add(slotsNow(), WidgetSlot(id, info.provider.flattenToString(), order, null), size, at, spec.cols)
+        if (_edit.value != null && widgetDraft.value != null) {
+            widgetDraft.value = next
+            // Saved now, so Cancel keeps the bound widget; the others keep their saved places.
+            homeDao.upsertWidget(next.first { it.appWidgetId == id })
+        } else {
+            savedSlots = next
+            homeDao.upsertWidgets(next)
+        }
         _overlay.value = Overlay.None
     }
 
     fun removeWidget(id: Int) = viewModelScope.launch {
+        val saved = WidgetSlots.remove(savedSlots, id)
+        widgetDraft.value = widgetDraft.value?.let { WidgetSlots.remove(it, id) }
+        savedSlots = saved
         homeDao.deleteWidget(id)
+        homeDao.upsertWidgets(saved)
         widgetHost.delete(id)
+        _edit.value = _edit.value?.let { e -> if (e.widget == id) e.copy(widget = null) else e }
+    }
+
+    /** Group [key] moved or resized to [cell]; widgets in the way move to free spots. */
+    fun placeGroup(key: Int, cell: Cell) {
+        val cols = _grid.value?.cols ?: return
+        applySlots(WidgetSlots.move(slotsNow(), key, cell, cols))
+    }
+
+    /** Group [moving] dropped on group [target]: they become one smart stack. */
+    fun stackOnto(moving: Int, target: Int) {
+        applySlots(WidgetSlots.join(slotsNow(), moving, target))
+        _edit.value = _edit.value?.copy(widget = target)
+    }
+
+    /** Widget [id] leaves its stack for the first free spot. */
+    fun unstack(id: Int) {
+        val spec = _grid.value ?: return
+        applySlots(WidgetSlots.split(slotsNow(), id, spec.cols) { s -> widgetHost.info(s.appWidgetId)?.let { limitsOf(it, spec) }?.let { it.defX to it.defY } ?: (2 to 2) })
     }
 
     fun pinWidget(w: StackWidget) = viewModelScope.launch {
@@ -548,25 +671,40 @@ class HomeViewModel @Inject constructor(
     fun widgetSwiped(w: StackWidget) = viewModelScope.launch { feedback(FeedbackKind.WIDGET_SWIPE, w) }
 
     private suspend fun feedback(kind: FeedbackKind, w: StackWidget) {
-        log.insertFeedback(Feedback(0, clock.millis(), kind, w.info.provider.packageName, w.id, session.contextId()))
+        log.insertFeedback(Feedback(0, clock.millis(), kind, w.pkg, w.id, session.contextId()))
     }
 
-    private fun WidgetSlot.toStack(apps: List<AppEntry>): StackWidget? {
-        val info = widgetHost.info(appWidgetId) ?: return null
-        val pm = context.packageManager
-        val density = context.resources.displayMetrics.density
-        // Rows the provider asks for, at the design's 88 dp per row (a 4 × 2 agenda is 176 dp);
-        // without a target, rows from its minimum height (the launcher cell formula).
-        val minH = info.minHeight / density
-        val rows = info.targetCellHeight.takeIf { it > 0 } ?: kotlin.math.ceil((minH + 30f) / 70f).toInt()
-        val height = maxOf(minH, rows * ROW_DP)
+    /** The provider's sizes in cells of this grid. */
+    fun limitsOf(info: AppWidgetProviderInfo, spec: GridSpec): SpanLimits {
+        val d = context.resources.displayMetrics.density
+        val mode = info.resizeMode
+        return WidgetGrid.limits(
+            ProviderSize(
+                minWidth = info.minWidth / d, minHeight = info.minHeight / d,
+                minResizeWidth = info.minResizeWidth / d, minResizeHeight = info.minResizeHeight / d,
+                maxResizeWidth = info.maxResizeWidth / d, maxResizeHeight = info.maxResizeHeight / d,
+                resizeHorizontal = mode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0,
+                resizeVertical = mode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0,
+                targetCellWidth = info.targetCellWidth, targetCellHeight = info.targetCellHeight,
+            ),
+            spec.cols, spec.maxRows, spec.cellW, spec.cellH,
+        )
+    }
+
+    private fun WidgetSlot.toWidget(apps: List<AppEntry>, spec: GridSpec): StackWidget {
+        val info = widgetHost.info(appWidgetId)
+        val pkg = info?.provider?.packageName ?: android.content.ComponentName.unflattenFromString(provider)?.packageName ?: provider
+        val appLabel = apps.firstOrNull { it.pkg == pkg }?.label ?: pkg
+        // A widget whose app is gone keeps its cell; it can't be resized.
+        val fixed = SpanLimits(spanX, spanY, spanX, spanY, spanX, spanY)
         return StackWidget(
             id = appWidgetId,
             info = info,
-            label = info.loadLabel(pm),
-            appLabel = apps.firstOrNull { it.pkg == info.provider.packageName }?.label ?: info.provider.packageName,
-            heightDp = height.coerceIn(MIN_WIDGET_DP, MAX_WIDGET_DP),
+            pkg = pkg,
+            label = info?.loadLabel(context.packageManager) ?: appLabel,
+            appLabel = appLabel,
             pinnedUntil = pinnedUntil,
+            limits = info?.let { limitsOf(it, spec) } ?: fixed,
         )
     }
 
@@ -689,9 +827,6 @@ class HomeViewModel @Inject constructor(
 
     companion object {
         const val PIN_MS = 60 * 60 * 1000L
-        const val MIN_WIDGET_DP = 72f
-        const val MAX_WIDGET_DP = 220f
-        const val ROW_DP = 88f
         const val GAP_CARD_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         const val FIRST_RUN_MS = 7L * 24 * 60 * 60 * 1000
         const val PLACE_PROMPT_VISITS = 5

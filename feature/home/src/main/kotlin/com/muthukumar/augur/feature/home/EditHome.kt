@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -247,12 +248,23 @@ internal fun EditCardPlaceholder() {
  * selected zone (or, with none selected, icon size and the hidden zones to bring back).
  */
 @Composable
-internal fun EditPanel(vm: EditControls, edit: EditState, layout: HomeLayout, modifier: Modifier, onAddWidget: () -> Unit) {
+internal fun EditPanel(
+    vm: EditControls,
+    edit: EditState,
+    layout: HomeLayout,
+    modifier: Modifier,
+    onAddWidget: () -> Unit,
+    widget: WidgetGroup? = null,
+    onRemoveWidget: (Int) -> Unit = {},
+    onUnstack: (Int) -> Unit = {},
+) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
+    // With the widget grid selected the panel sits at the bottom, over the row and dock, so the grid stays in view.
+    val atBottom = edit.selected == HomeZone.WIDGETS
     Column(
         modifier
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(if (atBottom) WindowInsets.navigationBars else WindowInsets.statusBars)
             .padding(horizontal = AugurSpace.space3, vertical = AugurSpace.space2)
             .fillMaxWidth()
             .clip(RoundedCornerShape(AugurRadius.radiusLg))
@@ -293,8 +305,23 @@ internal fun EditPanel(vm: EditControls, edit: EditState, layout: HomeLayout, mo
                 }
             }
             HomeZone.WIDGETS -> {
-                ShowLine(sel, layout, vm)
-                OptionLine("Widgets") { CardButton("Add a widget", primary = false, onClick = onAddWidget) }
+                if (widget == null) {
+                    ShowLine(sel, layout, vm)
+                    OptionLine("Widgets") { CardButton("Add a widget", primary = false, onClick = onAddWidget) }
+                    Hint("Tap a widget to resize it. Drag to move it. Hold it over another widget to make a stack.")
+                } else {
+                    // One compact line per widget, so the grid under the panel stays in view.
+                    val l = widget.limits
+                    val size = "${widget.cell.spanX} × ${widget.cell.spanY}" + if (l.minX == l.maxX && l.minY == l.maxY) " · one size" else ""
+                    widget.members.forEachIndexed { i, w ->
+                        OptionLine(if (i == 0) "${w.label} · $size" else w.label) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (widget.isStack) CardButton("Take out", primary = false) { onUnstack(w.id) }
+                                CardButton("Remove", primary = false) { onRemoveWidget(w.id) }
+                            }
+                        }
+                    }
+                }
             }
             HomeZone.CARD -> Hint("One card at a time: missing permissions, gaps, places to name, the weekly scorecard. Cards can't be hidden, so warnings always reach you.")
             HomeZone.ROW -> {

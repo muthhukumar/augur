@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import com.muthukumar.augur.core.data.Cell
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -46,12 +47,13 @@ class HomeActivity : ComponentActivity(), HomeActions {
     private val onboarding: OnboardingViewModel by viewModels()
     @Inject lateinit var settings: SettingsStore
 
-    /** Widget waiting for the bind prompt or its configure activity. */
-    private var pendingWidget: Pair<Int, AppWidgetProviderInfo>? = null
+    /** Widget waiting for the bind prompt or its configure activity, and where it goes on the grid. */
+    private data class Pending(val id: Int, val info: AppWidgetProviderInfo, val at: Cell?, val spans: Pair<Int, Int>?)
+    private var pendingWidget: Pending? = null
 
     private val bind = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val (id, info) = pendingWidget ?: return@registerForActivityResult
-        if (r.resultCode == Activity.RESULT_OK) configureOrAdd(id, info) else refuse(id, info)
+        val p = pendingWidget ?: return@registerForActivityResult
+        if (r.resultCode == Activity.RESULT_OK) configureOrAdd(p) else refuse(p.id, p.info)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,14 +123,16 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     // ---------------------------------------------------------------- HomeActions
 
-    override fun addWidget(info: AppWidgetProviderInfo) {
+    override fun addWidget(info: AppWidgetProviderInfo, at: Cell?, spans: Pair<Int, Int>?) {
         val id = vm.widgetHost.allocate()
-        pendingWidget = id to info
-        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(id, info)
+        val p = Pending(id, info, at, spans)
+        pendingWidget = p
+        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(p)
         else bind.launch(vm.widgetHost.bindIntent(id, info))
     }
 
-    private fun configureOrAdd(id: Int, info: AppWidgetProviderInfo) {
+    private fun configureOrAdd(p: Pending) {
+        val (id, info) = p
         val needsConfig = info.configure != null &&
             (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0
         if (needsConfig) {
@@ -136,7 +140,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
                 .onFailure { refuse(id, info) }
         } else {
             pendingWidget = null
-            vm.addWidget(id, info)
+            vm.addWidget(id, info, p.at, p.spans)
         }
     }
 
@@ -144,10 +148,11 @@ class HomeActivity : ComponentActivity(), HomeActions {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_CONFIGURE) return
-        val (id, info) = pendingWidget ?: return
+        val p = pendingWidget ?: return
         pendingWidget = null
+        val id = p.id
         val returned = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
-        if (resultCode == Activity.RESULT_OK && returned == id) vm.addWidget(id, info) else vm.widgetHost.delete(id)
+        if (resultCode == Activity.RESULT_OK && returned == id) vm.addWidget(id, p.info, p.at, p.spans) else vm.widgetHost.delete(id)
     }
 
     private fun refuse(id: Int, info: AppWidgetProviderInfo) {
