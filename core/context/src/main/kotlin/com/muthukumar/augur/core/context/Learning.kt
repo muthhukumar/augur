@@ -280,7 +280,7 @@ class WeeklyLearning @Inject constructor(
         val model = runCatching { l4.run(data) }.onFailure { Log.e(TAG, "L4 training failed", it) }.getOrNull()
         val report = replay.run(data = data)
         if (model != null) {
-            val top4 = report.rows.firstOrNull { it.scope == com.muthukumar.augur.eval.Scope.HOME && it.label == "L0+L1+L2+L4" }?.metrics?.top4
+            val top4 = report.rows.firstOrNull { it.scope == com.muthukumar.augur.eval.Scope.HOME && it.label == "L0+L1+L2+L4" }?.metrics?.takeIf { it.n > 0 }?.top4
             db.learnDao().setReplayTop4(model.version, top4)
         }
         runCatching { modes.run() }.onFailure { Log.e(TAG, "mode detection failed", it) }
