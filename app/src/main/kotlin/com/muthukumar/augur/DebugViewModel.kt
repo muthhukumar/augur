@@ -61,10 +61,11 @@ class DebugViewModel @Inject constructor(
     private val replay: ReplayRunner,
     private val livePrediction: LivePrediction,
     private val exporter: DatabaseExporter,
+    private val seeder: com.muthukumar.augur.core.context.ColdStartSeeder,
     evalDao: EvalDao,
     log: LogDao,
     placeDao: PlaceDao,
-    settings: SettingsStore,
+    private val settings: SettingsStore,
     zone: ZoneId,
 ) : AndroidViewModel(app) {
 
@@ -99,6 +100,23 @@ class DebugViewModel @Inject constructor(
             engineStatus.value = runCatching { replay.run() }.fold(
                 { "Replay done in ${(System.nanoTime() - start) / 1_000_000} ms" },
                 { "Replay failed: ${it.message}" },
+            )
+            refreshLive()
+        }
+    }
+
+    /**
+     * Re-runs cold-start seeding and shows the first-run card again, so the designed first-run state
+     * can be checked on a phone that finished onboarding before M4. Seeds add to L0 for a week or two.
+     */
+    fun seedFirstRun() {
+        viewModelScope.launch {
+            engineStatus.value = runCatching { seeder.seed() }.fold(
+                { n ->
+                    settings.updateData { it.toBuilder().setOnboardedTs(System.currentTimeMillis()).setFirstRunDismissed(false).build() }
+                    "Seeded $n apps from 30 days of usage; first-run card on for a week"
+                },
+                { "Seeding failed: ${it.message}" },
             )
             refreshLive()
         }

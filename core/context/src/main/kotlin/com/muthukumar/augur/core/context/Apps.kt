@@ -83,6 +83,7 @@ class AppCatalog @Inject constructor(
                 override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
                 override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
                 override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
+                    shortcutCache = null
                     _shortcutsVersion.value++
                 }
             },
@@ -91,7 +92,10 @@ class AppCatalog @Inject constructor(
         refresh()
     }
 
+    @Volatile private var shortcutCache: List<ShortcutEntry>? = null
+
     fun refresh() {
+        shortcutCache = null
         scope.launch {
             icons.evictAll()
             _apps.value = load()
@@ -121,8 +125,13 @@ class AppCatalog @Inject constructor(
     /** Whether Augur may read shortcuts: only the default home app can. */
     fun canReadShortcuts(): Boolean = runCatching { launcherApps.hasShortcutHostPermission() }.getOrDefault(false)
 
-    /** Dynamic, manifest and pinned shortcuts of every app. Empty unless Augur is the default home. */
-    suspend fun shortcuts(): List<ShortcutEntry> = withContext(Dispatchers.IO) {
+    /**
+     * Dynamic, manifest and pinned shortcuts of every app, cached until an app or its shortcuts
+     * change. Empty unless Augur is the default home.
+     */
+    suspend fun shortcuts(): List<ShortcutEntry> = shortcutCache ?: loadShortcuts().also { if (it.isNotEmpty()) shortcutCache = it }
+
+    private suspend fun loadShortcuts(): List<ShortcutEntry> = withContext(Dispatchers.IO) {
         if (!canReadShortcuts()) return@withContext emptyList()
         val labels = _apps.value.associate { it.pkg to it.label }
         val query = LauncherApps.ShortcutQuery().setQueryFlags(

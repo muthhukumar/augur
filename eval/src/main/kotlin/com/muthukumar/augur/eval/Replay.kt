@@ -15,6 +15,8 @@ data class RLaunch(
     val pkg: String,
     val screenOnId: Long,
     val homeOriginated: Boolean,
+    /** Set for a shortcut launched through Augur: counted under `pkg/shortcutId`, like live. */
+    val shortcutId: String? = null,
 )
 
 /** The screen session's context (`ScreenOn` → `ContextSnapshot`) a launch happened in. */
@@ -105,7 +107,7 @@ class ReplayHarness(private val zone: ZoneId, private val engineFactory: () -> E
                 charging = c.charging,
                 prevPkg = lastInSession[l.screenOnId],
             )
-            val launched = Cand(l.pkg)
+            val launched = Cand(l.pkg, l.shortcutId)
             if (l.ts in window && (scope == Scope.ALL || l.homeOriginated)) {
                 val keys = (seen + launched.key).toList() // sorted
                 val cands = keys.map { Cand(it) }

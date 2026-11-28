@@ -53,8 +53,8 @@ data class FocusHours(val days: Set<Int>, val startMin: Int, val endMin: Int) {
 
 /**
  * Onboarding (spec: 6 screens, one ask each). Required permissions block progress; optional ones
- * can be skipped. Step 5 sets the dock, focus tags and focus hours; after step 6 the first
- * ingestion runs and home opens. Cold-start seeding arrives with predictions (M4).
+ * can be skipped. Step 5 sets the dock, focus tags and focus hours; after step 6 cold-start
+ * seeding and the first ingestion run, and home opens.
  */
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
@@ -65,6 +65,7 @@ class OnboardingViewModel @Inject constructor(
     private val settings: SettingsStore,
     private val session: HomeSession,
     private val motion: MotionTracker,
+    private val seeder: com.muthukumar.augur.core.context.ColdStartSeeder,
     private val clock: Clock,
 ) : ViewModel() {
 
@@ -205,13 +206,14 @@ class OnboardingViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- step 6
 
-    /** After the home role is granted: first ingestion, then home opens. */
+    /** After the home role is granted (spec): cold-start seeding, the first ingestion, then home opens. */
     private var finishing = false
 
     fun finish(onDone: () -> Unit) = viewModelScope.launch {
         if (finishing) return@launch
         finishing = true
-        settings.updateData { it.toBuilder().setOnboarded(true).build() }
+        if (_permissions.value.usageAccess) runCatching { seeder.seed() }
+        settings.updateData { it.toBuilder().setOnboarded(true).setOnboardedTs(clock.millis()).build() }
         session.onHomeShown(canIngest = _permissions.value.usageAccess)
         onDone()
     }

@@ -86,17 +86,21 @@ class EventIngestor @Inject constructor(
     private val mutex = Mutex()
 
     /**
-     * One-time repair of the M1/M2 log: record the non-launch packages that were logged as
-     * launches, then rebuild the counts without them. The raw `Launch` rows stay.
+     * One-time repairs of the existing log; the raw `Launch` rows stay.
+     * 1: record the non-launch packages that were logged as launches, then rebuild without them.
+     * 2 (M4): rebuild so shortcut launches count under `pkg/shortcutId` instead of their app.
      */
     private suspend fun repairOnce() {
-        if (settings.data.first().launchRepairVersion >= 1) return
-        val log = db.logDao()
-        for (pkg in log.otherLaunchPackages()) {
-            if (nonLaunch.isNonLaunch(pkg)) log.insertNonLaunch(NonLaunchPackage(pkg, clock.millis()))
+        val version = settings.data.first().launchRepairVersion
+        if (version >= REPAIR_VERSION) return
+        if (version < 1) {
+            val log = db.logDao()
+            for (pkg in log.otherLaunchPackages()) {
+                if (nonLaunch.isNonLaunch(pkg)) log.insertNonLaunch(NonLaunchPackage(pkg, clock.millis()))
+            }
         }
         RebuildCountsUseCase(db, counts)()
-        settings.updateData { it.toBuilder().setLaunchRepairVersion(1).build() }
+        settings.updateData { it.toBuilder().setLaunchRepairVersion(REPAIR_VERSION).build() }
     }
 
     suspend fun ingest(): IngestResult = mutex.withLock {
@@ -244,6 +248,7 @@ class EventIngestor @Inject constructor(
 
     companion object {
         const val GAP_MS = 60 * 60 * 1000L
+        const val REPAIR_VERSION = 2
         const val FIRST_RUN_LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
         const val LIVE_SAMPLE_WINDOW_MS = 15 * 60 * 1000L
         const val RINGER_UNKNOWN = -1

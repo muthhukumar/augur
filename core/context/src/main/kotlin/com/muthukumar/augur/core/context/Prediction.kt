@@ -81,8 +81,8 @@ class Predictor @Inject constructor(
     private var loadedAt = -1L
 
     suspend fun engine(): Engine = mutex.withLock {
-        // Reload when launches were added or packages stopped counting as launches.
-        val launches = db.logDao().launchCount() * 100_000L + db.logDao().nonLaunchCount()
+        // Reload when launches were added, packages stopped counting as launches, or seeds changed.
+        val launches = (db.logDao().launchCount() * 100_000L + db.logDao().nonLaunchCount()) * 1_000L + db.countDao().seedCount()
         engine?.takeIf { launches == loadedAt } ?: load().also { engine = it; loadedAt = launches }
     }
 
@@ -95,16 +95,40 @@ class Predictor @Inject constructor(
 
     /** L1's best candidate and its L1 probability, for the follow-on slot. Null when L1 is off or prev is unset. */
     suspend fun followOn(ctx: Ctx, cands: List<Cand>): Ranked? {
-        if (ctx.prevPkg == null || Rung.L1 !in flags().enabled || cands.isEmpty()) return null
-        val lp = engine().logProbs(Rung.L1, ctx, cands)
+        val f = flags()
+        val e = engine()
+        return followOn(e, f, ctx, cands)
+    }
+
+    private fun followOn(e: Engine, f: EngineFlags, ctx: Ctx, cands: List<Cand>): Ranked? {
+        if (ctx.prevPkg == null || Rung.L1 !in f.enabled || cands.isEmpty()) return null
+        val lp = e.logProbs(Rung.L1, ctx, cands)
         val best = lp.indices.maxWith(compareBy<Int> { lp[it] }.thenByDescending { cands[it].key })
         return Ranked(cands[best], Math.exp(lp[best]), null)
+    }
+
+    /**
+     * Scoring + ranking for the row, in one trace section (`Augur.rank`, the 8 ms budget the
+     * Macrobenchmark measures). Returns the blended ranking and the row built from it.
+     */
+    suspend fun row(ctx: Ctx, cands: List<Cand>, filters: Filters, previous: List<String?>): Pair<List<Ranked>, Row> {
+        val f = flags()
+        val e = engine()
+        return withContext(Dispatchers.Default) {
+            android.os.Trace.beginSection("Augur.rank")
+            try {
+                val ranked = e.rank(ctx, cands, f.enabled, f.weights)
+                ranked to RowRanker().rank(ranked, filters, previous, followOn(e, f, ctx, cands))
+            } finally {
+                android.os.Trace.endSection()
+            }
+        }
     }
 
     private suspend fun load(): Engine = withContext(Dispatchers.IO) {
         val c = db.countDao()
         val counts = Counts()
-        c.allAppCounts().forEach { counts.loadApp(it.pkg, it.decayedCount, it.lastTs) }
+        c.allAppCounts().forEach { if (it.seeded) counts.loadSeed(it.pkg, it.decayedCount, it.lastTs) else counts.loadApp(it.pkg, it.decayedCount, it.lastTs) }
         c.allTransitions().forEach { counts.addTransition(it.prevPkg, it.nextPkg, it.count) }
         c.allFeatures().forEach { counts.addFeature(it.featureKey, it.pkg, it.count) }
         Engine(counts)
@@ -121,13 +145,27 @@ class Corrections @Inject constructor(
     private val clock: Clock,
     private val zone: ZoneId,
 ) {
-    suspend fun notNow(pkg: String, contextId: Long) {
-        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NOT_NOW, pkg, null, contextId))
+    /**
+     * [key] is the candidate key (a package, or `pkg/shortcutId`). [ctx] is the context the row was
+     * ranked in: it is stored and the `Feedback` row points at it, so the NOT_NOW bucket is the
+     * row's own (the screen session's stored context can name a different place).
+     */
+    suspend fun notNow(key: String, ctx: ContextSnapshot) {
+        val id = db.logDao().insertContext(ctx.copy(id = 0))
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NOT_NOW, key, null, id))
     }
 
-    suspend fun neverHere(pkg: String, placeId: Long?, contextId: Long) {
-        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NEVER_HERE, pkg, null, contextId))
-        if (placeId == null) return
+    /** "Pin to dock" from the row: a PIN row for the app (the dock slot itself is the caller's). */
+    suspend fun pin(pkg: String, ctx: ContextSnapshot) {
+        val id = db.logDao().insertContext(ctx.copy(id = 0))
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.PIN, pkg, null, id))
+    }
+
+    suspend fun neverHere(key: String, ctx: ContextSnapshot) {
+        val id = db.logDao().insertContext(ctx.copy(id = 0))
+        db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.NEVER_HERE, key, null, id))
+        val pkg = key
+        val placeId = ctx.placeId ?: return
         val home = db.homeDao()
         val meta = home.appMeta(pkg) ?: AppMeta(pkg, pkg, 0L, null, false, emptyList())
         if (placeId !in meta.excludedPlaces) home.upsertAppMeta(meta.copy(excludedPlaces = meta.excludedPlaces + placeId))
@@ -196,7 +234,7 @@ class ReplayRunner @Inject constructor(
 
     suspend fun run(holdoutMs: Long = HOLDOUT_MS): ReplayReport = mutex.withLock {
         val log = db.logDao()
-        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated) }
+        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId) }
         val contexts = log.sessionContexts().associate { it.screenOnId to RContext(it.placeId, it.motion.name, it.headphones, it.charging) }
         val now = clock.millis()
         val current = settings.data.first()

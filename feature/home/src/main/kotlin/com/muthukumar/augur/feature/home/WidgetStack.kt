@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -79,21 +80,29 @@ private val STACK_RADIUS = 22.dp
 /**
  * One hosted widget at a time, full width, as tall as the widget (max 220 dp). Horizontal swipe
  * follows the finger (drag spring) and snaps to the next widget; long-press opens the widget menu.
- * A pinned widget shows first until its pin runs out.
+ * On each return home ([visit]) the stack shows the widget ranked first for this moment ([best]);
+ * a pinned widget overrides the ranking until its pin runs out.
  */
 @Composable
-fun WidgetStack(vm: HomeViewModel, widgets: List<StackWidget>, now: Long, onAdd: () -> Unit) {
+fun WidgetStack(vm: HomeViewModel, widgets: List<StackWidget>, now: Long, visit: Int, best: () -> Int?, onAdd: () -> Unit) {
     val haptics = rememberAugurHaptics()
     if (widgets.isEmpty()) {
+        LaunchedEffect(Unit) { vm.widgetShown(null) }
         EmptyStack(onAdd)
         return
     }
     var index by rememberSaveable { mutableIntStateOf(0) }
     val pinned = widgets.indexOfFirst { (it.pinnedUntil ?: 0) > now }
-    // Spec: a pinned widget overrides the order until pinnedUntil. Applied on return home (now ticks).
+    // Spec: a pinned widget overrides the order until pinnedUntil (now ticks on return home and each minute).
     LaunchedEffect(pinned, now) { if (pinned >= 0) index = pinned }
+    // Otherwise the top-ranked widget, chosen on return home only: the stack never reorders while visible.
+    LaunchedEffect(visit) {
+        val top = best()
+        if (pinned < 0) widgets.indexOfFirst { it.id == top }.takeIf { it >= 0 }?.let { index = it }
+    }
     if (index >= widgets.size) index = 0
     val current = widgets[index]
+    LaunchedEffect(current.id) { vm.widgetShown(current) }
 
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
@@ -175,6 +184,7 @@ fun WidgetStack(vm: HomeViewModel, widgets: List<StackWidget>, now: Long, onAdd:
             WidgetMenu(
                 w = menuFor,
                 pinned = menuFor?.pinnedUntil?.let { it > now } == true,
+                why = { vm.widgetWhy(it) },
                 onDismiss = { menuFor = null },
                 onPin = { w ->
                     haptics.correction()
@@ -271,7 +281,7 @@ private fun EmptyStack(onAdd: () -> Unit) {
         Glyph(AugurGlyphs.plus, AugurSize.iconMd, c.homeText)
         Column {
             Text("Add a widget", style = homeTextStyle(Augur.type.bodyStrong.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600))))
-            Text("Long-press here. Your widgets stack here, one at a time.", style = Augur.type.footnote, color = c.homeTextSecondary)
+            Text("Long-press here. Augur shows the one you need most.", style = Augur.type.footnote, color = c.homeTextSecondary)
         }
     }
 }
@@ -280,6 +290,7 @@ private fun EmptyStack(onAdd: () -> Unit) {
 private fun WidgetMenu(
     w: StackWidget?,
     pinned: Boolean,
+    why: (StackWidget) -> String,
     onDismiss: () -> Unit,
     onPin: (StackWidget) -> Unit,
     onUnpin: (StackWidget) -> Unit,
@@ -287,6 +298,8 @@ private fun WidgetMenu(
     onRemove: (StackWidget) -> Unit,
 ) {
     val c = Augur.colors
+    // "Why this?" shows its one line in place of the item (M0 widget menu).
+    var showWhy by remember(w?.id) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
         DropdownMenu(
             expanded = w != null,
@@ -305,6 +318,16 @@ private fun WidgetMenu(
             MenuItem(AugurGlyphs.pushpin, if (pinned) "Unpin" else "Pin for 1 hour") {
                 onDismiss()
                 if (pinned) onUnpin(w) else onPin(w)
+            }
+            if (showWhy) {
+                Text(
+                    why(w),
+                    style = Augur.type.footnote,
+                    color = c.text,
+                    modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            } else {
+                MenuItem(AugurGlyphs.info, "Why this?") { showWhy = true }
             }
             MenuItem(AugurGlyphs.plus, "Add widget") {
                 onDismiss()

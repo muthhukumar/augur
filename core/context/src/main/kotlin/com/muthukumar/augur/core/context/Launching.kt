@@ -38,6 +38,11 @@ class HomeSession @Inject constructor(
         }
     }
 
+    /** Waits up to [timeoutMs] for the ingestion [onHomeShown] started. */
+    suspend fun awaitIngest(timeoutMs: Long) {
+        ingest?.let { withTimeoutOrNull(timeoutMs) { it.join() } }
+    }
+
     suspend fun screenOnId(): Long {
         ingest?.let { withTimeoutOrNull(INGEST_WAIT_MS) { it.join() } }
         return log.latestScreenOn()?.id ?: 0L

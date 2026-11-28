@@ -3,7 +3,7 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else echo "$${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"; fi)
 export JAVA_HOME
 
-.PHONY: check emu install apk release publish releases test androidtest replay
+.PHONY: check emu install apk release publish releases test androidtest replay benchmark
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "JAVA_HOME=$(JAVA_HOME)"
@@ -31,6 +31,12 @@ replay:           ## Replay CLI on an exported database: make replay DB=augur.db
 
 androidtest:      ## Instrumented tests on the emulator (SQLCipher encryption)
 	./gradlew :core:data:connectedDebugAndroidTest -PnoBump
+
+benchmark:        ## Macrobenchmark (cold start, return home, ranker) on the connected device. Augur must be onboarded; the APKs stay installed
+	@# Build at the installed versionCode: a lower one is refused as a downgrade, and Gradle still reports success.
+	VERSION_CODE=$$(adb shell dumpsys package com.muthukumar.augur | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1) \
+	VERSION_NAME=benchmark ./gradlew :benchmark:connectedBenchmarkAndroidTest -PnoBump -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+	@grep -h -o 'tests="[0-9]*" failures="[0-9]*"' benchmark/build/outputs/androidTest-results/connected/benchmark/*.xml
 
 publish:          ## Publishing is a push to main: CI builds, signs and makes a GitHub Release for Parcel
 	@echo "Publish by pushing to main: .github/workflows/release-apk.yml builds, signs and releases it; Parcel installs it."

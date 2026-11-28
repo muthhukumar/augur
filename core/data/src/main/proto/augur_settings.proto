@@ -36,6 +36,13 @@ message AugurSettings {
   int64 last_replay_ts = 12;
   // 1 = the one-time repair ran: NonLaunchPackage filled from the existing log, counts rebuilt.
   int32 launch_repair_version = 13;
+
+  // M4. When onboarding finished; the first-run card shows for a week after it.
+  int64 onboarded_ts = 14;
+  // The first-run card was swiped away.
+  bool first_run_dismissed = 15;
+  // Places the naming card has asked about (answered or skipped). Asked once per place.
+  repeated int64 place_prompted = 16;
 }
 
 message RungState {

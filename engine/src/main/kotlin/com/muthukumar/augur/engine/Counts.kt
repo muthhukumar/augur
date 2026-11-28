@@ -69,6 +69,11 @@ class Counts(val halfLifeMs: Long = DEFAULT_HALF_LIFE_MS) {
     class App(var decayed: Double, var lastTs: Long)
 
     internal val apps = HashMap<String, App>()
+    /**
+     * Cold-start seeds (onboarding, from 30 days of usage stats), kept apart from the counts real
+     * launches build: they add to `c_now` but never to L1/L2, and replay never loads them.
+     */
+    private val seeds = HashMap<String, App>()
     internal val transitions = HashMap<String, HashMap<String, Double>>()
     internal val features = HashMap<String, HashMap<String, Double>>()
     /** Σ over keys of each feature's count: L2's `p(f)` for explanations. */
@@ -76,39 +81,48 @@ class Counts(val halfLifeMs: Long = DEFAULT_HALF_LIFE_MS) {
     /** Distinct place values seen, for L2's `|V_place|`. */
     internal val placeKeys = HashSet<String>()
 
-    fun apply(key: String, ts: Long, f: LaunchFeatures) {
+    /**
+     * One event of [weight] (a launch is 1.0). Widget feedback uses fractional and negative weights
+     * (spec: tap 1.0, pin 2.0, dwell 0.3, swipe-away −0.5); a count never goes below 0.
+     */
+    fun apply(key: String, ts: Long, f: LaunchFeatures, weight: Double = 1.0) {
         val old = apps[key]
         if (old == null) {
-            apps[key] = App(1.0, ts)
+            apps[key] = App(weight.coerceAtLeast(0.0), ts)
         } else {
-            old.decayed = old.decayed * 2.0.pow(-(ts - old.lastTs).toDouble() / halfLifeMs) + 1.0
+            old.decayed = (old.decayed * 2.0.pow(-(ts - old.lastTs).toDouble() / halfLifeMs) + weight).coerceAtLeast(0.0)
             old.lastTs = ts
         }
-        addTransition(f.prevPkg ?: Features.UNLOCK, key, 1.0)
-        for ((k, d) in Features.forLaunch(f)) addFeature(k, key, d)
+        addTransition(f.prevPkg ?: Features.UNLOCK, key, weight)
+        for ((k, d) in Features.forLaunch(f)) addFeature(k, key, d * weight)
     }
 
     fun loadApp(key: String, decayed: Double, lastTs: Long) { apps[key] = App(decayed, lastTs) }
 
+    fun loadSeed(key: String, decayed: Double, lastTs: Long) { seeds[key] = App(decayed, lastTs) }
+
     fun addTransition(prev: String, next: String, delta: Double) {
         val m = transitions.getOrPut(prev) { HashMap() }
-        m[next] = (m[next] ?: 0.0) + delta
+        m[next] = ((m[next] ?: 0.0) + delta).coerceAtLeast(0.0)
     }
 
     fun addFeature(featureKey: String, key: String, delta: Double) {
         val m = features.getOrPut(key) { HashMap() }
-        m[featureKey] = (m[featureKey] ?: 0.0) + delta
-        featureTotals[featureKey] = (featureTotals[featureKey] ?: 0.0) + delta
+        val old = m[featureKey] ?: 0.0
+        val new = (old + delta).coerceAtLeast(0.0)
+        m[featureKey] = new
+        featureTotals[featureKey] = (featureTotals[featureKey] ?: 0.0) + (new - old)
         if (featureKey.startsWith(Family.PLACE.prefix)) placeKeys += featureKey
     }
 
-    /** `c_now`: the decayed count brought forward to [now]. */
-    fun decayedAt(key: String, now: Long): Double {
-        val a = apps[key] ?: return 0.0
-        return a.decayed * 2.0.pow(-(now - a.lastTs).coerceAtLeast(0).toDouble() / halfLifeMs)
-    }
+    /** `c_now`: the decayed count brought forward to [now], plus the decayed seed if there is one. */
+    fun decayedAt(key: String, now: Long): Double = decay(apps[key], now) + decay(seeds[key], now)
 
-    fun lastTs(key: String): Long? = apps[key]?.lastTs
+    private fun decay(a: App?, now: Long): Double =
+        if (a == null) 0.0 else a.decayed * 2.0.pow(-(now - a.lastTs).coerceAtLeast(0).toDouble() / halfLifeMs)
+
+    /** Last launch (or, for a seeded app with none yet, its last use from usage stats). */
+    fun lastTs(key: String): Long? = apps[key]?.lastTs ?: seeds[key]?.lastTs
     fun transition(prev: String, next: String): Double = transitions[prev]?.get(next) ?: 0.0
     fun feature(featureKey: String, key: String): Double = features[key]?.get(featureKey) ?: 0.0
     /** n(a): every launch counted for [key]. */
