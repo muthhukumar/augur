@@ -112,6 +112,8 @@ interface HomeActions {
     fun openSettings()
     /** Settings → Scorecard: this week's numbers and corrections. */
     fun openScorecard()
+    /** Starts [intent] from the activity (tiles: settings panels, clock, calendar, grant screens). False if nothing handles it. */
+    fun startIntent(intent: android.content.Intent): Boolean
 }
 
 /**
@@ -133,6 +135,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val visit by vm.visit.collectAsStateWithLifecycle()
     val layout by vm.layout.collectAsStateWithLifecycle()
     val edit by vm.edit.collectAsStateWithLifecycle()
+    val tileStates by vm.tileStates.collectAsStateWithLifecycle()
+    val tileSettings by vm.tileSettings.collectAsStateWithLifecycle()
     val editing = edit != null
     val haptics = rememberAugurHaptics()
     val launchOptions = rememberLaunchOptions()
@@ -155,6 +159,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             }
             if (item.fromSearch) vm.closeOverlays()
         }
+    }
+    // Runs in the view model's scope: a tile can outlive the sheet or search it was tapped in.
+    val useTile: (com.muthukumar.augur.core.context.Tile, com.muthukumar.augur.core.data.TileSource) -> Unit = { t, source ->
+        vm.useTileAsync(t, source, actions::startIntent) { ok -> if (ok) haptics.correction() else haptics.reject() }
     }
     val rowActions = remember(vm, launchOptions) {
         object : RowActions {
@@ -195,11 +203,6 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
         },
     ) {
         HomeScrim()
-        // Search at the top of the screen (layout option); the bottom stack is unchanged by it.
-        // In edit mode the panel covers it; its position is in the panel.
-        if (layout.search == SearchPosition.TOP && !editing) {
-            SearchPill(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = AugurSpace.space2)) { vm.show(Overlay.Search) }
-        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -223,6 +226,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 .pointerInput(editing) {
                     detectTapGestures(
                         onTap = { if (editing) vm.select(null) },
+                        // Double-tap empty space to lock (on by default; needs the lock service).
+                        onDoubleTap = if (editing || tileSettings.doubleTapOff) null else { _ -> vm.doubleTapLock() },
                         onLongPress = {
                             if (editing) return@detectTapGestures
                             haptics.longPress()
@@ -261,7 +266,19 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                             )
                         }
                         HomeZone.CARD -> if (editing) EditCardPlaceholder() else CardZone(vm, actions, card)
-                        HomeZone.ROW -> PredictionRow(row, visit, rowActions, layout, Modifier.semantics { traversalIndex = 1f })
+                        HomeZone.ROW -> Column {
+                            // The actions strip sits above the row and is ranked with it (launcher step 4).
+                            val strip = row?.tiles.orEmpty()
+                            AnimatedVisibility(!editing && strip.isNotEmpty(), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+                                TileStrip(
+                                    strip, tileStates,
+                                    onUse = { useTile(it, com.muthukumar.augur.core.data.TileSource.STRIP) },
+                                    onMenu = { vm.show(Overlay.TileMenu(it)) },
+                                    modifier = Modifier.padding(bottom = AugurSpace.space2).semantics { traversalIndex = 0.5f },
+                                )
+                            }
+                            PredictionRow(row, visit, rowActions, layout, Modifier.semantics { traversalIndex = 1f })
+                        }
                         HomeZone.DOCK -> Dock(
                             dock = dock,
                             vm = vm,
@@ -298,6 +315,13 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             }
         }
 
+        // Search at the top of the screen (layout option); the bottom stack is unchanged by it.
+        // Drawn after the full-screen gesture column, which would otherwise take its taps.
+        // In edit mode the panel covers it; its position is in the panel.
+        if (layout.search == SearchPosition.TOP && !editing) {
+            SearchPill(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = AugurSpace.space2)) { vm.show(Overlay.Search) }
+        }
+
         if (editing) EditPanel(
             vm, edit!!, layout, Modifier.align(if (edit?.selected == HomeZone.WIDGETS) Alignment.BottomCenter else Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) },
             widget = widgetGroups.firstOrNull { it.key == edit?.widget },
@@ -313,7 +337,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             // While an app is dragged out of search, search fades away but stays composed (the drag lives in it).
             val hidden = drag.item?.fromSearch == true
             Box(Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f }) {
-                SearchScreen(vm, apps, launchOptions, onClose = vm::closeOverlays)
+                SearchScreen(vm, apps, launchOptions, onTile = { vm.closeOverlays(); useTile(it, com.muthukumar.augur.core.data.TileSource.SEARCH) }, onClose = vm::closeOverlays)
             }
         }
 
@@ -333,6 +357,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
 
         when (val o = overlay) {
             Overlay.HomeMenu -> HomeMenu(
+                onActions = { vm.show(Overlay.Tiles) },
+                onLock = { vm.closeOverlays(); useTile(com.muthukumar.augur.core.context.Tile.LOCK, com.muthukumar.augur.core.data.TileSource.MENU) },
                 onEdit = { haptics.correction(); vm.startEdit() },
                 onWhy = { vm.show(Overlay.Context) },
                 onSettings = { vm.closeOverlays(); actions.openSettings() },
@@ -364,6 +390,31 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 onDismiss = vm::closeOverlays,
             )
             is Overlay.DockReplace -> DockReplaceSheet(o.app, dock, rowActions, onPick = { slot -> vm.pinPredicted(o.app, slot) }, onDismiss = vm::closeOverlays)
+            Overlay.Tiles -> TilesSheet(tileStates, tileSettings.hiddenList.toSet(), onUse = { useTile(it, com.muthukumar.augur.core.data.TileSource.SHEET) }, onDismiss = vm::closeOverlays)
+            is Overlay.TileMenu -> TileMenuSheet(
+                o.s,
+                onNotNow = { haptics.correction(); vm.notNowTile(o.s) },
+                onHide = { haptics.correction(); vm.hideTile(o.s.tile) },
+                onAll = { vm.show(Overlay.Tiles) },
+                onDismiss = vm::closeOverlays,
+            )
+            is Overlay.TileSheet -> when (o.tile) {
+                com.muthukumar.augur.core.context.Tile.TIMER -> TimerSheet(onStart = { m ->
+                    vm.closeOverlays()
+                    val ok = actions.startIntent(if (m == null) vm.tiles.timerAppIntent() else vm.tiles.timerIntent(m))
+                    if (ok) haptics.correction() else haptics.reject()
+                }, onDismiss = vm::closeOverlays)
+                com.muthukumar.augur.core.context.Tile.BRIGHTNESS -> BrightnessSheet(
+                    initial = remember { vm.tiles.brightness() }, adaptive = remember { vm.tiles.adaptiveBrightness() },
+                    onLevel = vm.tiles::setBrightness, onAdaptive = vm.tiles::setAdaptive, onDismiss = vm::closeOverlays,
+                )
+                com.muthukumar.augur.core.context.Tile.CAPTURE -> CaptureSheet(remember { vm.tiles.captureTargets() }, onPick = { t ->
+                    vm.closeOverlays()
+                    vm.setCapture(t.pkg)
+                    if (actions.startIntent(vm.tiles.captureIntent(t.pkg))) haptics.correction() else haptics.reject()
+                }, onDismiss = vm::closeOverlays)
+                else -> Unit
+            }
             else -> Unit
         }
 
@@ -418,10 +469,12 @@ private fun CardZone(vm: HomeViewModel, actions: HomeActions, card: HomeCard?) {
     }
 }
 
-/** Long-press on empty space: edit the layout, see why it looks like this, or open Settings. */
+/** Long-press on empty space: actions, lock, edit the layout, see why it looks like this, or open Settings. */
 @Composable
-private fun HomeMenu(onEdit: () -> Unit, onWhy: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+private fun HomeMenu(onActions: () -> Unit, onLock: () -> Unit, onEdit: () -> Unit, onWhy: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
     AugurSheet(onDismiss = onDismiss) {
+        SheetRow(AugurGlyphs.bolt, "Actions", "Flashlight, timer, Do Not Disturb and more", onClick = onActions) { Glyph(AugurGlyphs.chevR, 18.dp) }
+        SheetRow(AugurGlyphs.lock, "Lock screen", "Or double-tap empty space", onClick = onLock)
         SheetRow(AugurGlyphs.pencil, "Edit home", "Move, resize and hide the row, dock, widgets and search", onClick = onEdit)
         SheetRow(AugurGlyphs.info, "Why this layout", "The context the row was ranked in", onClick = onWhy) { Glyph(AugurGlyphs.chevR, 18.dp) }
         SheetRow(AugurGlyphs.gear, "Settings", onClick = onSettings) { Glyph(AugurGlyphs.chevR, 18.dp) }

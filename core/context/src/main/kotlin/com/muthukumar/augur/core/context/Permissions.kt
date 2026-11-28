@@ -18,6 +18,11 @@ data class PermissionState(
     val preciseLocation: Boolean,
     val notificationAccess: Boolean,
     val defaultHome: Boolean,
+    // Launcher step 4, all optional: each only turns on its tile.
+    val lockService: Boolean = false,
+    val dndAccess: Boolean = false,
+    val writeSettings: Boolean = false,
+    val calendar: Boolean = false,
 ) {
     /** Onboarding steps 2 and 3. */
     val requiredGranted: Boolean get() = usageAccess && activityRecognition && preciseLocation
@@ -39,6 +44,10 @@ class Permissions @Inject constructor(@ApplicationContext private val context: C
             preciseLocation = has(Manifest.permission.ACCESS_FINE_LOCATION),
             notificationAccess = nm.isNotificationListenerAccessGranted(listener),
             defaultHome = roles.isRoleAvailable(RoleManager.ROLE_HOME) && roles.isRoleHeld(RoleManager.ROLE_HOME),
+            lockService = AugurLockService.running,
+            dndAccess = nm.isNotificationPolicyAccessGranted,
+            writeSettings = android.provider.Settings.System.canWrite(context),
+            calendar = has(Manifest.permission.READ_CALENDAR),
         )
     }
 

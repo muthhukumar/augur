@@ -17,6 +17,17 @@ interface LogDao {
     @Insert suspend fun insertContext(snapshot: ContextSnapshot): Long
     @Insert suspend fun insertShown(rows: List<Shown>)
     @Insert suspend fun insertFeedback(feedback: Feedback): Long
+    @Insert suspend fun insertTileUse(use: TileUse): Long
+
+    /** Tile uses after [afterId], in time order (TileRanker loads them incrementally). */
+    @Query("SELECT * FROM TileUse WHERE id > :afterId ORDER BY ts, id")
+    suspend fun tileUsesAfter(afterId: Long): List<TileUse>
+
+    @Query("SELECT COUNT(*) FROM TileUse") suspend fun tileUseCount(): Int
+
+    /** Launches after [afterId] (TileRanker's incremental update), minus non-launch packages. */
+    @Query("SELECT * FROM Launch WHERE id > :afterId AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
+    suspend fun launchesAfter(afterId: Long): List<Launch>
     @Insert suspend fun insertNotification(event: NotificationEvent): Long
 
     /** The only in-place write to a raw table: fills `unlockTs` once, when it is still null. */
@@ -386,6 +397,7 @@ interface MaintenanceDao {
     @Query("DELETE FROM ContextSnapshot WHERE ts < :before") suspend fun pruneContexts(before: Long): Int
     @Query("DELETE FROM NotificationEvent WHERE ts < :before") suspend fun pruneNotifications(before: Long): Int
     @Query("DELETE FROM PlaceObservation WHERE ts < :before") suspend fun pruneObservations(before: Long): Int
+    @Query("DELETE FROM TileUse WHERE ts < :before") suspend fun pruneTileUses(before: Long): Int
 
     @Query("SELECT MIN(ts) FROM UsageEvent") suspend fun firstEventTs(): Long?
 
@@ -397,6 +409,7 @@ interface MaintenanceDao {
     @Query("DELETE FROM Feedback") suspend fun clearFeedback()
     @Query("DELETE FROM NotificationEvent") suspend fun clearNotifications()
     @Query("DELETE FROM PlaceObservation") suspend fun clearObservations()
+    @Query("DELETE FROM TileUse") suspend fun clearTileUses()
     @Query("DELETE FROM Place") suspend fun clearPlaces()
     @Query("DELETE FROM AppCount") suspend fun clearAppCounts()
     @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()

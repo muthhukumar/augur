@@ -33,7 +33,9 @@ object UsageEventType {
 
 enum class LaunchSource { PREDICTION_ROW, DOCK, SEARCH, APP_LIST, WIDGET, NOTIFICATION, OTHER }
 enum class Motion { STILL, WALKING, RUNNING, BICYCLE, VEHICLE, UNKNOWN }
-enum class ShownSurface { ROW, STACK, SEARCH_ZERO }
+enum class ShownSurface { ROW, STACK, SEARCH_ZERO, TILES }
+/** Where a tile was used (launcher step 4). STRIP = the predicted actions strip above the row. */
+enum class TileSource { STRIP, SEARCH, SHEET, MENU, DOUBLE_TAP }
 enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP }
 enum class ExperimentArm { A, B }
 
@@ -160,6 +162,22 @@ data class PlaceObservation(
 data class NonLaunchPackage(
     val pkg: String,
     val firstSeenTs: Long,
+)
+
+/**
+ * One use of a built-in action ("tile", launcher step 4): flashlight, lock, DND and the rest. Kept
+ * out of [Launch] on purpose: `Launch` feeds L1's prev, replay, the hit-rate metrics, the boost and
+ * L4's negatives, and a tile in any of those would move the app numbers mid-experiment. Its
+ * candidate key is `tile/<tile>`; `TileRanker` learns from these rows plus home app launches.
+ */
+@Entity(indices = [Index("ts")])
+data class TileUse(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    /** `core.context.Tile.id`, e.g. "flashlight". */
+    val tile: String,
+    val source: TileSource,
+    val screenOnId: Long,
 )
 
 // ------------------------------------------------------------------ derived (rebuildable from raw)

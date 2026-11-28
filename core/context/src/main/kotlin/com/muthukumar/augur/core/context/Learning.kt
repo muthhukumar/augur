@@ -273,6 +273,7 @@ class WeeklyLearning @Inject constructor(
     private val l4: L4TrainingJob,
     private val replay: ReplayRunner,
     private val modes: ModeDetectionJob,
+    private val tiles: TileReplayJob,
     private val db: AugurDatabase,
 ) {
     suspend fun run() {
@@ -283,8 +284,41 @@ class WeeklyLearning @Inject constructor(
             val top4 = report.rows.firstOrNull { it.scope == com.muthukumar.augur.eval.Scope.HOME && it.label == "L0+L1+L2+L4" }?.metrics?.takeIf { it.n > 0 }?.top4
             db.learnDao().setReplayTop4(model.version, top4)
         }
+        runCatching { tiles.run(data) }.onFailure { Log.e(TAG, "tile replay failed", it) }
         runCatching { modes.run() }.onFailure { Log.e(TAG, "mode detection failed", it) }
     }
 
     private companion object { const val TAG = "AugurWeekly" }
+}
+
+/**
+ * The strip's gate (launcher step 4): replays the strip over the held-out week ([TileReplay]) and
+ * stores the decision. Until 5 held-out tile uses exist the strip stays on (τ keeps it empty
+ * without history); after that it is on only while it offers enough of your tile uses and enough
+ * of its shows are used.
+ */
+class TileReplayJob @Inject constructor(
+    private val db: AugurDatabase,
+    private val settings: com.muthukumar.augur.core.data.SettingsStore,
+    private val clock: java.time.Clock,
+    private val zone: java.time.ZoneId,
+) {
+    suspend fun run(data: ReplayData): com.muthukumar.augur.eval.TileDecision = withContext(Dispatchers.Default) {
+        val s = settings.data.first()
+        val tuning = com.muthukumar.augur.core.data.Tuning.of(s)
+        val uses = db.logDao().tileUsesAfter(0).map { com.muthukumar.augur.eval.RTile(it.id, it.ts, it.tile, it.screenOnId) }
+        val now = clock.millis()
+        val catalog = Tile.entries.map { it.id }.filter { it !in s.tiles.hiddenList }
+        val report = com.muthukumar.augur.eval.TileReplay(zone, tuning.halfLifeMs)
+            .run(data, uses, catalog, com.muthukumar.augur.eval.Window.endingAt(now, ReplayRunner.HOLDOUT_MS), tuning.tau)
+        val d = com.muthukumar.augur.eval.TileReplay.decide(report)
+        settings.updateData { st ->
+            st.toBuilder().setTiles(
+                st.tiles.toBuilder().setJudged(d.judged).setGateOn(d.on).setReason(d.reason)
+                    .setHitRate(report.hitRate).setPrecision(report.precision).setUses(report.uses).setReplayTs(now),
+            ).build()
+        }
+        Log.i("AugurTiles", "tile replay: $report → ${d.reason}")
+        d
+    }
 }

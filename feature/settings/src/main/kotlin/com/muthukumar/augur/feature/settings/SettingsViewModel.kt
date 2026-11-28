@@ -114,11 +114,34 @@ class SettingsViewModel @Inject constructor(
     private val eraser: com.muthukumar.augur.core.context.LearningEraser,
     private val permissionsReader: com.muthukumar.augur.core.context.Permissions,
     private val dockStore: com.muthukumar.augur.core.context.DockStore,
+    private val tileController: com.muthukumar.augur.core.context.TileController,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
 
     private val day = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm").withZone(zone)
+
+    // ---- Home → Actions (launcher step 4)
+
+    val tiles: StateFlow<com.muthukumar.augur.core.data.settings.TileSettings> =
+        settings.data.map { it.tiles }.stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.settings.TileSettings.getDefaultInstance())
+
+    /** The strip's status line: the user's switch, then replay's verdict. */
+    fun stripStatus(t: com.muthukumar.augur.core.data.settings.TileSettings): String = when {
+        t.stripOff -> "Off. Actions stay in the home menu and search."
+        t.replayTs == 0L -> "Up to 2 actions above the row, once you use them often enough. Replay judges the strip weekly."
+        else -> "Replay ${day.format(Instant.ofEpochMilli(t.replayTs))}: ${t.reason}"
+    }
+
+    private fun updateTiles(f: (com.muthukumar.augur.core.data.settings.TileSettings.Builder) -> Unit) = viewModelScope.launch {
+        settings.updateData { s -> s.toBuilder().setTiles(s.tiles.toBuilder().also(f)).build() }
+    }
+
+    fun setStrip(on: Boolean) = updateTiles { it.setStripOff(!on) }
+    fun setDoubleTap(on: Boolean) = updateTiles { it.setDoubleTapOff(!on) }
+    fun showTile(id: String) = updateTiles { b -> val keep = b.hiddenList.filter { it != id }; b.clearHidden().addAllHidden(keep) }
+    fun captureTargets(): List<com.muthukumar.augur.core.context.CaptureTarget> = tileController.captureTargets()
+    fun setCapture(pkg: String?) = viewModelScope.launch { tileController.setCapture(pkg) }
     private val date = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
 
     val intelligence: StateFlow<IntelligenceState?> =
@@ -353,7 +376,16 @@ internal fun permissionRows(p: com.muthukumar.augur.core.context.PermissionState
     PermissionRow(PERM_LOCATION, "Precise location", p.preciseLocation, "Places: Wi-Fi networks and location fixes.", required = true),
     PermissionRow(PERM_NOTIFICATIONS, "Notification access", p.notificationAccess, "The notification boost and notification launch attribution.", required = false),
     PermissionRow(PERM_HOME, "Default home app", p.defaultHome, "Augur sees home launches only while it's the home app.", required = true),
+    PermissionRow(PERM_LOCK, "Screen lock service", p.lockService, "Lock screen action and double-tap to lock. Reads nothing on screen.", required = false),
+    PermissionRow(PERM_DND, "Do Not Disturb access", p.dndAccess, "The Do Not Disturb action.", required = false),
+    PermissionRow(PERM_WRITE_SETTINGS, "Change system settings", p.writeSettings, "The Auto-rotate and Brightness actions.", required = false),
+    PermissionRow(PERM_CALENDAR, "Calendar", p.calendar, "The Next event action. Event titles are shown, never stored.", required = false),
 )
+
+const val PERM_LOCK = "lock"
+const val PERM_DND = "dnd"
+const val PERM_WRITE_SETTINGS = "write_settings"
+const val PERM_CALENDAR = "calendar"
 
 const val PERM_USAGE = "usage"
 const val PERM_ACTIVITY = "activity"

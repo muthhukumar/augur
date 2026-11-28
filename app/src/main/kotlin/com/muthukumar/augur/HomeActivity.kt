@@ -191,5 +191,8 @@ class HomeActivity : ComponentActivity(), HomeActions {
         startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PAGE, SettingsActivity.PAGE_SCORECARD))
     }
 
+    override fun startIntent(intent: Intent): Boolean = runCatching { startActivity(intent) }
+        .onFailure { android.util.Log.w("AugurTiles", "no activity for $intent", it) }.isSuccess
+
     private companion object { const val REQUEST_CONFIGURE = 41 }
 }

@@ -30,13 +30,23 @@ private val DAYS = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fri
  * place id ("Office"), or null for an unnamed place. A [widget]'s evidence is uses (taps, pins,
  * looks), not opens.
  */
-fun Reason.render(label: (String) -> String, placeName: (Long) -> String?, widget: Boolean = false): String = when (this) {
-    is Reason.Recent -> "${if (widget) "Used" else "Opened"} ${ago(agoMs)}"
-    is Reason.Frequent -> if (widget) "Your most-used widget lately" else "One of your most-opened apps lately"
-    is Reason.After -> if (prev == Features.UNLOCK) "Often opened right after unlocking" else "Often opened after ${label(prev)}"
-    is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} ${if (widget) "uses" else "opens"}"
-    Reason.Notified -> "New message from someone you often reply to"
-    is Reason.Explore -> base?.let { "${it.render(label, placeName, widget)} · trying it in slot 4" } ?: "Augur is trying this app in slot 4"
+fun Reason.render(label: (String) -> String, placeName: (Long) -> String?, widget: Boolean = false, tile: Boolean = false): String {
+    val used = widget || tile
+    return when (this) {
+        is Reason.Recent -> "${if (used) "Used" else "Opened"} ${ago(agoMs)}"
+        is Reason.Frequent -> when {
+            widget -> "Your most-used widget lately"
+            tile -> "One of your most-used actions lately"
+            else -> "One of your most-opened apps lately"
+        }
+        is Reason.After -> when {
+            prev == Features.UNLOCK -> if (tile) "Often used right after unlocking" else "Often opened right after unlocking"
+            else -> "Often ${if (tile) "used" else "opened"} after ${label(prev)}"
+        }
+        is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} ${if (used) "uses" else "opens"}"
+        Reason.Notified -> "New message from someone you often reply to"
+        is Reason.Explore -> base?.let { "${it.render(label, placeName, widget, tile)} · trying it in slot 4" } ?: "Augur is trying this app in slot 4"
+    }
 }
 
 private fun Reason.Feature.phrase(label: (String) -> String, placeName: (Long) -> String?): String = when (family) {

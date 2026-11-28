@@ -39,7 +39,7 @@ class LogRetention @Inject constructor(
         val m = db.maintenanceDao()
         val n = db.withTransaction {
             m.pruneEvents(before) + m.pruneLaunches(before) + m.pruneShown(before) + m.pruneScreenOns(before) +
-                m.pruneFeedback(before) + m.pruneContexts(before) + m.pruneNotifications(before) + m.pruneObservations(before)
+                m.pruneFeedback(before) + m.pruneContexts(before) + m.pruneNotifications(before) + m.pruneObservations(before) + m.pruneTileUses(before)
         }
         settings.updateData { it.toBuilder().setLastPruneTs(now).build() }
         Log.i(TAG, "pruned $n rows older than ${s.retentionDays} d")
@@ -71,7 +71,7 @@ class LearningEraser @Inject constructor(
         val m = db.maintenanceDao()
         db.withTransaction {
             m.clearShown(); m.clearFeedback(); m.clearLaunches(); m.clearEvents(); m.clearScreenOns(); m.clearContexts()
-            m.clearNotifications(); m.clearObservations(); m.clearPlaces(); m.clearExcludedPlaces()
+            m.clearNotifications(); m.clearObservations(); m.clearTileUses(); m.clearPlaces(); m.clearExcludedPlaces()
             m.clearAppCounts(); m.clearTransitions(); m.clearFeatures()
             m.clearReplays(); m.clearTrials(); m.clearArms(); m.clearModels(); m.clearModes()
         }

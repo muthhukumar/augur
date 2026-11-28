@@ -118,6 +118,12 @@ sealed interface Overlay {
     data class DockReplace(val app: AppEntry) : Overlay
     /** Long-press on empty space: Edit home, Why this layout, Settings. */
     data object HomeMenu : Overlay
+    /** Every tile (launcher step 4), from the home menu or the strip's menu. */
+    data object Tiles : Overlay
+    /** Long-press on a strip chip: why, Not now, hide. */
+    data class TileMenu(val s: com.muthukumar.augur.core.context.TileSuggestion) : Overlay
+    /** A tile that needs a small sheet: timer lengths, brightness, the Capture app. */
+    data class TileSheet(val tile: com.muthukumar.augur.core.context.Tile) : Overlay
 }
 
 /**
@@ -168,6 +174,7 @@ class HomeViewModel @Inject constructor(
     private val modes: ModeRepository,
     private val learn: LearnDao,
     private val dockStore: com.muthukumar.augur.core.context.DockStore,
+    val tiles: com.muthukumar.augur.core.context.TileController,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel(), EditControls {
@@ -302,6 +309,7 @@ class HomeViewModel @Inject constructor(
         _permissions.value = permissionsReader.read()
         _now.value = clock.millis()
         transient.value = null
+        viewModelScope.launch { runCatching { tiles.refresh() } }
         resumedAt = clock.millis()
         rows.onShown()
         visitStart = clock.millis()
@@ -463,6 +471,66 @@ class HomeViewModel @Inject constructor(
         _overlay.value = Overlay.None
         runCatching { catalog.openAppInfo(e.app, bounds) }
     }
+
+    // ---------------------------------------------------------------- tiles (launcher step 4)
+
+    val tileStates: StateFlow<Map<com.muthukumar.augur.core.context.Tile, com.muthukumar.augur.core.context.TileState>> = tiles.states
+    val tileSettings: StateFlow<com.muthukumar.augur.core.data.settings.TileSettings> =
+        settings.data.map { it.tiles }.stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.settings.TileSettings.getDefaultInstance())
+
+    /**
+     * Runs [tile] (its `TileUse` row is written first). [start] starts an activity and says whether
+     * it could. Returns false when nothing happened, so home can give the reject haptic.
+     */
+    suspend fun useTile(tile: com.muthukumar.augur.core.context.Tile, source: com.muthukumar.augur.core.data.TileSource, start: (android.content.Intent) -> Boolean): Boolean {
+        val out = tiles.use(tile, source)
+        return when (out) {
+            com.muthukumar.augur.core.context.TileOutcome.Done -> true
+            is com.muthukumar.augur.core.context.TileOutcome.Start -> {
+                _overlay.value = Overlay.None
+                start(out.intent).also { if (!it) transient.value = HomeCard.Message("No app on this phone handles ${tile.label}.") }
+            }
+            is com.muthukumar.augur.core.context.TileOutcome.Sheet -> { _overlay.value = Overlay.TileSheet(out.tile); true }
+            is com.muthukumar.augur.core.context.TileOutcome.Grant -> {
+                _overlay.value = Overlay.None
+                start(out.intent)
+                false
+            }
+            is com.muthukumar.augur.core.context.TileOutcome.Failed -> { transient.value = HomeCard.Message(out.message); false }
+        }
+    }
+
+    fun useTileAsync(tile: com.muthukumar.augur.core.context.Tile, source: com.muthukumar.augur.core.data.TileSource, start: (android.content.Intent) -> Boolean, done: (Boolean) -> Unit) =
+        viewModelScope.launch { done(useTile(tile, source, start)) }
+
+    /** Strip chip → Not now: hidden in this context bucket for 2 hours, like an app. */
+    fun notNowTile(t: com.muthukumar.augur.core.context.TileSuggestion) {
+        val r = rows.latest() ?: return
+        _overlay.value = Overlay.None
+        rows.clear(t.key)
+        viewModelScope.launch { corrections.notNow(t.key, r.snapshot) }
+    }
+
+    /** Strip chip → Hide this action: never offered again (Settings → Home brings it back). */
+    fun hideTile(t: com.muthukumar.augur.core.context.Tile) {
+        _overlay.value = Overlay.None
+        rows.clear(t.key)
+        viewModelScope.launch {
+            settings.updateData { s -> if (t.id in s.tiles.hiddenList) s else s.toBuilder().setTiles(s.tiles.toBuilder().addHidden(t.id)).build() }
+        }
+    }
+
+    /** Double-tap on empty space: lock, when the option is on and the lock service is running. */
+    fun doubleTapLock() = viewModelScope.launch {
+        if (tileSettings.value.doubleTapOff) return@launch
+        if (!com.muthukumar.augur.core.context.AugurLockService.running) {
+            transient.value = HomeCard.Message("To lock with a double-tap, turn on Augur screen lock in Accessibility settings.")
+            return@launch
+        }
+        tiles.use(com.muthukumar.augur.core.context.Tile.LOCK, com.muthukumar.augur.core.data.TileSource.DOUBLE_TAP)
+    }
+
+    fun setCapture(pkg: String) = viewModelScope.launch { tiles.setCapture(pkg) }
 
     private fun correct(e: RowEntry, write: suspend (LiveRow) -> Unit) {
         val r = rows.latest() ?: return

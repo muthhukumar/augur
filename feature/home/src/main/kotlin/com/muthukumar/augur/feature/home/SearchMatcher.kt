@@ -46,6 +46,18 @@ object SearchMatcher {
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { label(it.first) },
             )
 
+    /**
+     * A built-in action: its name by prefix or word start (no fuzzy: an action shouldn't crowd app
+     * results), or a [keywords] word by prefix from 2 letters ("torch" finds Flashlight; nothing
+     * in the name is bold then).
+     */
+    fun matchAction(label: String, keywords: String, query: String): Match? {
+        match(label, query)?.takeIf { it.kind != MatchKind.FUZZY }?.let { return it }
+        val q = fold(query.trim())
+        if (q.length < 2) return null
+        return if (keywords.split(' ').any { fold(it).startsWith(q) }) Match(MatchKind.WORD_START, emptyList()) else null
+    }
+
     /** A word starts after a space or punctuation, or at a lower→upper case change ("TeamChat"). */
     private fun isWordStart(s: String, i: Int): Boolean {
         val prev = s[i - 1]
