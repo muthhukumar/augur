@@ -24,7 +24,11 @@ import com.muthukumar.augur.core.data.FeedbackKind
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.LaunchSource
+import com.muthukumar.augur.core.data.LearnDao
 import com.muthukumar.augur.core.data.LogDao
+import com.muthukumar.augur.core.data.Mode
+import com.muthukumar.augur.core.context.ModeDetectionJob
+import com.muthukumar.augur.core.context.ModeRepository
 import com.muthukumar.augur.core.data.PlaceDao
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.WidgetSlot
@@ -71,6 +75,8 @@ sealed interface HomeCard {
     data class PlaceName(val placeId: Long, val visits: Int) : HomeCard
     /** The first week after onboarding: the row started from seeded usage history. */
     data object FirstRun : HomeCard
+    /** ModeDetector found a routine: "Save this routine as a mode?" with its label ("Weekdays 09–11 · Office"). */
+    data class ModeProposal(val modeId: Long, val label: String) : HomeCard
 }
 
 /** What covers home right now. Home (the button) closes all of them. */
@@ -96,6 +102,8 @@ data class ContextInfo(
     val motionDetail: String,
     /** Rungs FlagController (or an override) has on; L0 until the first replay. */
     val rungsOn: Set<String> = setOf("L0"),
+    val mode: String = "None",
+    val modeDetail: String = "No routines detected yet",
 )
 
 @HiltViewModel
@@ -112,6 +120,8 @@ class HomeViewModel @Inject constructor(
     val widgetHost: WidgetHost,
     private val rows: RowController,
     private val corrections: Corrections,
+    private val modes: ModeRepository,
+    private val learn: LearnDao,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
@@ -128,9 +138,19 @@ class HomeViewModel @Inject constructor(
     private val _now = MutableStateFlow(clock.millis())
     val now: StateFlow<Long> = _now.asStateFlow()
 
-    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta()) { apps, meta ->
+    /**
+     * The confirmed mode the row was ranked in (the chip, and its dock and widget). It changes with
+     * the row, so only on return home. Edits in Settings show up at once.
+     */
+    val mode: StateFlow<Mode?> = combine(rows.row, modes.modes) { r, all -> r?.mode?.let { m -> all.firstOrNull { it.id == m.id && it.confirmed } } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The dock: a mode's own dock while it applies (its dock apps, in order), else the main dock. */
+    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), mode) { apps, meta, m ->
         val byPkg = apps.associateBy { it.pkg }
-        List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { byPkg[it.pkg] } }
+        val own = m?.dockPkgs.orEmpty()
+        if (own.isNotEmpty()) List(DOCK_SLOTS) { slot -> own.getOrNull(slot)?.let { byPkg[it] } }
+        else List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { byPkg[it.pkg] } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, List(DOCK_SLOTS) { null })
 
     val widgets: StateFlow<List<StackWidget>> = combine(homeDao.widgets(), catalog.apps) { slots, apps ->
@@ -145,10 +165,10 @@ class HomeViewModel @Inject constructor(
         combine(_permissions, log.gaps(), settings.data, transient, dismissedPermission) { p, gaps, s, message, dismissed ->
             message ?: permissionCard(p, dismissed) ?: gapCard(gaps.firstOrNull()?.ts, s) ?: firstRunCard(s)
         },
-        placeDao.places(), settings.data, _now,
-    ) { card, places, s, _ ->
-        // Place naming outranks the first-run card, but not warnings.
-        if (card != null && card != HomeCard.FirstRun) card else placeCard(places, s) ?: card
+        placeDao.places(), settings.data, _now, learn.modes(),
+    ) { card, places, s, now, all ->
+        // Place naming, then a mode proposal, outrank the first-run card, but not warnings.
+        if (card != null && card != HomeCard.FirstRun) card else placeCard(places, s) ?: modeCard(all, places, s, now) ?: card
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Focus hours right now: the end time ("13:00"), or null outside focus hours. */
@@ -266,8 +286,12 @@ class HomeViewModel @Inject constructor(
     /** Ranks 1–8 for this moment, for the zero-query grid (read when search opens). */
     fun suggested(): List<RowEntry> = rows.latest()?.top8.orEmpty()
 
-    /** The widget ranked first now, read on return home. */
-    fun bestWidget(): Int? = rows.latest()?.widgets?.firstOrNull()?.widgetId
+    /** The widget to show on return home: the mode's default widget while it applies, else the one ranked first. */
+    fun bestWidget(): Int? {
+        val r = rows.latest()
+        val own = mode.value?.widgetId?.takeIf { id -> widgets.value.any { it.id == id } }
+        return own ?: r?.widgets?.firstOrNull()?.widgetId
+    }
 
     /** Place of the latest ranking, for "Never here". */
     fun placeNow(): Pair<Boolean, String?> = rows.latest().let { (it?.ctx?.placeId != null) to it?.placeName }
@@ -316,16 +340,28 @@ class HomeViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- dock
 
-    /** Puts [app] in dock [slot], replacing whatever was there. */
+    /** Puts [app] in dock [slot], replacing whatever was there (in the mode's own dock while it shows). */
     fun pinToDock(app: AppEntry, slot: Int) = viewModelScope.launch {
+        _overlay.value = Overlay.None
+        modeWithDock()?.let { m ->
+            val list = dock.value.map { it?.pkg }.toMutableList()
+            list.replaceAll { if (it == app.pkg) null else it }
+            list[slot] = app.pkg
+            learn.updateMode(m.copy(dockPkgs = list.filterNotNull()))
+            return@launch
+        }
         homeDao.unpin(app.pkg)
         homeDao.clearSlot(slot)
         val meta = homeDao.appMeta(app.pkg) ?: AppMeta(app.pkg, app.label, app.installedTs, null, false, emptyList())
         homeDao.upsertAppMeta(meta.copy(label = app.label, pinnedSlot = slot))
-        _overlay.value = Overlay.None
     }
 
-    fun unpin(app: AppEntry) = viewModelScope.launch { homeDao.unpin(app.pkg) }
+    fun unpin(app: AppEntry) = viewModelScope.launch {
+        val m = modeWithDock()
+        if (m != null) learn.updateMode(m.copy(dockPkgs = m.dockPkgs - app.pkg)) else homeDao.unpin(app.pkg)
+    }
+
+    private fun modeWithDock(): Mode? = mode.value?.takeIf { it.dockPkgs.isNotEmpty() }
 
     // ---------------------------------------------------------------- widgets
 
@@ -400,7 +436,31 @@ class HomeViewModel @Inject constructor(
             is HomeCard.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(card.gapTs).build() }
             is HomeCard.PlaceName -> promptedPlace(card.placeId)
             HomeCard.FirstRun -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }
+            is HomeCard.ModeProposal -> snoozeMode(card.modeId) // a swipe is "Not now"
         }
+    }
+
+    /** "Save" on the mode card: the routine becomes a confirmed mode (rename it in Settings). */
+    fun saveMode(card: HomeCard.ModeProposal) = viewModelScope.launch {
+        learn.mode(card.modeId)?.let { learn.updateMode(it.copy(confirmed = true, confirmedTs = clock.millis())) }
+    }
+
+    /** "Not now" on the mode card: asked again next week. */
+    fun snoozeMode(modeId: Long) = viewModelScope.launch {
+        val sig = learn.mode(modeId)?.signature ?: return@launch
+        val until = clock.millis() + MODE_SNOOZE_MS
+        settings.updateData { s ->
+            val keep = s.modeSnoozedList.filter { it.signature != sig }
+            s.toBuilder().clearModeSnoozed().addAllModeSnoozed(keep)
+                .addModeSnoozed(com.muthukumar.augur.core.data.settings.ModeSnooze.newBuilder().setSignature(sig).setUntilTs(until)).build()
+        }
+    }
+
+    private fun modeCard(all: List<Mode>, places: List<com.muthukumar.augur.core.data.Place>, s: AugurSettings, now: Long): HomeCard? {
+        val snoozed = s.modeSnoozedList.filter { it.untilTs > now }.map { it.signature }.toSet()
+        val m = all.firstOrNull { !it.confirmed && it.signature !in snoozed } ?: return null
+        val names = places.associate { it.id to it.name }
+        return HomeCard.ModeProposal(m.id, ModeDetectionJob.label(m) { names[it] })
     }
 
     /** "Home" or "Office" from the place-naming card. */
@@ -451,7 +511,15 @@ class HomeViewModel @Inject constructor(
         val h = how % 24
         val s = settings.data.first()
         val motionSince = if (s.motionSinceTs > 0) "Since ${time.format(Instant.ofEpochMilli(s.motionSinceTs))}" else "No transition yet"
+        val m = mode.value
+        val names = placeDao.allPlaces().associate { it.id to it.name }
         return ContextInfo(
+            mode = m?.name ?: "None",
+            modeDetail = when {
+                m != null -> "Confirmed ${DateTimeFormatter.ofPattern("d MMM").withZone(zone).format(Instant.ofEpochMilli(m.confirmedTs ?: m.proposedTs))} · ${ModeDetectionJob.label(m) { names[it] }}"
+                learn.modeList().any { it.confirmed } -> "None of your modes matches right now"
+                else -> "No routines detected yet"
+            },
             readAt = readAt,
             place = place?.let { it.name ?: "Place ${it.id}" } ?: "Unknown",
             placeDetail = place?.let { (if (it.bssids.isNotEmpty()) "Wi-Fi" else "Location") + " · ${it.visitCount} visits" }
@@ -485,6 +553,7 @@ class HomeViewModel @Inject constructor(
         const val FIRST_RUN_MS = 7L * 24 * 60 * 60 * 1000
         const val PLACE_PROMPT_VISITS = 5
         const val DWELL_MS = 2_000L
+        const val MODE_SNOOZE_MS = 7L * 24 * 60 * 60 * 1000
         private val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     }
 }

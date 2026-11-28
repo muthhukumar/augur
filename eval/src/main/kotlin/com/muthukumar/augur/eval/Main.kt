@@ -1,5 +1,7 @@
 package com.muthukumar.augur.eval
 
+import com.muthukumar.augur.engine.Note
+import com.muthukumar.augur.engine.Rung
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
@@ -22,12 +24,14 @@ fun main(args: Array<String>) {
     if (!File(db).isFile) usage("no such file: $db")
     val holdoutMs = parseDuration(opts["holdout"] ?: "7d")
     val zone = opts["zone"]?.let(ZoneId::of) ?: ZoneId.systemDefault()
+    // Must match Settings → Intelligence → Advanced on the phone (default 7 days).
+    val halfLifeMs = parseDuration(opts["half-life"] ?: "7d")
 
     DriverManager.getConnection("jdbc:sqlite:$db").use { conn ->
         val data = SqliteSource.read(conn)
-        val run = ReplayRun(ReplayHarness(zone))
+        val run = ReplayRun(ReplayHarness(zone, halfLifeMs))
         val end = data.launches.lastOrNull()?.ts ?: usage("no launches in $db")
-        println("Augur replay · ${data.launches.size} launches · zone $zone")
+        println("Augur replay · ${data.launches.size} launches · ${data.notes.size} notifications · zone $zone · half-life ${halfLifeMs / 3_600_000} h")
         val report = run.run(data, Window.endingAt(end, holdoutMs))
         print(format(report, zone))
 
@@ -70,7 +74,8 @@ fun format(report: ReplayReport, zone: ZoneId): String = buildString {
     appendLine("Flags")
     report.decision.rungs.forEach { appendLine("  ${it.rung} ${if (it.on) "on " else "off"}  ${it.reason}") }
     val on = report.decision.enabled.sorted()
-    appendLine("  Live blend weights: " + on.joinToString("  ") { "%s %.2f".format(it, report.decision.weights[it]) })
+    appendLine("  Live blend weights: " + on.filter { it != Rung.L3 }.joinToString("  ") { "%s %.2f".format(it, report.decision.weights[it]) })
+    appendLine("  L4 trained on ${report.l4Examples} examples (the 8 weeks before the window)")
 }
 
 private fun cells(m: Metrics) = "%6.1f%% %6.1f%% %6.3f %6d".format(m.top1, m.top4, m.mrr, m.n)
@@ -78,16 +83,16 @@ private fun cells(m: Metrics) = "%6.1f%% %6.1f%% %6.3f %6d".format(m.top1, m.top
 private fun fmt(ts: Long, zone: ZoneId) = Instant.ofEpochMilli(ts).atZone(zone).toLocalDateTime().toString().replace('T', ' ').take(16)
 
 private fun parseDuration(s: String): Long {
-    val n = s.dropLast(1).toLongOrNull() ?: usage("bad --holdout: $s (use e.g. 7d or 48h)")
+    val n = s.dropLast(1).toLongOrNull() ?: usage("bad duration: $s (use e.g. 7d or 48h)")
     return when (s.last()) {
         'd' -> n * 24 * 3_600_000
         'h' -> n * 3_600_000
-        else -> usage("bad --holdout: $s (use e.g. 7d or 48h)")
+        else -> usage("bad duration: $s (use e.g. 7d or 48h)")
     }
 }
 
 private fun usage(msg: String): Nothing {
-    System.err.println("$msg\nusage: ./gradlew :eval:run --args=\"--db augur.db --holdout 7d [--zone Area/City]\"")
+    System.err.println("$msg\nusage: ./gradlew :eval:run --args=\"--db augur.db --holdout 7d [--zone Area/City] [--half-life 7d]\"")
     exitProcess(2)
 }
 
@@ -110,6 +115,21 @@ object SqliteSource {
             }
         }
         val contexts = HashMap<Long, RContext>()
+        val notes = ArrayList<Note>()
+        if (hasTable(conn, "NotificationEvent")) conn.createStatement().use { st ->
+            st.executeQuery("SELECT ts, pkg, isConversation, senderKey FROM NotificationEvent").use { r ->
+                while (r.next()) notes += Note(r.getLong(1), r.getString(2), r.getString(4), r.getInt(3) != 0)
+            }
+        }
+        val shown = HashMap<Long, MutableList<String>>()
+        if (hasTable(conn, "Shown")) conn.createStatement().use { st ->
+            st.executeQuery("SELECT screenOnId, pkg, shortcutId FROM Shown WHERE surface = 'ROW' ORDER BY id").use { r ->
+                while (r.next()) {
+                    val key = r.getString(3)?.let { "${r.getString(2)}/$it" } ?: r.getString(2)
+                    shown.getOrPut(r.getLong(1)) { ArrayList() } += key
+                }
+            }
+        }
         conn.createStatement().use { st ->
             st.executeQuery(
                 "SELECT s.id, c.placeId, c.motion, c.headphones, c.charging FROM ScreenOn s JOIN ContextSnapshot c ON c.id = s.contextId",
@@ -120,7 +140,7 @@ object SqliteSource {
                 }
             }
         }
-        return ReplayData(launches, contexts)
+        return ReplayData(launches, contexts, notes, shown)
     }
 
     fun latestPhoneRun(conn: Connection): List<PhoneRow> {

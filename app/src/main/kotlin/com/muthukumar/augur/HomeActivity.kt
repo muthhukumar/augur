@@ -160,5 +160,9 @@ class HomeActivity : ComponentActivity(), HomeActions {
         startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_LOGGER, true))
     }
 
+    override fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
     private companion object { const val REQUEST_CONFIGURE = 41 }
 }

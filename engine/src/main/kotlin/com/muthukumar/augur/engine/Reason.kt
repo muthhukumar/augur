@@ -15,6 +15,12 @@ sealed interface Reason {
 
     /** L2: the context feature with the largest likelihood ratio; [hits] of the app's [opens] opens had it. */
     data class Feature(val family: Family, val value: String, val hits: Double, val opens: Double) : Reason
+
+    /** NB: a new message from someone you often open this app for. */
+    data object Notified : Reason
+
+    /** L3 put this candidate in slot 4 to test it; [base] is its own reason, if it has one. */
+    data class Explore(val base: Reason?) : Reason
 }
 
 private val DAYS = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays")
@@ -29,6 +35,8 @@ fun Reason.render(label: (String) -> String, placeName: (Long) -> String?, widge
     is Reason.Frequent -> if (widget) "Your most-used widget lately" else "One of your most-opened apps lately"
     is Reason.After -> if (prev == Features.UNLOCK) "Often opened right after unlocking" else "Often opened after ${label(prev)}"
     is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} ${if (widget) "uses" else "opens"}"
+    Reason.Notified -> "New message from someone you often reply to"
+    is Reason.Explore -> base?.let { "${it.render(label, placeName, widget)} · trying it in slot 4" } ?: "Augur is trying this app in slot 4"
 }
 
 private fun Reason.Feature.phrase(label: (String) -> String, placeName: (Long) -> String?): String = when (family) {

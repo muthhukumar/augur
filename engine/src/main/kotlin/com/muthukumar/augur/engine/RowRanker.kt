@@ -38,7 +38,13 @@ data class Filters(
  * [slots]: what the row shows, null for an empty slot. [more]: ranks 5–8 for the row's second
  * page (slots 5–8). [shown]: everything to log as `Shown`, with its 1-based rank among the eligible.
  */
-data class Row(val slots: List<Ranked?>, val more: List<Ranked>, val shown: List<Pair<Int, Ranked>>) {
+data class Row(
+    val slots: List<Ranked?>,
+    val more: List<Ranked>,
+    val shown: List<Pair<Int, Ranked>>,
+    /** The key L3 put in slot 4 (its reward is decided by what happens next), or null. */
+    val explored: String? = null,
+) {
     val keys: List<String?> get() = slots.map { it?.cand?.key }
 }
 
@@ -52,8 +58,16 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
      * @param ranked the blended ranking, best first ([Engine.rank]).
      * @param previous the keys the row showed last time, by slot (null = empty).
      * @param followOn L1's best candidate and its L1 probability, if L1 is on and prev is set.
+     * @param explore L3, when it is on: picks slot 4 from the candidates ranked 4–12 that slots 1–3
+     *   don't show ([Thompson.pick]). Slot 4 then isn't kept by stickiness or held to τ.
      */
-    fun rank(ranked: List<Ranked>, filters: Filters, previous: List<String?> = emptyList(), followOn: Ranked? = null): Row {
+    fun rank(
+        ranked: List<Ranked>,
+        filters: Filters,
+        previous: List<String?> = emptyList(),
+        followOn: Ranked? = null,
+        explore: ((List<Ranked>) -> Ranked?)? = null,
+    ): Row {
         // 1. Filter.
         val eligible = ranked.filterNot { filters.removes(it.cand) }
         val byKey = eligible.associateBy { it.cand.key }
@@ -67,15 +81,16 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         }
 
         // 4. Stickiness: an app still in the top 8 (and still confident) is reserved for its old slot.
+        val chosen = if (explore == null) config.slots else config.slots - 1 // slots ranked by blend
         val reserved = HashMap<Int, Ranked>()
         previous.forEachIndexed { i, key ->
-            if (i >= config.slots || key == null || key in placed || key !in topKeys) return@forEachIndexed
+            if (i >= chosen || key == null || key in placed || key !in topKeys) return@forEachIndexed
             val r = byKey.getValue(key)
             if (r.p >= config.tau) reserved[i] = r
         }
 
         // 3 + 5. Fill each slot with the best confident candidate, unless the reserved app holds it.
-        for (i in 0 until config.slots) {
+        for (i in 0 until chosen) {
             if (slots[i] != null) continue
             val reservedKeys = reserved.values.mapTo(HashSet()) { it.cand.key }
             val challenger = eligible.firstOrNull { it.p >= config.tau && it.cand.key !in placed && it.cand.key !in reservedKeys }
@@ -86,6 +101,17 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
                 else -> keeper
             }
             if (pick != null) { slots[i] = pick; placed += pick.cand.key }
+        }
+
+        // 5. Exploration: L3 fills slot 4 from ranks 4–12.
+        var explored: String? = null
+        if (explore != null && slots[config.slots - 1] == null) {
+            val pool = eligible.withIndex().filter { (it.index + 1) in Thompson.POOL && it.value.cand.key !in placed }.map { it.value }
+            explore(pool)?.let { pick ->
+                slots[config.slots - 1] = pick.copy(reason = Reason.Explore(pick.reason))
+                placed += pick.cand.key
+                explored = pick.cand.key
+            }
         }
 
         // Ranks 5–8, behind a horizontal swipe: the best four the row doesn't show. Asked for, so
@@ -99,6 +125,6 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         val rankOf = eligible.withIndex().associate { it.value.cand.key to it.index + 1 }
         val shown = (eligible.take(config.logDepth) + slots.filterNotNull() + more).distinctBy { it.cand.key }
             .map { rankOf.getValue(it.cand.key) to it.copy(slot = slotOf[it.cand.key] ?: 0) }
-        return Row(slots.map { r -> r?.let { it.copy(slot = slotOf.getValue(it.cand.key)) } }, more, shown)
+        return Row(slots.map { r -> r?.let { it.copy(slot = slotOf.getValue(it.cand.key)) } }, more, shown, explored)
     }
 }

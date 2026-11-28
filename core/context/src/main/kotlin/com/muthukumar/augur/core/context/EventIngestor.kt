@@ -82,6 +82,7 @@ class EventIngestor @Inject constructor(
     private val clock: Clock,
     private val zone: ZoneId,
     private val nonLaunch: NonLaunchPackages,
+    private val modes: ModeMatcher,
 ) {
     private val mutex = Mutex()
 
@@ -232,17 +233,19 @@ class EventIngestor @Inject constructor(
      */
     private suspend fun sessionContext(ts: Long, s: AugurSettings, log: com.muthukumar.augur.core.data.LogDao): ContextSnapshot {
         val live = log.nearestContext(ts, LIVE_SAMPLE_WINDOW_MS)
+        val how = HourOfWeek.of(ts, zone)
+        val motion = motionAt(ts, s)
         return ContextSnapshot(
             ts = ts,
-            hourOfWeek = HourOfWeek.of(ts, zone),
+            hourOfWeek = how,
             isWeekend = HourOfWeek.isWeekend(ts, zone),
             placeId = live?.placeId,
-            motion = motionAt(ts, s),
+            motion = motion,
             headphones = live?.headphones ?: false,
             charging = live?.charging ?: false,
             ringer = live?.ringer ?: RINGER_UNKNOWN,
             prevPkg = null,
-            modeId = null,
+            modeId = modes.match(how, live?.placeId, motion),
         )
     }
 

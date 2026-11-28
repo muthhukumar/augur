@@ -3,7 +3,20 @@ package com.muthukumar.augur.eval
 import com.muthukumar.augur.engine.Rung
 import com.muthukumar.augur.engine.Weights
 
-data class RungDecision(val rung: Rung, val on: Boolean, val reason: String, val overridden: Boolean = false)
+/**
+ * One rung's decision. [auto] is what the +2-point rule says (an override can differ), and
+ * [without]/[with] are the top-4 numbers it compared (null when there weren't enough launches).
+ */
+data class RungDecision(
+    val rung: Rung,
+    val on: Boolean,
+    val reason: String,
+    val overridden: Boolean = false,
+    val auto: Boolean = on,
+    val without: Double? = null,
+    val with: Double? = null,
+    val n: Int = 0,
+)
 
 /** Which rungs are on, why, and the blend weights to use live. */
 data class FlagDecision(val enabled: Set<Rung>, val rungs: List<RungDecision>, val weights: Weights)
@@ -18,21 +31,23 @@ class FlagController(private val minLaunches: Int = MIN_LAUNCHES, private val mi
 
     fun decide(n: Int, evaluate: (Set<Rung>) -> Metrics, overrides: Map<Rung, Boolean> = emptyMap()): Pair<Set<Rung>, List<RungDecision>> {
         val enabled = linkedSetOf(Rung.L0)
-        val out = mutableListOf(RungDecision(Rung.L0, true, "Always on"))
+        val out = mutableListOf(RungDecision(Rung.L0, true, "Baseline. Always on.", n = n))
         for (rung in LADDER) {
+            var without: Double? = null
+            var with: Double? = null
             val (auto, why) = if (n < minLaunches) {
                 false to "Needs $minLaunches home launches in the held-out week; has $n"
             } else {
-                val without = evaluate(enabled).top4
-                val with = evaluate(enabled + rung).top4
+                without = evaluate(enabled).top4
+                with = evaluate(enabled + rung).top4
                 val gain = with - without
                 (gain >= minGainPoints) to "Top-4 %.1f%% → %.1f%% (%+.1f points; needs +%.1f)".format(without, with, gain, minGainPoints)
             }
             val forced = overrides[rung]
             val on = forced ?: auto
-            val reason = if (forced == null) why else "Manual override: ${if (forced) "on" else "off"}. Replay says ${if (auto) "on" else "off"}: $why"
+            val reason = if (forced == null) why else overrideReason(forced, auto, why)
             if (on) enabled += rung
-            out += RungDecision(rung, on, reason, overridden = forced != null)
+            out += RungDecision(rung, on, reason, overridden = forced != null, auto = auto, without = without, with = with, n = n)
         }
         return enabled to out
     }
@@ -40,15 +55,19 @@ class FlagController(private val minLaunches: Int = MIN_LAUNCHES, private val mi
     companion object {
         const val MIN_LAUNCHES = 300
         const val MIN_GAIN_POINTS = 2.0
-        /** The rungs FlagController decides in M3. L3 and L4 join in M5. */
-        val LADDER = listOf(Rung.L1, Rung.L2)
+        /** Tried in this order, each against the rungs already on. */
+        val LADDER = listOf(Rung.L1, Rung.L2, Rung.L3, Rung.L4, Rung.NB)
+
+        fun overrideReason(forced: Boolean, auto: Boolean, why: String) =
+            "Manual override: ${if (forced) "on" else "off"}. Replay says ${if (auto) "on" else "off"}: $why"
     }
 }
 
 /** One `ReplayResult` row. */
 data class ResultRow(val label: String, val scope: Scope, val metrics: Metrics, val window: Window)
 
-data class ReplayReport(val window: Window, val rows: List<ResultRow>, val decision: FlagDecision)
+/** [l4Examples]: how many training examples L4's model had (the 8 weeks before the window). */
+data class ReplayReport(val window: Window, val rows: List<ResultRow>, val decision: FlagDecision, val l4Examples: Int = 0)
 
 /**
  * One full replay run: every configuration for both scopes, the flag decision (home-originated
@@ -59,8 +78,13 @@ class ReplayRun(private val harness: ReplayHarness, private val flags: FlagContr
     fun run(data: ReplayData, window: Window, overrides: Map<Rung, Boolean> = emptyMap()): ReplayReport {
         val rows = ArrayList<ResultRow>()
 
+        // L4 as the weekly job would have trained it when the window began: no data from inside it.
+        val training = L4Training(harness)
+        val examples = training.examples(data, window.start)
+        val model = if (examples.any { it.label > 0.0 }) com.muthukumar.augur.engine.L4Trainer.train(examples) else null
+
         // HOME: the spec's evaluation, and the only scope that switches rungs.
-        val home = harness.collect(data, window, Scope.HOME)
+        val home = harness.collect(data, window, Scope.HOME, model)
         val memo = LinkedHashMap<Set<Rung>, Metrics>()
         fun blend(rungs: Set<Rung>) = memo.getOrPut(rungs) { harness.evaluate(home, Config.Blend(rungs)) }
         FIXED.forEach { blend(it) }
@@ -76,18 +100,25 @@ class ReplayRun(private val harness: ReplayHarness, private val flags: FlagContr
         }
 
         // ALL: every launch in the window, home-originated or not. Informational only.
-        val all = harness.collect(data, window, Scope.ALL)
+        val all = harness.collect(data, window, Scope.ALL, model)
         for (c in FIXED.map { Config.Blend(it) } + Config.Recent + Config.Frequent) {
             rows += ResultRow(c.label, Scope.ALL, harness.evaluate(all, c), window)
         }
-        val (w, m) = harness.tune(all, FIXED.last())
-        rows += ResultRow(Config.Blend(FIXED.last(), w, tuned = true).label, Scope.ALL, m, window)
+        val (w, m) = harness.tune(all, CONTEXT)
+        rows += ResultRow(Config.Blend(CONTEXT, w, tuned = true).label, Scope.ALL, m, window)
 
-        return ReplayReport(window, rows, FlagDecision(enabled, decisions, weights))
+        return ReplayReport(window, rows, FlagDecision(enabled, decisions, weights), examples.size)
     }
 
     companion object {
-        /** The spec's configurations, before L3/L4 (M5): L0 alone, L0+L1, L0+L1+L2. */
-        val FIXED = listOf(setOf(Rung.L0), setOf(Rung.L0, Rung.L1), setOf(Rung.L0, Rung.L1, Rung.L2))
+        private val CONTEXT = setOf(Rung.L0, Rung.L1, Rung.L2)
+        /**
+         * The spec's configurations: L0 alone, L0+L1, L0+L1+L2, +L3 (simulated), +L4, plus the
+         * notification boost on the same base. RECENT and FREQUENT are added as references.
+         */
+        val FIXED = listOf(
+            setOf(Rung.L0), setOf(Rung.L0, Rung.L1), CONTEXT,
+            CONTEXT + Rung.L3, CONTEXT + Rung.L4, CONTEXT + Rung.NB,
+        )
     }
 }

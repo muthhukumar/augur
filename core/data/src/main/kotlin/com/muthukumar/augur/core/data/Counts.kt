@@ -11,17 +11,18 @@ import kotlin.math.pow
  * L0–L2 count updates for one launch. Live ingestion and [RebuildCountsUseCase] both go through
  * [apply], in `(ts, id)` order, so rebuilt counts equal live counts exactly.
  *
- * - L0 `AppCount`: `c ← c·2^(−Δt/H) + 1`, H = 7 days.
+ * - L0 `AppCount`: `c ← c·2^(−Δt/H) + 1`, H = 7 days (Settings → Intelligence → Advanced; a change rebuilds the counts).
  * - L1 `TransitionCount`: prev → next, prev = the previous launch in the same screen session, or
  *   `__UNLOCK__` for the first.
  * - L2 `FeatureCount`: one count per feature value; the launch hour adds 1 and its neighbouring
  *   hours (±1 h) add 0.5. Key `n` holds n(a).
  */
-class CountUpdater(private val zone: ZoneId, private val halfLifeMs: Long = DEFAULT_HALF_LIFE_MS) {
+class CountUpdater(private val zone: ZoneId, private val halfLife: suspend () -> Long = { DEFAULT_HALF_LIFE_MS }) {
 
     suspend fun apply(dao: CountDao, launch: Launch, ctx: ContextSnapshot, prevPkg: String?) {
         val pkg = launch.key // a shortcut counts under pkg/shortcutId; prev stays the app package
         val old = dao.appCount(pkg)
+        val halfLifeMs = halfLife()
         val decayed = if (old == null) 0.0 else old.decayedCount * 2.0.pow(-(launch.ts - old.lastTs).toDouble() / halfLifeMs)
         dao.upsertAppCount(AppCount(pkg, decayed + 1.0, launch.ts))
 

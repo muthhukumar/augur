@@ -29,7 +29,7 @@ message AugurSettings {
   // the home role brings HomeActivity to the front mid-onboarding.
   int32 onboarding_step = 10;
 
-  // M3. FlagController's latest decision, one entry per decided rung (L0–L2; L3/L4 join in M5),
+  // M3. FlagController's latest decision, one entry per decided rung (L0–L4 and NB),
   // written by the replay job. Empty until the first replay: then only L0 is on.
   repeated RungState rungs = 11;
   // When that replay ran (ReplayResult.runTs).
@@ -43,6 +43,37 @@ message AugurSettings {
   bool first_run_dismissed = 15;
   // Places the naming card has asked about (answered or skipped). Asked once per place.
   repeated int64 place_prompted = 16;
+
+  // M5. Every manual rung override, in order (spec: "the override is logged").
+  repeated OverrideEntry override_log = 17;
+  // Settings → Intelligence → Advanced. 0 = the default (τ 0.05, stickiness 1.15, half-life 7 d).
+  Thresholds thresholds = 18;
+  // Per-install salt for hashing notification senders (base64, made on first use).
+  string sender_salt = 19;
+  // Mode proposals answered "Not now": asked again after until_ts.
+  repeated ModeSnooze mode_snoozed = 20;
+  // Signatures of modes the user deleted: never proposed again.
+  repeated string mode_declined = 21;
+  // The weekly ModeDetector run, shown in Settings.
+  int64 mode_detection_ts = 22;
+  string mode_detection_summary = 23;
+}
+
+message OverrideEntry {
+  string rung = 1;
+  int32 override = 2;  // 0 auto, 1 on, 2 off
+  int64 ts = 3;
+}
+
+message Thresholds {
+  double tau = 1;
+  double stickiness = 2;
+  int32 half_life_days = 3;
+}
+
+message ModeSnooze {
+  string signature = 1;
+  int64 until_ts = 2;
 }
 
 message RungState {
@@ -53,6 +84,11 @@ message RungState {
   // Manual override from Settings: 0 = automatic, 1 = forced on, 2 = forced off. Logged on change.
   int32 override = 5;
   int64 override_ts = 6;
+  // M5. What the +2-point rule says (an override can differ), and the numbers it compared.
+  bool auto_on = 7;
+  double top4_without = 8;  // -1 when replay didn't compare (fewer than 300 launches)
+  double top4_with = 9;
+  int32 n = 10;             // held-out home launches
 }
 
 message FocusDay {

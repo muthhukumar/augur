@@ -138,6 +138,38 @@ interface LogDao {
 
     @Query("SELECT COUNT(*) FROM Feedback") suspend fun feedbackCount(): Int
 
+    // ---- M5
+
+    /** The newest launch Augur performed (L3's reward: was it slot 4's pick, within 30 s?). */
+    @Query("SELECT * FROM Launch WHERE homeOriginated = 1 ORDER BY ts DESC, id DESC LIMIT 1")
+    suspend fun latestHomeLaunch(): Launch?
+
+    @Query("SELECT * FROM NotificationEvent WHERE ts >= :fromTs ORDER BY ts, id")
+    suspend fun notificationsSince(fromTs: Long): List<NotificationEvent>
+
+    @Query("SELECT * FROM NotificationEvent ORDER BY ts, id")
+    suspend fun allNotifications(): List<NotificationEvent>
+
+    @Query("SELECT COUNT(*) FROM NotificationEvent") suspend fun notificationCount(): Int
+
+    /** Launches since [fromTs] (any source): the boost learns which senders' messages lead to opens. */
+    @Query("SELECT pkg, ts FROM Launch WHERE ts >= :fromTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
+    suspend fun launchTimesSince(fromTs: Long): List<PkgTs>
+
+    /** `Shown` ROW keys per screen session, for L4's shown-but-not-launched negatives. */
+    @Query("SELECT screenOnId, pkg, shortcutId FROM Shown WHERE surface = 'ROW' ORDER BY id")
+    suspend fun shownRowKeys(): List<ShownKey>
+
+    /** Screen sessions since [fromTs] with their context, for ModeDetector. */
+    @Query(
+        "SELECT s.id AS screenOnId, s.ts AS ts, c.hourOfWeek AS hourOfWeek, c.placeId AS placeId, c.motion AS motion " +
+            "FROM ScreenOn s JOIN ContextSnapshot c ON c.id = s.contextId WHERE s.ts >= :fromTs ORDER BY s.ts",
+    )
+    suspend fun sessionsSince(fromTs: Long): List<SessionRow>
+
+    @Query("SELECT screenOnId, pkg, shortcutId FROM Launch WHERE ts >= :fromTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
+    suspend fun launchKeysSince(fromTs: Long): List<ShownKey>
+
     @Query("SELECT COUNT(*) FROM UsageEvent")
     suspend fun eventCount(): Int
 
@@ -173,6 +205,15 @@ interface LogDao {
 }
 
 data class ShortcutKey(val pkg: String, val shortcutId: String)
+
+data class PkgTs(val pkg: String, val ts: Long)
+
+/** A candidate key in a screen session (`Shown` or `Launch`). */
+data class ShownKey(val screenOnId: Long, val pkg: String, val shortcutId: String?) {
+    val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
+}
+
+data class SessionRow(val screenOnId: Long, val ts: Long, val hourOfWeek: Int, val placeId: Long?, val motion: Motion)
 
 data class WidgetFeedback(
     val ts: Long,
@@ -272,3 +313,34 @@ interface EvalDao {
     @Query("SELECT * FROM ReplayResult WHERE runTs = (SELECT MAX(runTs) FROM ReplayResult) ORDER BY id")
     fun latestRun(): Flow<List<ReplayResult>>
 }
+
+/** M5: L3's trials and arms, L4's models, and modes. */
+@Dao
+interface LearnDao {
+    @Insert suspend fun insertTrial(t: BanditTrial)
+    @Query("SELECT * FROM BanditTrial ORDER BY ts, id") suspend fun allTrials(): List<BanditTrial>
+    @Query("SELECT COUNT(*) FROM BanditTrial") suspend fun trialCount(): Int
+
+    @Query("SELECT * FROM BanditArm") suspend fun arms(): List<BanditArm>
+    @Query("SELECT * FROM BanditArm WHERE pkg = :pkg AND contextBucket = :bucket") suspend fun arm(pkg: String, bucket: String): BanditArm?
+    @Upsert suspend fun upsertArm(a: BanditArm)
+    @Query("DELETE FROM BanditArm") suspend fun clearArms()
+
+    @Insert suspend fun insertModel(m: LinearModelRow): Long
+    @Query("SELECT * FROM LinearModel ORDER BY version DESC LIMIT 1") suspend fun latestModel(): LinearModelRow?
+    @Query("SELECT version, trainedTs, replayTop4, examples FROM LinearModel ORDER BY version DESC LIMIT 1") fun latestModelInfo(): Flow<ModelInfo?>
+    @Query("SELECT MAX(version) FROM LinearModel") suspend fun latestModelVersion(): Long?
+    @Query("UPDATE LinearModel SET replayTop4 = :top4 WHERE version = :version") suspend fun setReplayTop4(version: Long, top4: Double?)
+
+    @Query("SELECT * FROM Mode ORDER BY confirmed DESC, id") fun modes(): Flow<List<Mode>>
+    @Query("SELECT * FROM Mode ORDER BY confirmed DESC, id") suspend fun modeList(): List<Mode>
+    @Query("SELECT * FROM Mode WHERE id = :id") suspend fun mode(id: Long): Mode?
+    @Query("SELECT * FROM Mode WHERE signature = :signature") suspend fun modeBySignature(signature: String): Mode?
+    @Insert suspend fun insertMode(m: Mode): Long
+    @Update suspend fun updateMode(m: Mode)
+    @Query("DELETE FROM Mode WHERE id = :id") suspend fun deleteMode(id: Long)
+    /** Proposals the latest detection no longer supports. Confirmed modes stay until you delete them. */
+    @Query("DELETE FROM Mode WHERE confirmed = 0 AND signature NOT IN (:keep)") suspend fun deleteStaleProposals(keep: List<String>)
+}
+
+data class ModelInfo(val version: Long, val trainedTs: Long, val replayTop4: Double?, val examples: Int)

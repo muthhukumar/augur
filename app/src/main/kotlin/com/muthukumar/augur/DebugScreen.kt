@@ -62,6 +62,7 @@ fun DebugScreen(
     onRunReplay: () -> Unit,
     onExport: () -> Unit,
     onSeed: () -> Unit,
+    onProposeMode: () -> Unit,
     onGrantUsage: () -> Unit,
     onGrantRuntime: () -> Unit,
 ) {
@@ -105,7 +106,7 @@ fun DebugScreen(
         }
 
         item { Overline("Engine") }
-        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport, onSeed) }
+        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport, onSeed, onProposeMode) }
 
         if (gaps.isNotEmpty()) {
             item {
@@ -201,6 +202,7 @@ private fun EnginePanel(
     onRunReplay: () -> Unit,
     onExport: () -> Unit,
     onSeed: () -> Unit,
+    onProposeMode: () -> Unit,
 ) {
     val c = Augur.colors
     val t = Augur.type
@@ -216,10 +218,12 @@ private fun EnginePanel(
             }
             e.status?.let { KeyValue("Status", it) }
             Row(Modifier.fillMaxWidth()) {
-                ActionText("Run replay now", onRunReplay, Modifier.weight(1f))
+                ActionText("Run weekly job now", onRunReplay, Modifier.weight(1f))
                 ActionText("Export database", onExport, Modifier.weight(1f))
             }
             ActionText("Seed from usage stats (first-run state)", onSeed)
+            ActionText("Propose a mode for this context (mode card)", onProposeMode)
+            if (e.notifications.isNotEmpty()) Text(e.notifications, style = t.footnote, color = c.textSecondary)
         }
         if (e.results.isNotEmpty()) {
             Group {
