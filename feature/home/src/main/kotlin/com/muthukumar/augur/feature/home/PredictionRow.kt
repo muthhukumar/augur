@@ -65,6 +65,10 @@ interface RowActions {
     suspend fun entryIcon(e: RowEntry, px: Int): android.graphics.Bitmap?
     fun open(e: RowEntry, bounds: androidx.compose.ui.geometry.Rect?)
     fun menu(e: RowEntry)
+    /** Held (step 5: peek): the card rises above the icon at [anchor] (window px). */
+    fun peek(e: RowEntry, anchor: androidx.compose.ui.geometry.Rect?) = menu(e)
+    /** The hold became a drag: no peek after all. */
+    fun cancelPeek() = Unit
     /** A drag from the row ended: drop it on the dock slot under the finger, if any. */
     fun drop() = Unit
 }
@@ -177,9 +181,9 @@ private fun RowSlot(e: RowEntry, actions: RowActions, icon: Dp, labels: Boolean,
             .trackBounds(bounds)
             .holdToDrag(
                 onTap = { actions.open(e, bounds.value) },
-                onHold = { actions.menu(e) },
-                onHoldStart = { haptics.longPress() },
-                onDragStart = drag?.let { d -> { at -> d.start(DragItem(e.app, e, fromSearch = false), at) } },
+                onHold = { actions.peek(e, bounds.value) },
+                onHoldStart = { haptics.longPress(); actions.peek(e, bounds.value) },
+                onDragStart = drag?.let { d -> { at -> actions.cancelPeek(); d.start(DragItem(e.app, e, fromSearch = false), at) } },
                 onDrag = { drag?.move(it) },
                 onDrop = { actions.drop() },
             )

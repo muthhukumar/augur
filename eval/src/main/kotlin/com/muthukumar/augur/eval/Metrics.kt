@@ -39,7 +39,8 @@ class MetricsData(
 /**
  * The spec's live metrics over a time window (computed from the raw tables):
  * - [top4]: home-originated launches from the prediction row (any rank, including 5–8 behind the
- *   swipe), over all home-originated launches;
+ *   swipe), over all home-originated launches except returns through the ongoing pill (step 5:
+ *   those aren't guesses; they are counted on their own as [ongoingLaunches]);
  * - unlock-to-app ([unlockMedianMs], [unlockP75Ms]): `KEYGUARD_HIDDEN` → the target's
  *   `ACTIVITY_RESUMED` in the same session, for sessions whose first launch after unlock was
  *   home-originated;
@@ -59,6 +60,9 @@ data class LiveStats(
     val changedSlots: Int,
     val homeSessions: Int,
     val corrections: Int,
+    /** Step 5: returns to a task in progress through the ongoing pill, and launches from the clipboard chip. */
+    val ongoingLaunches: Int = 0,
+    val clipLaunches: Int = 0,
 ) {
     val top4: Double? get() = ratio(rowLaunches, homeLaunches)
     val searchShare: Double? get() = ratio(searchLaunches, homeLaunches)
@@ -82,7 +86,8 @@ object LiveMetrics {
         val inWindow = d.sessions.filter { it.ts in start until end && session(it) }
         val ids = inWindow.mapTo(HashSet()) { it.id }
 
-        val home = d.launches.filter { it.homeOriginated && it.screenOnId in ids }
+        val fromHome = d.launches.filter { it.homeOriginated && it.screenOnId in ids }
+        val home = fromHome.filter { it.source != "ONGOING" }
         val row = home.count { it.source == "PREDICTION_ROW" }
         val search = home.count { it.source in SEARCH_SOURCES }
 
@@ -123,6 +128,8 @@ object LiveMetrics {
             changedSlots = changed,
             homeSessions = inWindow.count { it.homeShownTs != null },
             corrections = corrections,
+            ongoingLaunches = fromHome.count { it.source == "ONGOING" },
+            clipLaunches = fromHome.count { it.source == "CLIP" },
         )
     }
 

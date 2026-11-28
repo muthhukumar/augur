@@ -29,6 +29,7 @@ import javax.inject.Singleton
  *   `NOTIFICATION` launch (M2).
  * - Each posted notification becomes a `NotificationEvent` (M5, the notification boost): the
  *   package, whether it is a conversation, and a salted SHA-256 of who it is from.
+ * - Ongoing ones of a few categories feed the ongoing pill (step 5), kept in memory only.
  */
 @AndroidEntryPoint
 class AugurNotificationListener : NotificationListenerService() {
@@ -36,6 +37,13 @@ class AugurNotificationListener : NotificationListenerService() {
     @Inject lateinit var clock: Clock
     @Inject lateinit var hasher: SenderHasher
     @Inject @AppScope lateinit var scope: CoroutineScope
+    @Inject lateinit var ongoing: OngoingStore
+
+    override fun onListenerConnected() {
+        runCatching { ongoing.replaceAll(activeNotifications.orEmpty().toList(), packageName) }
+    }
+
+    override fun onListenerDisconnected() = ongoing.clear()
 
     /** The last `when` recorded per notification key: an update that isn't a new message is skipped. */
     private val lastWhen = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
@@ -43,6 +51,7 @@ class AugurNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        ongoing.remove(sbn.key)
         if (reason != REASON_CLICK) return
         val ts = clock.millis()
         val pkg = sbn.packageName
@@ -51,6 +60,8 @@ class AugurNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
         val n = sbn.notification
+        // Step 5: ongoing tasks (navigation, media, a call…) feed the pill, in memory only.
+        ongoing.post(sbn, packageName)
         if (sbn.packageName == packageName || sbn.isOngoing || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         synchronized(lastWhen) {
             if (lastWhen[sbn.key] == n.`when`) return

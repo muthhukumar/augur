@@ -143,7 +143,8 @@ class EventIngestor @Inject constructor(
                     log.screenOn(launch.screenOnId)?.let { log.context(it.contextId) }
                 }
                 if (c != null) {
-                    counts.apply(db.countDao(), launch, c, log.prevLaunchPkg(launch.screenOnId, launch.ts, launch.id))
+                    val clip = log.clipAt(launch.ts)?.let { com.muthukumar.augur.engine.ClipFeature.at(launch.ts, listOf(com.muthukumar.augur.engine.ClipMark(it.ts, it.clipTs, it.kind))) }
+                    counts.apply(db.countDao(), launch, c, log.prevLaunchPkg(launch.screenOnId, launch.ts, launch.id), clip)
                 }
                 launches++
             }

@@ -73,7 +73,7 @@ class ReplayTest {
         fun bits(r: ReplayReport) = r.rows.map { listOf(it.label, it.scope, it.metrics.n, it.metrics.top1.toRawBits(), it.metrics.top4.toRawBits(), it.metrics.mrr.toRawBits()) }
         assertEquals(bits(a), bits(b))
         // HOME: 6 fixed + RECENT + FREQUENT (L1–NB off at < 300 launches: no tuned row); ALL: the same + tuned.
-        assertEquals(17, a.rows.size)
+        assertEquals(20, a.rows.size) // 17 + step 5's three clip-check rows
         assertTrue(a.rows.any { it.label == "L0+L1+L2+L3" } && a.rows.any { it.label == "L0+L1+L2+L4" } && a.rows.any { it.label == "L0+L1+L2+NB" })
         assertTrue(a.l4Examples > 0)
     }
@@ -227,5 +227,107 @@ class ReplayTest {
             assertEquals(listOf(Note(5, "chat", "h1", true), Note(6, "news", null, false)), withNotes.notes)
             assertEquals(mapOf(9L to listOf("mail", "chat/c1")), withNotes.shown)
         }
+    }
+}
+
+class Step5ReplayTest {
+    private val zone = ZoneOffset.UTC
+    private val day = 24 * 3_600_000L
+    private val start = LocalDateTime.of(2026, 10, 5, 0, 0).toInstant(zone).toEpochMilli() // a Monday
+
+    /**
+     * Five weeks: an address copied a minute before opening "ride" (never opened otherwise), plus
+     * everyday apps. Seeded. With the clip feature on, replay should rank "ride" higher on clip launches.
+     */
+    private fun clipData(): ReplayData {
+        val rnd = Random(11)
+        val launches = ArrayList<RLaunch>()
+        val contexts = HashMap<Long, RContext>()
+        val clips = ArrayList<com.muthukumar.augur.engine.ClipMark>()
+        var id = 1L
+        var session = 1L
+        for (d in 0 until 35) {
+            for (hour in listOf(8, 12, 15, 18, 21)) {
+                contexts[session] = RContext(1L, "STILL", false, false)
+                var ts = start + d * day + hour * 3_600_000L + rnd.nextLong(0, 30 * 60_000)
+                val clip = rnd.nextDouble() < 0.3
+                if (clip) clips += com.muthukumar.augur.engine.ClipMark(ts - 30_000, ts - 60_000, "ADDRESS")
+                val seq = (if (clip) listOf("ride") else emptyList()) + listOf(listOf("mail", "chat", "news", "music")[rnd.nextInt(4)])
+                for (pkg in seq) {
+                    launches += RLaunch(id++, ts, pkg, session, true, source = if (clip && pkg == "ride") "CLIP" else "PREDICTION_ROW")
+                    ts += rnd.nextLong(60_000, 300_000)
+                }
+                session++
+            }
+        }
+        return ReplayData(launches, contexts, clips = clips)
+    }
+
+    @Test
+    fun `the clip feature on beats it off on clip launches`() {
+        val data = clipData()
+        val window = Window.endingAt(data.launches.last().ts, 7 * day)
+        val report = ReplayRun(ReplayHarness(zone)).run(data, window)
+        val rows = report.rows.filter { it.scope == Scope.HOME }.associateBy { it.label }
+        val on = rows.getValue("L0+L1+L2 CLIP").metrics
+        val off = rows.getValue("L0+L1+L2 NO-CLIP CLIP").metrics
+        assertTrue(on.n > 5, "clip launches in the window: ${on.n}")
+        assertTrue(on.top1 > off.top1, "clip on ${on.top1} vs off ${off.top1}")
+        // The full home window has both rows too.
+        assertTrue("L0+L1+L2 NO-CLIP" in rows)
+    }
+
+    @Test
+    fun `ongoing returns are counted but never scored`() {
+        val l = listOf(
+            RLaunch(1, start + 1000, "maps", 1, true, source = "ONGOING"),
+            RLaunch(2, start + 2000, "mail", 1, true, source = "PREDICTION_ROW"),
+        )
+        val data = ReplayData(l, mapOf(1L to RContext(null, "STILL", false, false)))
+        val points = ReplayHarness(zone).collect(data, Window(start, start + day), Scope.HOME)
+        assertEquals(listOf(2L), points.map { it.launchId })
+        // The ongoing launch still taught the counts: maps is a candidate at mail's launch.
+        assertTrue("maps" in points.single().keys)
+    }
+
+    @Test
+    fun `a person opened on Sunday nights is predicted then`() {
+        // "wa/amma" (a conversation shortcut, launched through Augur) every Sunday 21:00; eight
+        // other apps at random through the week.
+        val launches = ArrayList<RLaunch>()
+        val contexts = HashMap<Long, RContext>()
+        var id = 1L
+        var session = 1L
+        val rnd = Random(3)
+        val others = listOf("wa", "mail", "news", "chat", "maps", "music", "bank", "photos")
+        for (d in 0 until 42) {
+            val sunday = d % 7 == 6
+            for (hour in listOf(9, 13, 21)) {
+                contexts[session] = RContext(1L, "STILL", false, false)
+                val ts = start + d * day + hour * 3_600_000L + rnd.nextLong(0, 20 * 60_000)
+                val (pkg, sc) = if (sunday && hour == 21) "wa" to "amma" else others[rnd.nextInt(others.size)] to null
+                launches += RLaunch(id++, ts, pkg, session, true, shortcutId = sc)
+                session++
+            }
+        }
+        val data = ReplayData(launches, contexts)
+        val window = Window.endingAt(launches.last().ts, 7 * day)
+        val harness = ReplayHarness(zone)
+        val points = harness.collect(data, window, Scope.HOME)
+        // With the weights replay tunes (what runs live once replay turns L1 and L2 on). With the
+        // defaults (L0 1.0, L2 1.0) a once-a-week person still ranks behind apps opened daily.
+        val rungs = setOf(Rung.L0, Rung.L1, Rung.L2)
+        val config = Config.Blend(rungs, harness.tune(points, rungs).first)
+        fun rankOf(p: EvalPoint, key: String): Int {
+            val rungs = config.rungs.toList()
+            val score = { i: Int -> rungs.sumOf { r -> config.weights[r] * p.logProbs.getValue(r)[i] } }
+            val k = p.keys.indexOf(key)
+            return 1 + p.keys.indices.count { it != k && score(it) > score(k) }
+        }
+        val sunday = points.single { it.keys[it.target] == "wa/amma" }
+        val wednesday = points.first { java.time.Instant.ofEpochMilli(it.ts).atZone(zone).dayOfWeek == java.time.DayOfWeek.WEDNESDAY }
+        val then = rankOf(sunday, "wa/amma")
+        assertTrue(then <= 4, "Amma is in a 4-slot row on Sunday night (rank $then)")
+        assertTrue(rankOf(wednesday, "wa/amma") > then, "and lower midweek")
     }
 }

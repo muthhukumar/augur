@@ -5,7 +5,9 @@ import kotlin.math.pow
 /** The L2 feature families and their key prefixes. */
 enum class Family(val prefix: String) {
     HOUR("how:"), WEEKEND("weekend:"), PLACE("place:"), MOTION("motion:"),
-    HEADPHONES("headphones:"), CHARGING("charging:"), PREV("prev:");
+    HEADPHONES("headphones:"), CHARGING("charging:"), PREV("prev:"),
+    /** Step 5 idea 1: the type of a fresh clip ([ClipKind]). Counted and queried only while one is fresh. */
+    CLIP("clip:");
 
     companion object {
         fun of(key: String): Family? = entries.firstOrNull { key.startsWith(it.prefix) }
@@ -24,6 +26,8 @@ data class LaunchFeatures(
     val headphones: Boolean,
     val charging: Boolean,
     val prevPkg: String?,
+    /** A fresh clip's [ClipKind] name at launch time, or null (no clip family then). */
+    val clip: String? = null,
 )
 
 /** Feature keys. The database (`CountUpdater`) and the in-memory [Counts] both use these. */
@@ -43,10 +47,13 @@ object Features {
         "headphones:${if (f.headphones) 1 else 0}" to 1.0,
         "charging:${if (f.charging) 1 else 0}" to 1.0,
         "prev:${f.prevPkg ?: UNLOCK}" to 1.0,
-    )
+    ) + listOfNotNull(f.clip?.let { clip(it) to 1.0 })
 
-    /** The one key per family that describes [ctx]. */
-    fun forQuery(ctx: Ctx): List<String> = listOf(
+    /**
+     * The one key per family that describes [ctx]. The clip family is there only while a clip is
+     * fresh (and [clip] is on): with no clip, L2 is exactly what it was before step 5.
+     */
+    fun forQuery(ctx: Ctx, clip: Boolean = true): List<String> = listOf(
         "how:${ctx.hourOfWeek}",
         weekend(ctx.isWeekend),
         place(ctx.placeId),
@@ -54,8 +61,9 @@ object Features {
         "headphones:${if (ctx.headphones) 1 else 0}",
         "charging:${if (ctx.charging) 1 else 0}",
         "prev:${ctx.prevPkg ?: UNLOCK}",
-    )
+    ) + listOfNotNull(ctx.clip?.takeIf { clip }?.let { clip(it) })
 
+    fun clip(kind: String) = "clip:$kind"
     fun place(placeId: Long?) = "place:${placeId ?: "none"}"
     fun weekend(isWeekend: Boolean) = "weekend:${if (isWeekend) 1 else 0}"
 }

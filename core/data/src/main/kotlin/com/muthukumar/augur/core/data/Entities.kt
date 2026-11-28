@@ -31,12 +31,21 @@ object UsageEventType {
     val KEPT = setOf(ACTIVITY_RESUMED, ACTIVITY_PAUSED, SCREEN_INTERACTIVE, SCREEN_NON_INTERACTIVE, KEYGUARD_HIDDEN)
 }
 
-enum class LaunchSource { PREDICTION_ROW, DOCK, SEARCH, APP_LIST, WIDGET, NOTIFICATION, OTHER }
+/**
+ * Step 5: CLIP = the clipboard chip; ONGOING = the ongoing pill (a return to a task in progress,
+ * outside the row's "guess" pool, so the row's hit rate leaves it out); PEEK = "Open" on a peek.
+ */
+enum class LaunchSource { PREDICTION_ROW, DOCK, SEARCH, APP_LIST, WIDGET, NOTIFICATION, OTHER, CLIP, ONGOING, PEEK }
 enum class Motion { STILL, WALKING, RUNNING, BICYCLE, VEHICLE, UNKNOWN }
-enum class ShownSurface { ROW, STACK, SEARCH_ZERO, TILES }
+/** PEOPLE = the People line in zero-query search (step 5 idea 3). */
+enum class ShownSurface { ROW, STACK, SEARCH_ZERO, TILES, PEOPLE }
 /** Where a tile was used (launcher step 4). STRIP = the predicted actions strip above the row. */
 enum class TileSource { STRIP, SEARCH, SHEET, MENU, DOUBLE_TAP }
-enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP }
+/**
+ * Step 5: BOUNCE = a row app tapped and left at once (a strong NOT_NOW, with its slot); PEEK_SAVED
+ * = a peek that ended without opening the app (a saved launch); PEEK_OPENED = one that opened it.
+ */
+enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP, BOUNCE, PEEK_SAVED, PEEK_OPENED }
 enum class ExperimentArm { A, B }
 
 // ------------------------------------------------------------------ raw tables (append-only)
@@ -125,6 +134,8 @@ data class Feedback(
     val pkg: String?,
     val widgetId: Int?,
     val contextId: Long,
+    /** DB v11: the visible row slot a BOUNCE came from (bounce rate per slot). */
+    val slot: Int? = null,
 )
 
 @Entity(indices = [Index("pkg", "ts")])
@@ -178,6 +189,19 @@ data class TileUse(
     val tile: String,
     val source: TileSource,
     val screenOnId: Long,
+)
+
+/**
+ * A clip home saw on the clipboard (step 5 idea 1, DB v11): its type and when it was copied, never
+ * its text. [kind] is `engine.ClipKind`; [clipTs] is `ClipDescription.getTimestamp()`; [ts] is when
+ * home saw it. One row per clip.
+ */
+@Entity(indices = [Index("ts"), Index(value = ["clipTs"], unique = true)])
+data class ClipSeen(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val clipTs: Long,
+    val kind: String,
 )
 
 // ------------------------------------------------------------------ derived (rebuildable from raw)
@@ -257,6 +281,14 @@ data class WidgetSlot(
     @ColumnInfo(defaultValue = "0") val spanX: Int = 0,
     @ColumnInfo(defaultValue = "0") val spanY: Int = 0,
     @ColumnInfo(defaultValue = "-1") val stack: Int = -1,
+)
+
+/** The widget a peek shows for an app (step 5 idea 6, DB v11): bound on its first peek, off the grid. */
+@Entity(primaryKeys = ["pkg"])
+data class PeekWidget(
+    val pkg: String,
+    val appWidgetId: Int,
+    val provider: String,
 )
 
 // ------------------------------------------------------------------ evaluation (M3)

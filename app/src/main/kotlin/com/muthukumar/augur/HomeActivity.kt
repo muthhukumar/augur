@@ -48,7 +48,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
     @Inject lateinit var settings: SettingsStore
 
     /** Widget waiting for the bind prompt or its configure activity, and where it goes on the grid. */
-    private data class Pending(val id: Int, val info: AppWidgetProviderInfo, val at: Cell?, val spans: Pair<Int, Int>?)
+    private data class Pending(val id: Int, val info: AppWidgetProviderInfo, val at: Cell?, val spans: Pair<Int, Int>?, val peek: String? = null)
     private var pendingWidget: Pending? = null
 
     private val bind = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -140,8 +140,27 @@ class HomeActivity : ComponentActivity(), HomeActions {
                 .onFailure { refuse(id, info) }
         } else {
             pendingWidget = null
-            vm.addWidget(id, info, p.at, p.spans)
+            done(p)
         }
+    }
+
+    /** A bound (and configured) widget goes to the grid, or becomes an app's peek widget. */
+    private fun done(p: Pending) {
+        if (p.peek != null) vm.setPeek(p.peek, p.id, p.info) else vm.addWidget(p.id, p.info, p.at, p.spans)
+    }
+
+    override fun bindPeek(pkg: String, info: AppWidgetProviderInfo) {
+        val id = vm.widgetHost.allocate()
+        val p = Pending(id, info, null, null, peek = pkg)
+        pendingWidget = p
+        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(p)
+        else bind.launch(vm.widgetHost.bindIntent(id, info))
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Step 5, the clipboard chip: home may look at the clipboard only while it has focus.
+        if (hasFocus) vm.windowFocused()
     }
 
     @Deprecated("AppWidgetHost.startAppWidgetConfigureActivityForResult reports here.")
@@ -152,7 +171,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
         pendingWidget = null
         val id = p.id
         val returned = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
-        if (resultCode == Activity.RESULT_OK && returned == id) vm.addWidget(id, p.info, p.at, p.spans) else vm.widgetHost.delete(id)
+        if (resultCode == Activity.RESULT_OK && returned == id) done(p) else vm.widgetHost.delete(id)
     }
 
     private fun refuse(id: Int, info: AppWidgetProviderInfo) {

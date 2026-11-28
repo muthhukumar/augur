@@ -19,7 +19,8 @@ import kotlin.math.pow
  */
 class CountUpdater(private val zone: ZoneId, private val halfLife: suspend () -> Long = { DEFAULT_HALF_LIFE_MS }) {
 
-    suspend fun apply(dao: CountDao, launch: Launch, ctx: ContextSnapshot, prevPkg: String?) {
+    /** [clip]: the fresh clip's type at the launch (`engine.ClipFeature.at`), or null. */
+    suspend fun apply(dao: CountDao, launch: Launch, ctx: ContextSnapshot, prevPkg: String?, clip: String? = null) {
         val pkg = launch.key // a shortcut counts under pkg/shortcutId; prev stays the app package
         val old = dao.appCount(pkg)
         val halfLifeMs = halfLife()
@@ -28,11 +29,11 @@ class CountUpdater(private val zone: ZoneId, private val halfLife: suspend () ->
 
         dao.addTransition(prevPkg ?: TransitionCount.UNLOCK, pkg, 1.0)
 
-        for ((key, delta) in features(launch.ts, ctx, prevPkg)) dao.addFeature(key, pkg, delta)
+        for ((key, delta) in features(launch.ts, ctx, prevPkg, clip)) dao.addFeature(key, pkg, delta)
     }
 
     /** The same keys the in-memory engine counts and replay use (`:engine` `Features`). */
-    fun features(ts: Long, ctx: ContextSnapshot, prevPkg: String?): List<Pair<String, Double>> =
+    fun features(ts: Long, ctx: ContextSnapshot, prevPkg: String?, clip: String? = null): List<Pair<String, Double>> =
         Features.forLaunch(
             LaunchFeatures(
                 hourOfWeek = HourOfWeek.of(ts, zone),
@@ -42,6 +43,7 @@ class CountUpdater(private val zone: ZoneId, private val halfLife: suspend () ->
                 headphones = ctx.headphones,
                 charging = ctx.charging,
                 prevPkg = prevPkg,
+                clip = clip,
             ),
         )
 
@@ -64,9 +66,10 @@ class RebuildCountsUseCase @Inject constructor(
         val screenOns = log.allScreenOns().associateBy { it.id }
         val contexts = log.allContexts().associateBy { it.id }
         val lastInSession = HashMap<Long, String>()
+        val clips = log.allClips().map { com.muthukumar.augur.engine.ClipMark(it.ts, it.clipTs, it.kind) }
         for (launch in log.allLaunches()) {
             val ctx = contexts.getValue(screenOns.getValue(launch.screenOnId).contextId)
-            updater.apply(counts, launch, ctx, lastInSession[launch.screenOnId])
+            updater.apply(counts, launch, ctx, lastInSession[launch.screenOnId], com.muthukumar.augur.engine.ClipFeature.at(launch.ts, clips))
             lastInSession[launch.screenOnId] = launch.pkg
         }
     }

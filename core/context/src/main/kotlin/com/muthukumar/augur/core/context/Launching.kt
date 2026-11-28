@@ -75,6 +75,9 @@ class AppLauncher @Inject constructor(
         return runCatching { catalog.startShortcut(s, bounds, opts) }.isSuccess
     }
 
+    /** A launch Augur starts some other way (an intent from the clipboard chip, the ongoing pill's PendingIntent): the row first, as always. */
+    suspend fun recordOnly(pkg: String, source: LaunchSource) = record(pkg, null, source, null)
+
     private suspend fun record(pkg: String, shortcutId: String?, source: LaunchSource, slot: Int?) {
         val screenOnId = session.screenOnId()
         log.insertLaunch(Launch(0, clock.millis(), pkg, shortcutId, source, slot, screenOnId, homeOriginated = true))
