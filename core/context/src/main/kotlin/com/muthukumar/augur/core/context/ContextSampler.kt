@@ -26,6 +26,7 @@ class ContextSampler @Inject constructor(
     private val motion: MotionState,
     private val places: PlaceRepository,
     private val log: LogDao,
+    private val modes: ModeMatcher,
     private val clock: Clock,
     private val zone: ZoneId,
     @AppScope private val scope: CoroutineScope,
@@ -74,18 +75,22 @@ class ContextSampler @Inject constructor(
         return placeId
     }
 
-    private fun build(now: Long, placeId: Long?, prevPkg: String?) = ContextSnapshot(
-        ts = now,
-        hourOfWeek = HourOfWeek.of(now, zone),
-        isWeekend = HourOfWeek.isWeekend(now, zone),
-        placeId = placeId,
-        motion = motion.current(),
-        headphones = device.headphones(),
-        charging = device.charging(),
-        ringer = device.ringer(),
-        prevPkg = prevPkg,
-        modeId = null, // ModeDetector arrives in M5
-    )
+    private fun build(now: Long, placeId: Long?, prevPkg: String?): ContextSnapshot {
+        val how = HourOfWeek.of(now, zone)
+        val m = motion.current()
+        return ContextSnapshot(
+            ts = now,
+            hourOfWeek = how,
+            isWeekend = HourOfWeek.isWeekend(now, zone),
+            placeId = placeId,
+            motion = m,
+            headphones = device.headphones(),
+            charging = device.charging(),
+            ringer = device.ringer(),
+            prevPkg = prevPkg,
+            modeId = modes.match(how, placeId, m),
+        )
+    }
 
     private fun foreground() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 

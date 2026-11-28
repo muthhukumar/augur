@@ -4,9 +4,13 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 
-/** The prediction rungs. L3 (bandit) and L4 (logistic ranker) arrive in M5. */
-enum class Rung(val bit: Int) {
-    L0(1), L1(2), L2(4), L3(8), L4(16);
+/**
+ * The prediction rungs, each behind a flag that replay controls. L3 is a slot-4 policy (Thompson
+ * sampling), not a blended scorer. NB is the notification boost, flagged and replayed the same way.
+ */
+enum class Rung(val bit: Int, val title: String) {
+    L0(1, "Frequency and recency"), L1(2, "App sequences"), L2(4, "Time, place and motion"),
+    L3(8, "Exploration slot"), L4(16, "Learned ranker"), NB(32, "Notification boost");
 
     companion object {
         fun mask(rungs: Collection<Rung>): Int = rungs.fold(0) { m, r -> m or r.bit }
@@ -27,6 +31,8 @@ data class Ctx(
     val headphones: Boolean,
     val charging: Boolean,
     val prevPkg: String?,
+    /** Apps the notification boost lifts right now, with the sender's follow rate ([BoostTracker.boosted]). */
+    val boosted: Map<String, Double> = emptyMap(),
 )
 
 /**
@@ -67,9 +73,7 @@ object HourOfWeek {
         Instant.ofEpochMilli(ts).atZone(zone).dayOfWeek.let { it == DayOfWeek.SATURDAY || it == DayOfWeek.SUNDAY }
 }
 
-/**
- * The context bucket NOT_NOW and (in M5) the L3 bandit use: the 4-hour block of the day × place.
- */
+/** The context bucket NOT_NOW and the L3 bandit use: the 4-hour block of the day × place. */
 object ContextBucket {
     fun of(hourOfWeek: Int, placeId: Long?): String = "${(hourOfWeek % 24) / 4}:${placeId ?: "none"}"
 }

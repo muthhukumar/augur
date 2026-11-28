@@ -93,6 +93,7 @@ interface HomeActions {
     fun fixPermission(missing: MissingPermission)
     fun expandNotifications()
     fun openLogger()
+    fun openSettings()
 }
 
 /**
@@ -107,6 +108,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val card by vm.card.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
     val focusUntil by vm.focusUntil.collectAsStateWithLifecycle()
+    val mode by vm.mode.collectAsStateWithLifecycle()
     val overlay by vm.overlay.collectAsStateWithLifecycle()
     val refused by vm.bindRefused.collectAsStateWithLifecycle()
     val row by vm.row.collectAsStateWithLifecycle()
@@ -180,9 +182,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AnimatedVisibility(focusUntil != null, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+            // Mode chip: the confirmed mode, plus the focus glyph and end time during focus hours.
+            AnimatedVisibility(mode != null || focusUntil != null, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
                 Column {
-                    FocusChip(focusUntil.orEmpty()) { vm.show(Overlay.Context) }
+                    ModeChip(mode, focusUntil) { vm.show(Overlay.Context) }
                     Spacer(Modifier.height(AugurSpace.space2))
                 }
             }
@@ -204,6 +207,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         HomeCardView(c, onClick = {
                             when (c) {
                                 is HomeCard.Permission -> actions.fixPermission(c.missing)
+                                is HomeCard.ModeProposal -> vm.saveMode(c)
                                 else -> Unit
                             }
                         }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
@@ -239,6 +243,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             Overlay.Context -> ContextSheet(vm, onDismiss = vm::closeOverlays, onLogger = {
                 vm.closeOverlays()
                 actions.openLogger()
+            }, onSettings = {
+                vm.closeOverlays()
+                actions.openSettings()
             })
             Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
             is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
@@ -275,22 +282,52 @@ private fun HomeScrim() {
     )
 }
 
+/**
+ * The 32 dp mode chip (M0): the confirmed mode with its glyph, and during focus hours a divider,
+ * the focus glyph and the end time. With no mode it shows only "Focus until 13:00".
+ */
 @Composable
-private fun FocusChip(until: String, onClick: () -> Unit) {
+private fun ModeChip(mode: com.muthukumar.augur.core.data.Mode?, focusUntil: String?, onClick: () -> Unit) {
+    val text = Augur.colors.homeText
+    val label = listOfNotNull(mode?.let { "Mode ${it.name}" }, focusUntil?.let { "focus hours until $it" }).joinToString(", ")
     Box(Modifier.fillMaxWidth().padding(horizontal = AugurSize.gutter), contentAlignment = Alignment.CenterStart) {
         Row(
             Modifier
                 .height(AugurSize.modeChipHeight)
                 .homeGlass(RoundedCornerShape(AugurRadius.radiusFull))
                 .pressable(onClick = onClick)
-                .padding(horizontal = 12.dp)
-                .semantics { contentDescription = "Focus hours until $until. Opens the context sheet." },
+                .semantics { contentDescription = "$label. Opens the context sheet." },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Glyph(AugurGlyphs.focus, AugurSize.iconSm, Augur.colors.homeText)
-            Text("Focus until $until", style = homeTextStyle(Augur.type.caption))
+            Row(
+                Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (mode != null) {
+                    Glyph(modeGlyph(mode), AugurSize.iconSm, text)
+                    Text(mode.name, style = homeTextStyle(Augur.type.caption))
+                }
+                if (focusUntil != null) {
+                    if (mode != null) Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(14.dp).background(text.copy(alpha = 0.4f)))
+                    Glyph(AugurGlyphs.focus, AugurSize.iconSm, text)
+                    Text(if (mode != null) "until $focusUntil" else "Focus until $focusUntil", style = homeTextStyle(Augur.type.caption))
+                }
+            }
         }
+    }
+}
+
+/** M0's mode glyphs: building (office), car (commute), moon (night), home; a clock otherwise. */
+private fun modeGlyph(m: com.muthukumar.augur.core.data.Mode): androidx.compose.ui.graphics.vector.ImageVector {
+    val sig = com.muthukumar.augur.engine.Signature.parse(m.signature)
+    val name = m.name.lowercase()
+    return when {
+        sig?.motion == "VEHICLE" || "commute" in name -> AugurGlyphs.car
+        "office" in name || "work" in name -> AugurGlyphs.building
+        "home" in name -> AugurGlyphs.home
+        "night" in name || (sig != null && (sig.block >= 11 || sig.block <= 2)) -> AugurGlyphs.moon
+        else -> AugurGlyphs.clock
     }
 }
 
@@ -396,6 +433,7 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
         is HomeCard.Message -> CardContent(AugurGlyphs.alert, card.text, "Tap to dismiss.", Tone.PLAIN)
         is HomeCard.PlaceName -> CardContent(AugurGlyphs.pin, "Name this place? ${ordinal(card.visits)} visit", "", Tone.PLAIN)
         HomeCard.FirstRun -> CardContent(AugurGlyphs.sparkle, "Suggestions get better this week", "Started from 30 days of usage history. Swipe to dismiss.", Tone.PLAIN)
+        is HomeCard.ModeProposal -> CardContent(AugurGlyphs.clock, "Save this routine as a mode?", card.label, Tone.PLAIN)
     }
     val (well, glyph) = when (tone) {
         Tone.DANGER -> c.dangerSoft to c.danger
@@ -437,7 +475,7 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
                 )
                 .let { m ->
                     when (card) {
-                        is HomeCard.PlaceName, HomeCard.FirstRun -> m // acted on by its chips, or a swipe
+                        is HomeCard.PlaceName, HomeCard.FirstRun, is HomeCard.ModeProposal -> m // acted on by its chips or buttons, or a swipe
                         else -> m.pressable(pressedScale = 0.98f) { if (card is HomeCard.Message) onDismiss() else onClick() }
                     }
                 }
@@ -452,7 +490,7 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
                 Glyph(icon, AugurSize.iconMd, glyph)
             }
             Column(Modifier.weight(1f)) {
-                Text(title, style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.text, maxLines = if (card is HomeCard.ModeProposal) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (card is HomeCard.PlaceName) {
                     // Home / Office / Skip (asked once; a swipe is Skip).
                     Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -465,10 +503,20 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
                         NameChip("Skip", ghost = true, onClick = onDismiss)
                     }
                 } else {
-                    Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = if (card is HomeCard.ModeProposal) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (card is HomeCard.Permission) Glyph(AugurGlyphs.chevR, AugurSize.iconMd)
+            if (card is HomeCard.ModeProposal) {
+                // Save confirms the mode; Not now asks again next week.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    com.muthukumar.augur.core.design.CardButton("Save", primary = true) {
+                        haptics.correction()
+                        onClick()
+                    }
+                    com.muthukumar.augur.core.design.CardButton("Not now", primary = false, onClick = onDismiss)
+                }
+            }
         }
     }
 }
@@ -500,7 +548,7 @@ private data class CardContent(val icon: androidx.compose.ui.graphics.vector.Ima
 
 /** Long-press on empty home space: the context the layout was read in. */
 @Composable
-private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () -> Unit) {
+private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () -> Unit, onSettings: () -> Unit) {
     val c = Augur.colors
     val info by produceState<ContextInfo?>(null) { value = vm.contextInfo() }
     AugurSheet(onDismiss = onDismiss) {
@@ -511,7 +559,7 @@ private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () 
         KeyValue(AugurGlyphs.pin, "Place", i?.place ?: "…", i?.placeDetail.orEmpty())
         KeyValue(AugurGlyphs.clock, "Hour block", i?.hourBlock ?: "…", i?.hourDetail.orEmpty())
         KeyValue(AugurGlyphs.walk, "Motion", i?.motion ?: "…", i?.motionDetail.orEmpty())
-        KeyValue(AugurGlyphs.building, "Mode", "None", "No routines detected yet")
+        KeyValue(AugurGlyphs.building, "Mode", i?.mode ?: "…", i?.modeDetail.orEmpty())
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Glyph(AugurGlyphs.bars)
             Text("Rungs on", style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.width(84.dp))
@@ -523,6 +571,9 @@ private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () 
             }
         }
         Box(Modifier.padding(top = 12.dp, bottom = 4.dp).fillMaxWidth().height(1.dp).background(c.line))
+        SheetRow(AugurGlyphs.gear, "Settings", "Intelligence, places and modes", onClick = onSettings) {
+            Glyph(AugurGlyphs.chevR, 18.dp)
+        }
         SheetRow(AugurGlyphs.database, "Logger", "Ingestion status, gaps and today's launches", onClick = onLogger) {
             Glyph(AugurGlyphs.chevR, 18.dp)
         }

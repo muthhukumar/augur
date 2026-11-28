@@ -93,6 +93,7 @@ class EventIngestorTest {
         clock = Clock.fixed(Instant.ofEpochMilli(clockAt), zone),
         zone = zone,
         nonLaunch = { it == SYSTEM_UI },
+        modes = { _, _, _ -> null },
     )
 
     private fun ev(ts: Long, type: Int, pkg: String = "android") = RawUsageEvent(ts, pkg, null, type).also { log += it }

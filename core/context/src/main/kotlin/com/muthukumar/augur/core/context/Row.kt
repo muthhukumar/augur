@@ -66,6 +66,11 @@ data class LiveRow(
     val placeName: String?,
     val rungMask: Int,
     val shown: List<Pair<Int, Ranked>>,
+    /** The key L3 put in slot 4, if any, and the context bucket it was drawn for. */
+    val explored: String? = null,
+    val bucket: String = "",
+    /** The confirmed mode this context matches (its chip, dock and widget), if any. */
+    val mode: com.muthukumar.augur.core.data.Mode? = null,
 ) {
     val keys: List<String?> get() = slots.map { it?.key }
 }
@@ -165,10 +170,17 @@ class RowController @Inject constructor(
     private val sampler: ContextSampler,
     private val session: HomeSession,
     private val db: AugurDatabase,
+    private val boost: BoostSource,
+    private val bandit: BanditStore,
+    private val modes: ModeRepository,
     @AppScope private val scope: CoroutineScope,
-    clock: Clock,
+    private val clock: Clock,
 ) {
     private val computing = Mutex()
+
+    /** L3's open trial: the displayed row's slot-4 pick, resolved when home is left. */
+    private data class Trial(val key: String, val bucket: String, val shownAt: Long)
+    @Volatile private var trial: Trial? = null
     private val gate = RowGate(
         scope = scope,
         now = clock::millis,
@@ -183,7 +195,11 @@ class RowController @Inject constructor(
     fun latest(): LiveRow? = gate.latest
 
     /** Home went out of sight (`onStop`, which includes the screen turning off). */
-    fun onHidden() = gate.onHidden()
+    fun onHidden() {
+        trial?.let { t -> scope.launch { runCatching { bandit.resolve(t.key, t.bucket, t.shownAt) } } }
+        trial = null
+        gate.onHidden()
+    }
 
     /** Home is visible again. Call on the main thread from `onResume`, before the first frame. */
     fun onShown() {
@@ -215,6 +231,8 @@ class RowController @Inject constructor(
     }
 
     private fun logShown(r: LiveRow) {
+        // A refinement that replaces the row replaces its trial too: only the row you saw counts.
+        trial = r.explored?.let { Trial(it, r.bucket, clock.millis()) }
         scope.launch {
             val id = session.screenOnId() // waits briefly for ingestion, so the row is filed under this session
             val rows = r.shown.map { (rank, x) ->
@@ -234,11 +252,14 @@ class RowController @Inject constructor(
         val prev = screenOn?.let { log.lastLaunchPkg(it.id) }
         if (refine) withTimeoutOrNull(PLACE_WAIT_MS) { sampler.placeNow() }
         val snapshot = sampler.snapshot(prev)
-        val ctx = snapshot.toCtx()
+        val ctx = snapshot.toCtx().let { it.copy(boosted = runCatching { boost.boosted(it.ts) }.getOrDefault(emptyMap())) }
+        val mode = modes.mode(snapshot.modeId)
 
         val apps = catalog.apps.value.distinctBy { it.pkg }
         val byPkg = apps.associateBy { it.pkg }
-        val docked = db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
+        // Docked apps are one tap away, so they aren't candidates: the mode's own dock while it applies.
+        val docked = mode?.dockPkgs?.takeIf { it.isNotEmpty() }?.toSet()
+            ?: db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
         val shortcuts = shortcutCandidates()
         val cands = (apps.filter { it.pkg !in docked }.map { Cand(it.pkg) } + shortcuts.values.map { Cand(it.pkg, it.id) })
             .sortedBy { it.key }
@@ -268,6 +289,9 @@ class RowController @Inject constructor(
             placeName = ctx.placeId?.let { places[it] },
             rungMask = Rung.mask(flags.enabled),
             shown = row.shown,
+            explored = row.explored,
+            bucket = com.muthukumar.augur.engine.ContextBucket.of(ctx.hourOfWeek, ctx.placeId),
+            mode = mode,
         )
     }
 

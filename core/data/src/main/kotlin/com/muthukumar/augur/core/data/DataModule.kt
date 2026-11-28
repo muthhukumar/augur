@@ -8,6 +8,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
 import java.time.Clock
 import java.time.ZoneId
 import javax.inject.Singleton
@@ -31,5 +32,7 @@ object DataModule {
 
     @Provides fun clock(): Clock = Clock.systemUTC()
     @Provides fun zone(): ZoneId = ZoneId.systemDefault()
-    @Provides fun countUpdater(zone: ZoneId): CountUpdater = CountUpdater(zone)
+    @Provides fun learnDao(db: AugurDatabase): LearnDao = db.learnDao()
+    @Provides fun countUpdater(zone: ZoneId, settings: SettingsStore): CountUpdater =
+        CountUpdater(zone) { Tuning.of(settings.data.first()).halfLifeMs }
 }

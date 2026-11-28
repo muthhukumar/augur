@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.EventIngestor
 import com.muthukumar.augur.core.context.LivePrediction
 import com.muthukumar.augur.core.context.LiveRanking
-import com.muthukumar.augur.core.context.ReplayRunner
+import com.muthukumar.augur.core.context.WeeklyLearning
 import com.muthukumar.augur.core.data.DatabaseExporter
 import com.muthukumar.augur.core.data.EvalDao
 import com.muthukumar.augur.core.data.ReplayResult
@@ -46,6 +46,8 @@ data class EngineUi(
     val rungs: List<RungState> = emptyList(),
     val results: List<ReplayResult> = emptyList(),
     val live: LiveRanking? = null,
+    /** M5: notifications the listener has logged (all, conversations with a sender), and L3 trials. */
+    val notifications: String = "",
 )
 
 data class Permissions(val usageAccess: Boolean, val activityRecognition: Boolean, val preciseLocation: Boolean)
@@ -58,13 +60,15 @@ class DebugViewModel @Inject constructor(
     private val ingestor: EventIngestor,
     private val placeRepository: PlaceRepository,
     private val motion: MotionTracker,
-    private val replay: ReplayRunner,
+    private val weekly: WeeklyLearning,
     private val livePrediction: LivePrediction,
     private val exporter: DatabaseExporter,
     private val seeder: com.muthukumar.augur.core.context.ColdStartSeeder,
+    private val sampler: com.muthukumar.augur.core.context.ContextSampler,
+    private val learn: com.muthukumar.augur.core.data.LearnDao,
     evalDao: EvalDao,
-    log: LogDao,
-    placeDao: PlaceDao,
+    private val log: LogDao,
+    private val placeDao: PlaceDao,
     private val settings: SettingsStore,
     zone: ZoneId,
 ) : AndroidViewModel(app) {
@@ -88,18 +92,19 @@ class DebugViewModel @Inject constructor(
     private val zoneId = zone
 
     private val engineStatus = MutableStateFlow<String?>(null)
+    private val noteStats = MutableStateFlow("")
     private val live = MutableStateFlow<LiveRanking?>(null)
-    val engine: StateFlow<EngineUi> = combine(engineStatus, settings.data, evalDao.latestRun(), live) { status, s, rows, l ->
-        EngineUi(status, s.lastReplayTs, s.rungsList, rows, l)
+    val engine: StateFlow<EngineUi> = combine(engineStatus, settings.data, evalDao.latestRun(), live, noteStats) { status, s, rows, l, n ->
+        EngineUi(status, s.lastReplayTs, s.rungsList, rows, l, n)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, EngineUi())
 
     fun runReplay() {
         viewModelScope.launch {
-            engineStatus.value = "Running replay…"
+            engineStatus.value = "Running the weekly job (L4 training, replay, routines)…"
             val start = System.nanoTime()
-            engineStatus.value = runCatching { replay.run() }.fold(
-                { "Replay done in ${(System.nanoTime() - start) / 1_000_000} ms" },
-                { "Replay failed: ${it.message}" },
+            engineStatus.value = runCatching { weekly.run() }.fold(
+                { "Weekly job done in ${(System.nanoTime() - start) / 1_000_000} ms" },
+                { "Weekly job failed: ${it.message}" },
             )
             refreshLive()
         }
@@ -134,6 +139,33 @@ class DebugViewModel @Inject constructor(
 
     private suspend fun refreshLive() {
         live.value = runCatching { livePrediction.now() }.getOrNull()
+        val notes = log.allNotifications()
+        noteStats.value = "${notes.size} notifications logged, ${notes.count { it.isConversation && it.senderKey != null }} conversations with a sender; " +
+            "${learn.trialCount()} slot-4 trials"
+    }
+
+    /**
+     * Proposes a mode for the context right now (2-hour block × place × motion), so the mode card,
+     * the chip, its dock and widget, and Settings → Places and modes can be checked before 3 weeks
+     * of routine exist. The weekly detection drops it again unless it is saved.
+     */
+    fun proposeModeNow() {
+        viewModelScope.launch {
+            val snap = sampler.snapshot(prevPkg = null)
+            val sig = com.muthukumar.augur.engine.Signature(com.muthukumar.augur.engine.Signature.blockOf(snap.hourOfWeek), snap.placeId, snap.motion.name)
+            val existing = learn.modeBySignature(sig.encode())
+            engineStatus.value = if (existing != null) "A mode for ${sig.encode()} already exists" else {
+                val names = placeDao.allPlaces().associate { it.id to it.name }
+                val days = if (snap.isWeekend) com.muthukumar.augur.engine.DaysKind.WEEKENDS else com.muthukumar.augur.engine.DaysKind.WEEKDAYS
+                learn.insertMode(
+                    com.muthukumar.augur.core.data.Mode(
+                        0, com.muthukumar.augur.core.context.ModeDetectionJob.defaultName(sig, names), sig.encode(), days.name,
+                        emptyList(), null, false, System.currentTimeMillis(), null,
+                    ),
+                )
+                "Proposed a mode for ${sig.encode()}: the card shows on the next return home"
+            }
+        }
     }
 
     fun placeName(id: Long): String? = places.value.firstOrNull { it.id == id }?.name

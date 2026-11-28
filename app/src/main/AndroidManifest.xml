@@ -75,6 +75,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Settings (M5: Intelligence, places and modes), from home's context sheet. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Shares the decrypted database export through the share sheet (spec: Settings → Data). -->
         <provider
             android:name="androidx.core.content.FileProvider"

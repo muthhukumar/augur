@@ -246,3 +246,62 @@ data class ReplayResult(
     val windowStart: Long,
     val windowEnd: Long,
 )
+
+// ------------------------------------------------------------------ M5: L3, L4, modes
+
+/**
+ * One L3 trial: the candidate L3 put in slot 4 of a displayed row, its context bucket, and
+ * whether it was launched from slot 4 within 30 s ([reward]). Raw and append-only (not in the
+ * spec's table list, like [PlaceObservation]): `BanditArm` is rebuilt from it.
+ */
+@Entity(indices = [Index("ts")])
+data class BanditTrial(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    /** Candidate key (`pkg`, or `pkg/shortcutId`). */
+    val pkg: String,
+    val contextBucket: String,
+    val reward: Boolean,
+)
+
+/** L3's Beta parameters, derived from [BanditTrial]: prior Beta(1, 1) plus hits and misses. */
+@Entity(primaryKeys = ["pkg", "contextBucket"])
+data class BanditArm(
+    val pkg: String,
+    val contextBucket: String,
+    val alpha: Double,
+    val beta: Double,
+)
+
+/**
+ * One trained L4 model (spec: `LinearModel`). [weights] is `engine.LinearModel.encode()`.
+ * [replayTop4] is the latest replay's home top-4 with L4 on (null until a replay has scored it).
+ */
+@Entity(tableName = "LinearModel")
+data class LinearModelRow(
+    @PrimaryKey(autoGenerate = true) val version: Long = 0,
+    val weights: ByteArray,
+    val trainedTs: Long,
+    val replayTop4: Double?,
+    /** Training examples it learned from (positives + negatives, the 8 weeks before [trainedTs]). */
+    val examples: Int,
+)
+
+/**
+ * A detected routine (spec: `Mode`). [signature] is `engine.Signature.encode()` (2-hour block ×
+ * place × motion); [daysKind] is `engine.DaysKind` for its label. A proposal is unconfirmed until
+ * the user saves it. A confirmed mode can set its own dock ([dockPkgs], empty = the main dock) and
+ * default widget.
+ */
+@Entity(indices = [Index("signature", unique = true)])
+data class Mode(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val signature: String,
+    val daysKind: String,
+    val dockPkgs: List<String>,
+    val widgetId: Int?,
+    val confirmed: Boolean,
+    val proposedTs: Long,
+    val confirmedTs: Long?,
+)
