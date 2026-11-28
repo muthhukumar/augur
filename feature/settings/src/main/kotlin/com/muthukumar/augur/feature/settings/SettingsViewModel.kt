@@ -113,6 +113,7 @@ class SettingsViewModel @Inject constructor(
     private val retention: com.muthukumar.augur.core.context.LogRetention,
     private val eraser: com.muthukumar.augur.core.context.LearningEraser,
     private val permissionsReader: com.muthukumar.augur.core.context.Permissions,
+    private val dockStore: com.muthukumar.augur.core.context.DockStore,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
@@ -201,8 +202,8 @@ class SettingsViewModel @Inject constructor(
         name.trim().takeIf { it.isNotEmpty() }?.let { learn.updateMode(m.copy(name = it)) }
     }
 
-    /** Up to 5 apps, in order; empty = the main dock. */
-    fun setDock(m: Mode, pkgs: List<String>) = viewModelScope.launch { learn.updateMode(m.copy(dockPkgs = pkgs.take(5))) }
+    /** Up to 7 apps (the largest dock), in order; empty = the main dock. */
+    fun setDock(m: Mode, pkgs: List<String>) = viewModelScope.launch { learn.updateMode(m.copy(dockPkgs = pkgs.take(com.muthukumar.augur.core.data.HomeLayout.MAX_DOCK))) }
 
     fun setWidget(m: Mode, widgetId: Int?) = viewModelScope.launch { learn.updateMode(m.copy(widgetId = widgetId)) }
 
@@ -214,11 +215,28 @@ class SettingsViewModel @Inject constructor(
 
     // ---------------------------------------------------------------- Home
 
-    /** The main dock, 5 slots (a mode's own dock is set under Places and modes). */
-    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta()) { apps, meta ->
+    /** How home is laid out (also changed in edit mode on home). */
+    val layout: StateFlow<com.muthukumar.augur.core.data.HomeLayout> = settings.data.map { com.muthukumar.augur.core.data.HomeLayouts.of(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.HomeLayout.DEFAULT)
+
+    /** An ABAB experiment is scheduled or running: the row size can't change until it ends. */
+    val rowSizeLocked: StateFlow<Boolean> = settings.data.map { com.muthukumar.augur.core.context.rowSizeLockedAt(it, clock.millis()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setLayout(f: (com.muthukumar.augur.core.data.HomeLayout) -> com.muthukumar.augur.core.data.HomeLayout) = viewModelScope.launch {
+        settings.updateData { s ->
+            val old = com.muthukumar.augur.core.data.HomeLayouts.of(s)
+            var next = f(old)
+            if (next.rowSlots != old.rowSlots && com.muthukumar.augur.core.context.rowSizeLockedAt(s, clock.millis())) next = next.copy(rowSlots = old.rowSlots)
+            com.muthukumar.augur.core.data.HomeLayouts.write(s, next)
+        }
+    }
+
+    /** The main dock at the layout's size (a mode's own dock is set under Places and modes). */
+    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), layout) { apps, meta, l ->
         val byPkg = apps.associateBy { it.pkg }
-        List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { byPkg[it.pkg] } }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, List(DOCK_SLOTS) { null })
+        dockStore.slots(meta, l.dockSlots).map { p -> p?.let { byPkg[it] } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Puts [app] in [slot] (null empties it). An app already elsewhere in the dock moves. */
     fun setDockSlot(slot: Int, app: AppEntry?) = viewModelScope.launch {
@@ -230,23 +248,13 @@ class SettingsViewModel @Inject constructor(
 
     /** Swaps slot [from] with its neighbour [to]. */
     fun moveDock(from: Int, to: Int) = viewModelScope.launch {
-        if (to !in 0 until DOCK_SLOTS) return@launch
+        if (to !in dock.value.indices) return@launch
         val list = dock.value.map { it?.pkg }.toMutableList()
         list[from] = list[to].also { list[to] = list[from] }
         writeDock(list)
     }
 
-    private suspend fun writeDock(pkgs: List<String?>) {
-        val apps = catalog.apps.value.associateBy { it.pkg }
-        val meta = homeDao.appMetaList().associateBy { it.pkg }
-        for (m in meta.values) if (m.pinnedSlot != null && m.pkg !in pkgs) homeDao.upsertAppMeta(m.copy(pinnedSlot = null))
-        pkgs.forEachIndexed { slot, pkg ->
-            pkg ?: return@forEachIndexed
-            val a = apps[pkg]
-            val old = meta[pkg] ?: com.muthukumar.augur.core.data.AppMeta(pkg, a?.label ?: pkg, a?.installedTs ?: 0L, null, false, emptyList())
-            if (old.pinnedSlot != slot) homeDao.upsertAppMeta(old.copy(pinnedSlot = slot))
-        }
-    }
+    private suspend fun writeDock(pkgs: List<String?>) = dockStore.write(pkgs)
 
     /** Moves a widget one place up (-1) or down (+1) in the stack's order. */
     fun moveWidget(id: Int, by: Int) = viewModelScope.launch {
@@ -333,7 +341,6 @@ class SettingsViewModel @Inject constructor(
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
 
     companion object {
-        const val DOCK_SLOTS = 5
         /** The home stack's `AppWidgetHost` id (`:feature:home` WidgetHost.HOST_ID). */
         const val WIDGET_HOST_ID = 1024
     }

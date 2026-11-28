@@ -32,6 +32,9 @@ import com.muthukumar.augur.core.context.ModeRepository
 import com.muthukumar.augur.core.data.PlaceDao
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.WidgetSlot
+import com.muthukumar.augur.core.data.HomeLayout
+import com.muthukumar.augur.core.data.HomeLayouts
+import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.settings.AugurSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -95,7 +98,23 @@ sealed interface Overlay {
     data class Action(val entry: RowEntry) : Overlay
     /** "Pin to dock" with a full dock: tap the dock app to replace. */
     data class DockReplace(val app: AppEntry) : Overlay
+    /** Long-press on empty space: Edit home, Why this layout, Settings. */
+    data object HomeMenu : Overlay
 }
+
+/**
+ * Edit mode: a draft of the layout and of the main dock (all 7 slots, so shrinking the dock and
+ * growing it again loses nothing). Done saves both; Cancel and Back drop them.
+ */
+data class EditState(
+    val layout: HomeLayout,
+    val dock: List<String?>,
+    val selected: HomeZone? = null,
+    /** An ABAB experiment is scheduled or running: the row's size stays as it is. */
+    val rowLocked: Boolean = false,
+    /** A mode with its own dock applies now (its name): edit mode shows and edits the main dock. */
+    val modeDock: String? = null,
+)
 
 data class ContextInfo(
     val readAt: String,
@@ -128,9 +147,10 @@ class HomeViewModel @Inject constructor(
     private val scorecard: com.muthukumar.augur.core.context.Scorecard,
     private val modes: ModeRepository,
     private val learn: LearnDao,
+    private val dockStore: com.muthukumar.augur.core.context.DockStore,
     private val clock: Clock,
     private val zone: ZoneId,
-) : ViewModel() {
+) : ViewModel(), EditControls {
 
     val apps: StateFlow<List<AppEntry>> = catalog.apps
 
@@ -151,13 +171,32 @@ class HomeViewModel @Inject constructor(
     val mode: StateFlow<Mode?> = combine(rows.row, modes.modes) { r, all -> r?.mode?.let { m -> all.firstOrNull { it.id == m.id && it.confirmed } } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** The dock: a mode's own dock while it applies (its dock apps, in order), else the main dock. */
-    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), mode) { apps, meta, m ->
+    /** The saved layout. */
+    val savedLayout: StateFlow<HomeLayout> = settings.data.map(HomeLayouts::of).stateIn(viewModelScope, SharingStarted.Eagerly, HomeLayout.DEFAULT)
+
+    private val _edit = MutableStateFlow<EditState?>(null)
+    /** Non-null while home is in edit mode. */
+    val edit: StateFlow<EditState?> = _edit.asStateFlow()
+
+    /** What home draws: the draft while editing (live preview), else the saved layout. */
+    val layout: StateFlow<HomeLayout> = combine(savedLayout, _edit) { l, e -> e?.layout ?: l }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HomeLayout.DEFAULT)
+
+    /**
+     * The dock at the layout's size: the draft while editing; else a mode's own dock while it
+     * applies (its dock apps, in order); else the main dock.
+     */
+    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), mode, layout, _edit) { apps, meta, m, l, e ->
         val byPkg = apps.associateBy { it.pkg }
+        val n = l.dockSlots
         val own = m?.dockPkgs.orEmpty()
-        if (own.isNotEmpty()) List(DOCK_SLOTS) { slot -> own.getOrNull(slot)?.let { byPkg[it] } }
-        else List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { byPkg[it.pkg] } }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, List(DOCK_SLOTS) { null })
+        val pkgs = when {
+            e != null -> e.dock.take(n)
+            own.isNotEmpty() -> List(n) { own.getOrNull(it) }
+            else -> dockStore.slots(meta, n)
+        }
+        pkgs.map { p -> p?.let { byPkg[it] } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val widgets: StateFlow<List<StackWidget>> = combine(homeDao.widgets(), catalog.apps) { slots, apps ->
         slots.mapNotNull { it.toStack(apps) }
@@ -338,6 +377,11 @@ class HomeViewModel @Inject constructor(
 
     /** Pins the app (a shortcut's app) to the first free dock slot, or asks which dock app to replace. */
     fun pinToDock(e: RowEntry) {
+        if (dock.value.isEmpty()) {
+            _overlay.value = Overlay.None
+            transient.value = HomeCard.Message("The dock is off. Turn it on in Edit home.")
+            return
+        }
         val free = dock.value.indexOfFirst { it == null }
         if (free < 0) {
             _overlay.value = Overlay.DockReplace(e.app)
@@ -393,6 +437,74 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun modeWithDock(): Mode? = mode.value?.takeIf { it.dockPkgs.isNotEmpty() }
+
+    // ---------------------------------------------------------------- edit mode
+
+    fun startEdit() = viewModelScope.launch {
+        _overlay.value = Overlay.None
+        val s = settings.data.first()
+        val meta = homeDao.appMetaList()
+        _edit.value = EditState(
+            layout = HomeLayouts.of(s),
+            dock = dockStore.slots(meta, HomeLayout.MAX_DOCK),
+            rowLocked = com.muthukumar.augur.core.context.rowSizeLockedAt(s, clock.millis()),
+            modeDock = modeWithDock()?.name,
+        )
+    }
+
+    override fun editLayout(f: (HomeLayout) -> HomeLayout) {
+        _edit.value = _edit.value?.let { e ->
+            val next = f(e.layout).normalized()
+            e.copy(layout = if (e.rowLocked && next.rowSlots != e.layout.rowSlots) next.copy(rowSlots = e.layout.rowSlots) else next)
+        }
+    }
+
+    override fun select(z: HomeZone?) { _edit.value = _edit.value?.copy(selected = z) }
+
+    /** Dock slot [from] moved to [to] in the draft (the others shift). */
+    fun editDockMove(from: Int, to: Int) {
+        _edit.value = _edit.value?.let { e ->
+            val list = e.dock.toMutableList()
+            if (from !in list.indices || to !in list.indices) return
+            list.add(to, list.removeAt(from))
+            e.copy(dock = list)
+        }
+    }
+
+    /** Puts [app] in draft dock [slot] (null empties it); the same app elsewhere in the dock moves. */
+    fun editDockSlot(slot: Int, app: AppEntry?) {
+        _overlay.value = Overlay.None
+        _edit.value = _edit.value?.let { e ->
+            val list = e.dock.toMutableList()
+            if (app != null) list.replaceAll { if (it == app.pkg) null else it }
+            list[slot] = app?.pkg
+            e.copy(dock = list)
+        }
+    }
+
+    override fun cancelEdit() { _edit.value = null }
+
+    override fun saveEdit() { viewModelScope.launch {
+        val e = _edit.value ?: return@launch
+        settings.updateData { s ->
+            // The lock is checked again here: an experiment could have been started meanwhile.
+            val keep = com.muthukumar.augur.core.context.rowSizeLockedAt(s, clock.millis())
+            HomeLayouts.write(s, if (keep) e.layout.copy(rowSlots = HomeLayouts.of(s).rowSlots) else e.layout)
+        }
+        dockStore.write(e.dock)
+        _edit.value = null
+    } }
+
+    /** The Home button: leaves edit mode keeping what you changed, and closes everything else. */
+    fun homePressed() {
+        if (_edit.value != null) saveEdit()
+        closeOverlays()
+    }
+
+    /** An app dropped on dock [slot]: from the row it is a pin (a PIN feedback row), from search a plain dock change. */
+    fun drop(item: DragItem, slot: Int) {
+        if (item.entry != null) pinPredicted(item.app, slot) else pinToDock(item.app, slot)
+    }
 
     // ---------------------------------------------------------------- widgets
 
@@ -576,7 +688,6 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
-        const val DOCK_SLOTS = 5
         const val PIN_MS = 60 * 60 * 1000L
         const val MIN_WIDGET_DP = 72f
         const val MAX_WIDGET_DP = 220f

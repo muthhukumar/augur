@@ -53,6 +53,9 @@ import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AugurNotificationListener
 import com.muthukumar.augur.core.context.LogRetention
 import com.muthukumar.augur.core.context.Permissions
+import com.muthukumar.augur.core.data.HomeLayout
+import com.muthukumar.augur.core.data.IconSize
+import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.Augur
 import com.muthukumar.augur.core.design.AugurGlyphs
@@ -71,6 +74,7 @@ import com.muthukumar.augur.core.design.rememberAugurHaptics
 object SettingsLinks {
     const val EXTRA_OPEN = "augur.open"
     const val OPEN_WIDGET_PICKER = "widget_picker"
+    const val OPEN_EDIT_HOME = "edit_home"
 }
 
 // ---------------------------------------------------------------- Home
@@ -82,11 +86,61 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
     val apps by vm.apps.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = rememberAugurHaptics()
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val locked by vm.rowSizeLocked.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf<Int?>(null) }
+    fun openHome(what: String) = context.startActivity(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(SettingsLinks.EXTRA_OPEN, what),
+    )
     Frame("Home", onBack) {
-        Info("The dock shows on every home screen. A mode can swap in its own dock under Places and modes.")
-        Overline("Dock", Modifier.padding(top = AugurSpace.space2))
+        ActionRow(AugurGlyphs.pencil, "Edit home", "Move, hide and resize each part, with a live preview") { openHome(SettingsLinks.OPEN_EDIT_HOME) }
+
+        Overline("Layout", Modifier.padding(top = AugurSpace.space4))
         Group {
+            LayoutLine("Search bar") {
+                val opts = listOf(SearchPosition.TOP, SearchPosition.BOTTOM, SearchPosition.HIDDEN)
+                Segmented(listOf("Top", "Bottom", "Hidden"), opts.indexOf(layout.search), enabled = true, label = "Search bar") { i -> vm.setLayout { it.copy(search = opts[i]) } }
+            }
+            Divider()
+            LayoutLine("Widgets") {
+                Segmented(listOf("Show", "Hide"), if (layout.widgetsHidden) 1 else 0, enabled = true, label = "Widgets") { i -> vm.setLayout { it.copy(widgetsHidden = i == 1) } }
+            }
+            Divider()
+            LayoutLine("Icon size") {
+                Segmented(IconSize.entries.map { it.label }, layout.iconSize.ordinal, enabled = true, label = "Icon size") { i -> vm.setLayout { it.copy(iconSize = IconSize.entries[i]) } }
+            }
+        }
+
+        Overline("Prediction row", Modifier.padding(top = AugurSpace.space4))
+        Group {
+            Stepper(
+                "Slots", if (locked) "Fixed while the experiment runs, so its weeks compare" else if (layout.rowSlots == 0) "Off: no suggestions on home" else "Swipe the row for the next ${layout.rowSlots}",
+                if (layout.rowSlots == 0) "Off" else "${layout.rowSlots}", enabled = !locked,
+                onMinus = { vm.setLayout { it.copy(rowSlots = (it.rowSlots - 1).coerceAtLeast(0)) } },
+                onPlus = { vm.setLayout { it.copy(rowSlots = (it.rowSlots + 1).coerceAtMost(HomeLayout.MAX_ROW)) } },
+            )
+            Divider()
+            LayoutLine("Lines") {
+                Segmented(listOf("1", "2"), layout.rowLines - 1, enabled = layout.rowSlots >= 2, label = "Row lines") { i -> vm.setLayout { it.copy(rowLines = i + 1) } }
+            }
+            Divider()
+            SwitchLine("Labels", layout.rowLabels) { on -> vm.setLayout { it.copy(rowLabels = on) } }
+        }
+
+        Overline("Dock", Modifier.padding(top = AugurSpace.space4))
+        Info("The dock never changes on its own. A mode can swap in its own dock under Places and modes.")
+        Group {
+            Stepper(
+                "Slots", if (layout.dockSlots == 0) "Off" else "Apps one tap away", if (layout.dockSlots == 0) "Off" else "${layout.dockSlots}",
+                onMinus = { vm.setLayout { it.copy(dockSlots = (it.dockSlots - 1).coerceAtLeast(0)) } },
+                onPlus = { vm.setLayout { it.copy(dockSlots = (it.dockSlots + 1).coerceAtMost(HomeLayout.MAX_DOCK)) } },
+            )
+            Divider()
+            SwitchLine("Labels", layout.dockLabels) { on -> vm.setLayout { it.copy(dockLabels = on) } }
+        }
+        if (dock.isNotEmpty()) Group(Modifier.padding(top = AugurSpace.space2)) {
             dock.forEachIndexed { slot, app ->
                 if (slot > 0) Divider()
                 OrderedRow(
@@ -123,16 +177,7 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
                 )
             }
         }
-        ActionRow(AugurGlyphs.plus, "Add a widget", "Opens the widget picker on home") {
-            context.startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(SettingsLinks.EXTRA_OPEN, SettingsLinks.OPEN_WIDGET_PICKER),
-            )
-        }
-
-        Overline("Prediction row", Modifier.padding(top = AugurSpace.space4))
-        Info("4 slots, fixed. Swipe the row for ranks 5–8.")
+        ActionRow(AugurGlyphs.plus, "Add a widget", "Opens the widget picker on home") { openHome(SettingsLinks.OPEN_WIDGET_PICKER) }
     }
     picking?.let { slot ->
         AppPicker(
@@ -143,6 +188,27 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit) {
             onPick = { haptics.toggleOn(); vm.setDockSlot(slot, it); picking = null },
             onDismiss = { picking = null },
         )
+    }
+}
+
+@Composable
+private fun LayoutLine(label: String, control: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Augur.type.bodyStrong, color = Augur.colors.text, modifier = Modifier.weight(1f))
+        control()
+    }
+}
+
+@Composable
+private fun SwitchLine(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val haptics = rememberAugurHaptics()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pressedScale = 0.99f) { if (on) haptics.toggleOff() else haptics.toggleOn(); onChange(!on) }
+            .semantics { stateDescription = if (on) "On" else "Off" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = Augur.type.bodyStrong, color = Augur.colors.text, modifier = Modifier.weight(1f))
+        Toggle(on)
     }
 }
 

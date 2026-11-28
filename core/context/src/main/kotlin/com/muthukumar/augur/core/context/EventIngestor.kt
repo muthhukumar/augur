@@ -170,8 +170,9 @@ class EventIngestor @Inject constructor(
                 val snapshot = sessionContext(ts, stored, log)
                 val contextId = log.insertContext(snapshot)
                 val arm = stored.armAt(ts)
-                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, arm))
-                session = ScreenOn(id, ts, null, null, contextId, arm)
+                val rowSize = com.muthukumar.augur.core.data.HomeLayouts.of(stored).rowSlots
+                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, arm, rowSize))
+                session = ScreenOn(id, ts, null, null, contextId, arm, rowSize)
                 ctx = snapshot.copy(id = contextId)
                 open = true
                 lastResumed = null

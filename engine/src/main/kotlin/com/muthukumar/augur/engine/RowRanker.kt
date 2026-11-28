@@ -49,7 +49,7 @@ data class Row(
 }
 
 /**
- * Builds the 4-slot prediction row from a blended ranking (spec: `RowRanker`). Run on screen-on
+ * Builds the prediction row ([RowConfig.slots], 4 by default; 0–6 from the home layout) from a blended ranking (spec: `RowRanker`). Run on screen-on
  * and on return home only, never while the row is visible.
  */
 class RowRanker(private val config: RowConfig = RowConfig()) {
@@ -68,6 +68,8 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         followOn: Ranked? = null,
         explore: ((List<Ranked>) -> Ranked?)? = null,
     ): Row {
+        // A row of 0 or 1 slots has no slot to spare for exploration.
+        val explorer = explore?.takeIf { config.slots >= 2 }
         // 1. Filter.
         val eligible = ranked.filterNot { filters.removes(it.cand) }
         val byKey = eligible.associateBy { it.cand.key }
@@ -76,12 +78,12 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         val placed = HashSet<String>()
 
         // 2. Follow-on takes slot 1.
-        if (followOn != null && followOn.p >= config.followOnP) {
+        if (config.slots > 0 && followOn != null && followOn.p >= config.followOnP) {
             byKey[followOn.cand.key]?.let { slots[0] = it; placed += it.cand.key }
         }
 
         // 4. Stickiness: an app still in the top 8 (and still confident) is reserved for its old slot.
-        val chosen = if (explore == null) config.slots else config.slots - 1 // slots ranked by blend
+        val chosen = if (explorer == null) config.slots else config.slots - 1 // slots ranked by blend
         val reserved = HashMap<Int, Ranked>()
         previous.forEachIndexed { i, key ->
             if (i >= chosen || key == null || key in placed || key !in topKeys) return@forEachIndexed
@@ -105,9 +107,9 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
 
         // 5. Exploration: L3 fills slot 4 from ranks 4–12.
         var explored: String? = null
-        if (explore != null && slots[config.slots - 1] == null) {
-            val pool = eligible.withIndex().filter { (it.index + 1) in Thompson.POOL && it.value.cand.key !in placed }.map { it.value }
-            explore(pool)?.let { pick ->
+        if (explorer != null && slots[config.slots - 1] == null) {
+            val pool = eligible.withIndex().filter { (it.index + 1) in Thompson.pool(config.slots) && it.value.cand.key !in placed }.map { it.value }
+            explorer(pool)?.let { pick ->
                 slots[config.slots - 1] = pick.copy(reason = Reason.Explore(pick.reason))
                 placed += pick.cand.key
                 explored = pick.cand.key

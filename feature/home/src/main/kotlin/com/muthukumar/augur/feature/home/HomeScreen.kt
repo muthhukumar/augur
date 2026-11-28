@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -56,6 +60,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -75,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.data.LaunchSource
+import com.muthukumar.augur.core.data.HomeZone
+import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.Augur
 import com.muthukumar.augur.core.design.AugurGlyphs
@@ -122,10 +130,23 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val refused by vm.bindRefused.collectAsStateWithLifecycle()
     val row by vm.row.collectAsStateWithLifecycle()
     val visit by vm.visit.collectAsStateWithLifecycle()
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val edit by vm.edit.collectAsStateWithLifecycle()
+    val editing = edit != null
     val haptics = rememberAugurHaptics()
     val launchOptions = rememberLaunchOptions()
     val scope = rememberCoroutineScope()
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
+    val drag = remember { DockDrag() }
+    drag.onDrop = {
+        drag.end()?.let { (item, slot) ->
+            if (slot != null) {
+                haptics.correction()
+                vm.drop(item, slot)
+            }
+            if (item.fromSearch) vm.closeOverlays()
+        }
+    }
     val rowActions = remember(vm, launchOptions) {
         object : RowActions {
             override suspend fun appIcon(app: AppEntry, px: Int) = vm.icon(app, px)
@@ -137,6 +158,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 }
             }
             override fun menu(e: com.muthukumar.augur.core.context.RowEntry) = vm.show(Overlay.Action(e))
+            override fun drop() = drag.onDrop()
         }
     }
 
@@ -147,10 +169,13 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             vm.tick()
         }
     }
+    androidx.activity.compose.BackHandler(enabled = editing) { vm.cancelEdit() }
 
+    CompositionLocalProvider(LocalDockDrag provides drag) {
     // The first touch anywhere freezes the row until home is left (no refinement after it).
+    var root by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     Box(
-        Modifier.fillMaxSize().pointerInput(Unit) {
+        Modifier.fillMaxSize().onGloballyPositioned { root = it }.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).type ==
@@ -161,10 +186,16 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
         },
     ) {
         HomeScrim()
+        // Search at the top of the screen (layout option); the bottom stack is unchanged by it.
+        // In edit mode the panel covers it; its position is in the panel.
+        if (layout.search == SearchPosition.TOP && !editing) {
+            SearchPill(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = AugurSpace.space2)) { vm.show(Overlay.Search) }
+        }
         Column(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(editing) {
+                    if (editing) return@pointerInput
                     var total = 0f
                     detectVerticalDragGestures(
                         onDragStart = { total = 0f },
@@ -180,11 +211,15 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         },
                     )
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures(onLongPress = {
-                        haptics.longPress()
-                        vm.show(Overlay.Context)
-                    })
+                .pointerInput(editing) {
+                    detectTapGestures(
+                        onTap = { if (editing) vm.select(null) },
+                        onLongPress = {
+                            if (editing) return@detectTapGestures
+                            haptics.longPress()
+                            vm.show(Overlay.HomeMenu)
+                        },
+                    )
                 }
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = AugurSpace.space4),
@@ -192,64 +227,96 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Mode chip: the confirmed mode, plus the focus glyph and end time during focus hours.
-            AnimatedVisibility(mode != null || focusUntil != null, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+            AnimatedVisibility(!editing && (mode != null || focusUntil != null), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
                 Column {
                     ModeChip(mode, focusUntil) { vm.show(Overlay.Context) }
                     Spacer(Modifier.height(AugurSpace.space2))
                 }
             }
-            Box(Modifier.semantics { traversalIndex = 0f }) {
-                WidgetStack(vm, widgets, now, visit, best = vm::bestWidget, onAdd = { vm.show(Overlay.WidgetPicker) })
-            }
-            Spacer(Modifier.height(AugurSpace.space2))
-            // Cards enter only on return home (the card flow changes then), never while visible.
-            val cardIn = AugurTransitions.cardEnter()
-            val cardOut = AugurTransitions.fadeExit()
-            AnimatedContent(
-                targetState = card,
-                transitionSpec = { cardIn togetherWith cardOut },
-                contentKey = { it?.let { c -> c::class to (c as? HomeCard.Permission)?.missing } },
-                label = "card",
-            ) { c ->
-                if (c != null) {
-                    Column {
-                        HomeCardView(c, onClick = {
-                            when (c) {
-                                is HomeCard.Permission -> actions.fixPermission(c.missing)
-                                is HomeCard.ModeProposal -> vm.saveMode(c)
-                                is HomeCard.Score -> actions.openScorecard()
-                                else -> Unit
-                            }
-                        }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
-                        Spacer(Modifier.height(AugurSpace.space3))
+            // Edit mode also frames the zones that are on screen but empty (cards); a top search bar stays at the top.
+            val zones = if (editing) layout.order.filter { !layout.isHidden(it) && !(it == HomeZone.SEARCH && layout.search == SearchPosition.TOP) } else layout.visible
+            val reorder = rememberZoneReorder(vm, zones)
+            zones.forEachIndexed { index, zone ->
+              // Keyed by zone: a reorder moves the zone's composition (and its drag) with it.
+              androidx.compose.runtime.key(zone) {
+                val gap = if (editing) EDIT_GAP else if (index == 0) 0.dp else ZONE_GAP
+                val content: @Composable () -> Unit = {
+                    when (zone) {
+                        HomeZone.WIDGETS -> Box(Modifier.semantics { traversalIndex = 0f }) {
+                            WidgetStack(vm, widgets, now, visit, best = vm::bestWidget, onAdd = { vm.show(Overlay.WidgetPicker) })
+                        }
+                        HomeZone.CARD -> if (editing) EditCardPlaceholder() else CardZone(vm, actions, card)
+                        HomeZone.ROW -> PredictionRow(row, visit, rowActions, layout, Modifier.semantics { traversalIndex = 1f })
+                        HomeZone.DOCK -> Dock(
+                            dock = dock,
+                            vm = vm,
+                            layout = layout,
+                            editing = edit?.selected == HomeZone.DOCK,
+                            modifier = Modifier.semantics { traversalIndex = 2f },
+                            onLaunch = { app, slot, bounds ->
+                                scope.launch {
+                                    if (!vm.launch(app, LaunchSource.DOCK, slot, launchOptions.rect(bounds), launchOptions.bundle(bounds))) haptics.reject()
+                                }
+                            },
+                        )
+                        HomeZone.SEARCH -> SearchPill(Modifier.semantics { traversalIndex = 3f }) { if (!editing) vm.show(Overlay.Search) }
                     }
                 }
+                if (editing) {
+                    EditFrame(
+                        zone = zone,
+                        selected = edit?.selected == zone,
+                        // The dock's icons take touches while it is selected (drag to reorder).
+                        passThrough = zone == HomeZone.DOCK && edit?.selected == HomeZone.DOCK,
+                        reorder = reorder,
+                        modifier = Modifier.padding(top = gap),
+                        onSelect = { haptics.detent(); vm.select(zone) },
+                        content = content,
+                    )
+                } else if (zone == HomeZone.CARD) {
+                    if (card != null) Box(Modifier.padding(top = gap)) { content() }
+                } else {
+                    Box(Modifier.padding(top = gap)) { content() }
+                }
+              }
             }
-            PredictionRow(row, visit, rowActions, Modifier.semantics { traversalIndex = 1f })
-            Spacer(Modifier.height(AugurSpace.space4))
-            Dock(
-                dock = dock,
-                vm = vm,
-                modifier = Modifier.semantics { traversalIndex = 2f },
-                onLaunch = { app, slot, bounds ->
-                    scope.launch {
-                        if (!vm.launch(app, LaunchSource.DOCK, slot, launchOptions.rect(bounds), launchOptions.bundle(bounds))) haptics.reject()
-                    }
-                },
-            )
-            Spacer(Modifier.height(AugurSpace.space2))
-            SearchPill(Modifier.semantics { traversalIndex = 3f }) { vm.show(Overlay.Search) }
         }
+
+        if (editing) EditPanel(vm, edit!!, layout, Modifier.align(Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) })
 
         AnimatedVisibility(
             visible = overlay == Overlay.Search,
             enter = AugurTransitions.screenEnter(),
             exit = AugurTransitions.screenExit(),
         ) {
-            SearchScreen(vm, apps, launchOptions, onClose = vm::closeOverlays)
+            // While an app is dragged out of search, search fades away but stays composed (the drag lives in it).
+            val hidden = drag.item?.fromSearch == true
+            Box(Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f }) {
+                SearchScreen(vm, apps, launchOptions, onClose = vm::closeOverlays)
+            }
+        }
+
+        // The dragged app follows the finger; the dock slot under it lights up.
+        drag.item?.let { item ->
+            val r = root
+            val p = r?.windowToLocal(drag.pointer) ?: drag.pointer
+            val half = with(LocalDensity.current) { (DRAG_ICON / 2).toPx() }
+            Box(
+                Modifier
+                    .offset { IntOffset((p.x - half).roundToInt(), (p.y - half * 2.4f).roundToInt()) }
+                    .graphicsLayer { scaleX = 1.1f; scaleY = 1.1f; shadowElevation = 12f; shape = CircleShape; clip = false },
+            ) {
+                AppIcon(item.app.key, DRAG_ICON, null) { vm.icon(item.app, it) }
+            }
         }
 
         when (val o = overlay) {
+            Overlay.HomeMenu -> HomeMenu(
+                onEdit = { haptics.correction(); vm.startEdit() },
+                onWhy = { vm.show(Overlay.Context) },
+                onSettings = { vm.closeOverlays(); actions.openSettings() },
+                onDismiss = vm::closeOverlays,
+            )
             Overlay.Context -> ContextSheet(vm, onDismiss = vm::closeOverlays, onLogger = {
                 vm.closeOverlays()
                 actions.openLogger()
@@ -261,12 +328,13 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 actions.openScorecard()
             })
             Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
-            is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
+            is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { if (editing) vm.editDockSlot(o.slot, it) else vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
             is Overlay.Action -> ActionSheet(
                 e = o.entry,
                 placeName = vm.placeNow().second,
                 placeKnown = vm.placeNow().first,
                 dockFull = dock.none { it == null },
+                rowSize = layout.rowSlots,
                 actions = rowActions,
                 onNotNow = { vm.notNow(o.entry) },
                 onNeverHere = { vm.neverHere(o.entry) },
@@ -277,6 +345,44 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             is Overlay.DockReplace -> DockReplaceSheet(o.app, dock, rowActions, onPick = { slot -> vm.pinPredicted(o.app, slot) }, onDismiss = vm::closeOverlays)
             else -> Unit
         }
+    }
+    }
+}
+
+private val ZONE_GAP = 12.dp
+private val DRAG_ICON = 56.dp
+
+/** The one card (cards enter only on return home: the card flow changes then, never while visible). */
+@Composable
+private fun CardZone(vm: HomeViewModel, actions: HomeActions, card: HomeCard?) {
+    val cardIn = AugurTransitions.cardEnter()
+    val cardOut = AugurTransitions.fadeExit()
+    AnimatedContent(
+        targetState = card,
+        transitionSpec = { cardIn togetherWith cardOut },
+        contentKey = { it?.let { c -> c::class to (c as? HomeCard.Permission)?.missing } },
+        label = "card",
+    ) { c ->
+        if (c != null) {
+            HomeCardView(c, onClick = {
+                when (c) {
+                    is HomeCard.Permission -> actions.fixPermission(c.missing)
+                    is HomeCard.ModeProposal -> vm.saveMode(c)
+                    is HomeCard.Score -> actions.openScorecard()
+                    else -> Unit
+                }
+            }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
+        }
+    }
+}
+
+/** Long-press on empty space: edit the layout, see why it looks like this, or open Settings. */
+@Composable
+private fun HomeMenu(onEdit: () -> Unit, onWhy: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+    AugurSheet(onDismiss = onDismiss) {
+        SheetRow(AugurGlyphs.pencil, "Edit home", "Move, resize and hide the row, dock, widgets and search", onClick = onEdit)
+        SheetRow(AugurGlyphs.info, "Why this layout", "The context the row was ranked in", onClick = onWhy) { Glyph(AugurGlyphs.chevR, 18.dp) }
+        SheetRow(AugurGlyphs.gear, "Settings", onClick = onSettings) { Glyph(AugurGlyphs.chevR, 18.dp) }
     }
 }
 
@@ -344,43 +450,121 @@ private fun modeGlyph(m: com.muthukumar.augur.core.data.Mode): androidx.compose.
     }
 }
 
+/**
+ * The dock: 0–7 slots, optional labels, S/M/L icons. Long-press → Remove / Replace; an app dragged
+ * from the row or search drops onto a slot. In edit mode with the dock selected ([editing]), drag
+ * an icon sideways to reorder (the draft, saved with Done).
+ */
 @Composable
-private fun Dock(dock: List<AppEntry?>, vm: HomeViewModel, modifier: Modifier, onLaunch: (AppEntry, Int, androidx.compose.ui.geometry.Rect?) -> Unit) {
+private fun Dock(
+    dock: List<AppEntry?>,
+    vm: HomeViewModel,
+    layout: com.muthukumar.augur.core.data.HomeLayout,
+    editing: Boolean,
+    modifier: Modifier,
+    onLaunch: (AppEntry, Int, androidx.compose.ui.geometry.Rect?) -> Unit,
+) {
     val haptics = rememberAugurHaptics()
-    Row(modifier.padding(horizontal = AugurSize.gutter).fillMaxWidth().height(AugurSize.dockHeight)) {
-        dock.forEachIndexed { slot, app ->
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (app == null) {
-                    EmptyDockSlot(slot) { vm.show(Overlay.DockPicker(slot)) }
-                } else {
-                    var menu by remember { mutableStateOf(false) }
-                    val bounds = rememberBounds()
-                    AppIcon(
-                        key = app.key,
-                        size = AugurSize.dockIcon,
-                        contentDescription = "${app.label}, dock",
-                        modifier = Modifier
-                            .trackBounds(bounds)
-                            .pressable(onLongClick = {
-                                haptics.longPress()
-                                menu = true
-                            }) { onLaunch(app, slot, bounds.value) },
-                    ) { vm.icon(app, it) }
-                    DropdownMenu(
-                        expanded = menu,
-                        onDismissRequest = { menu = false },
-                        containerColor = Augur.colors.overlay,
-                        shape = RoundedCornerShape(AugurRadius.radiusMd),
-                    ) {
-                        Text(app.label, style = Augur.type.caption, color = Augur.colors.textTertiary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                        MenuItem(AugurGlyphs.pinOff, "Unpin") {
-                            menu = false
-                            haptics.correction()
-                            vm.unpin(app)
+    val drag = LocalDockDrag.current
+    val hover = drag?.hover()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.padding(horizontal = AugurSize.gutter).fillMaxWidth()) {
+        val cell = maxWidth / dock.size.coerceAtLeast(1)
+        val icon = minOf(homeIcon(layout.iconSize), cell - 8.dp)
+        val height = maxOf(AugurSize.dockHeight, icon + 16.dp) + if (layout.dockLabels) 18.dp else 0.dp
+        val cellPx = with(density) { cell.toPx() }
+        var dragging by remember { mutableStateOf<Int?>(null) }
+        var dx by remember { mutableStateOf(0f) }
+        Row(Modifier.fillMaxWidth().height(height)) {
+            dock.forEachIndexed { slot, app ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .dockTarget(drag, slot)
+                        .zIndex(if (dragging == slot) 1f else 0f)
+                        .graphicsLayer { translationX = if (dragging == slot) dx else 0f },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val lit = hover == slot
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier
+                                .size(icon + 8.dp)
+                                .clip(CircleShape)
+                                .background(if (lit) Augur.colors.homeText.copy(alpha = 0.22f) else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (app == null) {
+                                EmptyDockSlot(slot, icon) { vm.show(Overlay.DockPicker(slot)) }
+                            } else if (editing) {
+                                // Edit mode: drag sideways to reorder; each slot passed is one detent.
+                                AppIcon(
+                                    key = app.key,
+                                    size = icon,
+                                    contentDescription = "${app.label}, dock slot ${slot + 1}. Drag to reorder.",
+                                    modifier = Modifier.pointerInput(slot, dock.size) {
+                                        detectDragGestures(
+                                            onDragStart = { dragging = slot; dx = 0f; haptics.longPress() },
+                                            onDrag = { change, d ->
+                                                change.consume()
+                                                dx += d.x
+                                                val from = dragging ?: return@detectDragGestures
+                                                val to = (from + (dx / cellPx).roundToInt()).coerceIn(0, dock.lastIndex)
+                                                if (to != from) {
+                                                    vm.editDockMove(from, to)
+                                                    dx -= (to - from) * cellPx
+                                                    dragging = to
+                                                    haptics.detent()
+                                                }
+                                            },
+                                            onDragEnd = { dragging = null; dx = 0f },
+                                            onDragCancel = { dragging = null; dx = 0f },
+                                        )
+                                    },
+                                ) { vm.icon(app, it) }
+                            } else {
+                                var menu by remember { mutableStateOf(false) }
+                                val bounds = rememberBounds()
+                                AppIcon(
+                                    key = app.key,
+                                    size = icon,
+                                    contentDescription = "${app.label}, dock",
+                                    modifier = Modifier
+                                        .trackBounds(bounds)
+                                        .pressable(onLongClick = {
+                                            haptics.longPress()
+                                            menu = true
+                                        }) { onLaunch(app, slot, bounds.value) },
+                                ) { vm.icon(app, it) }
+                                DropdownMenu(
+                                    expanded = menu,
+                                    onDismissRequest = { menu = false },
+                                    containerColor = Augur.colors.overlay,
+                                    shape = RoundedCornerShape(AugurRadius.radiusMd),
+                                ) {
+                                    Text(app.label, style = Augur.type.caption, color = Augur.colors.textTertiary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                                    MenuItem(AugurGlyphs.x, "Remove") {
+                                        menu = false
+                                        haptics.correction()
+                                        vm.unpin(app)
+                                    }
+                                    MenuItem(AugurGlyphs.dock, "Replace") {
+                                        menu = false
+                                        vm.show(Overlay.DockPicker(slot))
+                                    }
+                                }
+                            }
                         }
-                        MenuItem(AugurGlyphs.dock, "Replace") {
-                            menu = false
-                            vm.show(Overlay.DockPicker(slot))
+                        if (layout.dockLabels) {
+                            Text(
+                                app?.label.orEmpty(),
+                                style = homeTextStyle(Augur.type.caption),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(cell).padding(horizontal = 2.dp),
+                            )
                         }
                     }
                 }
@@ -390,11 +574,11 @@ private fun Dock(dock: List<AppEntry?>, vm: HomeViewModel, modifier: Modifier, o
 }
 
 @Composable
-private fun EmptyDockSlot(slot: Int, onClick: () -> Unit) {
+private fun EmptyDockSlot(slot: Int, iconSize: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val c = Augur.colors
     Box(
         Modifier
-            .size(AugurSize.dockIcon)
+            .size(iconSize)
             .drawBehind {
                 drawRoundRect(
                     color = c.homeText.copy(alpha = 0.35f),

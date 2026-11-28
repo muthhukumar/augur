@@ -30,6 +30,13 @@ fun AugurSettings.ababSchedule(): AbabSchedule? {
 /** The arm a screen session starting at [ts] is stamped with (spec: "Each `ScreenOn` is stamped with its arm"). */
 fun AugurSettings.armAt(ts: Long): ExperimentArm? = ababSchedule()?.arm(ts)?.let { ExperimentArm.valueOf(it.name) }
 
+/**
+ * The row size is frozen from Start until the 4 weeks end or the experiment stops: A and B weeks
+ * must show the same N, or their top-N hit rates don't compare.
+ */
+fun AugurSettings.rowSizeLocked(now: Long): Boolean =
+    ababSchedule()?.state(now).let { it == AbabSchedule.State.SCHEDULED || it == AbabSchedule.State.RUNNING }
+
 /** Settings → Experiment: Start (from the next Monday 00:00) and Stop (results so far are kept). */
 class ExperimentControl @Inject constructor(private val settings: SettingsStore, private val clock: Clock, private val zone: ZoneId) {
     suspend fun start() {
@@ -116,3 +123,6 @@ class Scorecard @Inject constructor(private val source: MetricsSource, private v
         fun inTen(rate: Double): Int = kotlin.math.round(rate * 10).toInt()
     }
 }
+
+/** [rowSizeLocked] for callers outside this package's extension imports. */
+fun rowSizeLockedAt(s: AugurSettings, now: Long): Boolean = s.rowSizeLocked(now)
