@@ -26,6 +26,7 @@ import com.muthukumar.augur.feature.home.HomeViewModel
 import com.muthukumar.augur.feature.home.MissingPermission
 import com.muthukumar.augur.feature.onboarding.OnboardingFlow
 import com.muthukumar.augur.feature.onboarding.OnboardingViewModel
+import com.muthukumar.augur.feature.settings.SettingsLinks
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -63,6 +64,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit // Home is the bottom of the stack.
         })
+        openRequested(intent)
         val onboarded = settings.data.map { it.onboarded }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         setContent {
             AugurTheme {
@@ -102,7 +104,16 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (openRequested(intent)) return
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) vm.closeOverlays()
+    }
+
+    /** Settings → Home → "Add a widget" comes back here with the picker open. */
+    private fun openRequested(intent: Intent): Boolean {
+        if (intent.getStringExtra(SettingsLinks.EXTRA_OPEN) != SettingsLinks.OPEN_WIDGET_PICKER) return false
+        intent.removeExtra(SettingsLinks.EXTRA_OPEN)
+        vm.show(com.muthukumar.augur.feature.home.Overlay.WidgetPicker)
+        return true
     }
 
     // ---------------------------------------------------------------- HomeActions

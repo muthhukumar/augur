@@ -60,7 +60,6 @@ fun DebugScreen(
     label: (String) -> String,
     placeName: (Long) -> String?,
     onRunReplay: () -> Unit,
-    onExport: () -> Unit,
     onSeed: () -> Unit,
     onProposeMode: () -> Unit,
     onGrantUsage: () -> Unit,
@@ -106,7 +105,7 @@ fun DebugScreen(
         }
 
         item { Overline("Engine") }
-        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport, onSeed, onProposeMode) }
+        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onSeed, onProposeMode) }
 
         if (gaps.isNotEmpty()) {
             item {
@@ -200,7 +199,6 @@ private fun EnginePanel(
     placeName: (Long) -> String?,
     zone: ZoneId,
     onRunReplay: () -> Unit,
-    onExport: () -> Unit,
     onSeed: () -> Unit,
     onProposeMode: () -> Unit,
 ) {
@@ -217,10 +215,7 @@ private fun EnginePanel(
                 }
             }
             e.status?.let { KeyValue("Status", it) }
-            Row(Modifier.fillMaxWidth()) {
-                ActionText("Run weekly job now", onRunReplay, Modifier.weight(1f))
-                ActionText("Export database", onExport, Modifier.weight(1f))
-            }
+            ActionText("Run weekly job now (export is in Settings → Data)", onRunReplay)
             ActionText("Seed from usage stats (first-run state)", onSeed)
             ActionText("Propose a mode for this context (mode card)", onProposeMode)
             if (e.notifications.isNotEmpty()) Text(e.notifications, style = t.footnote, color = c.textSecondary)

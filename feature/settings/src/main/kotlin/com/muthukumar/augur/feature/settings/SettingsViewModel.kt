@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import com.muthukumar.augur.core.context.ababSchedule
@@ -75,6 +76,23 @@ data class ModeRow(val mode: Mode, val label: String)
 
 data class WidgetChoice(val id: Int, val label: String)
 
+/** One weekday's focus window in Settings → Focus (day 0 = Monday). */
+data class FocusDayRow(val day: Int, val enabled: Boolean, val startMin: Int, val endMin: Int) {
+    val window: String get() = if (!enabled) "Off" else "%02d:%02d–%02d:%02d".format(startMin / 60, startMin % 60, endMin / 60, endMin % 60)
+
+    companion object {
+        val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        /** Spec default: weekdays 09:00–13:00. */
+        fun defaults() = (0..6).map { FocusDayRow(it, it <= 4, 9 * 60, 13 * 60) }
+    }
+}
+
+/** Settings → Data's header line and the retention choice. */
+data class DataState(val summary: String, val retentionDays: Int, val busy: String? = null)
+
+/** Settings → Permissions: one row per permission. */
+data class PermissionRow(val key: String, val title: String, val granted: Boolean, val disables: String, val required: Boolean)
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -90,6 +108,11 @@ class SettingsViewModel @Inject constructor(
     private val metrics: com.muthukumar.augur.core.context.MetricsSource,
     private val scorecard: com.muthukumar.augur.core.context.Scorecard,
     private val log: com.muthukumar.augur.core.data.LogDao,
+    private val maintenance: com.muthukumar.augur.core.data.MaintenanceDao,
+    private val exporter: com.muthukumar.augur.core.data.DatabaseExporter,
+    private val retention: com.muthukumar.augur.core.context.LogRetention,
+    private val eraser: com.muthukumar.augur.core.context.LearningEraser,
+    private val permissionsReader: com.muthukumar.augur.core.context.Permissions,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
@@ -189,8 +212,147 @@ class SettingsViewModel @Inject constructor(
         settings.updateData { if (m.signature in it.modeDeclinedList) it else it.toBuilder().addModeDeclined(m.signature).build() }
     }
 
+    // ---------------------------------------------------------------- Home
+
+    /** The main dock, 5 slots (a mode's own dock is set under Places and modes). */
+    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta()) { apps, meta ->
+        val byPkg = apps.associateBy { it.pkg }
+        List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { byPkg[it.pkg] } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, List(DOCK_SLOTS) { null })
+
+    /** Puts [app] in [slot] (null empties it). An app already elsewhere in the dock moves. */
+    fun setDockSlot(slot: Int, app: AppEntry?) = viewModelScope.launch {
+        val list = dock.value.map { it?.pkg }.toMutableList()
+        if (app != null) list.replaceAll { if (it == app.pkg) null else it }
+        list[slot] = app?.pkg
+        writeDock(list)
+    }
+
+    /** Swaps slot [from] with its neighbour [to]. */
+    fun moveDock(from: Int, to: Int) = viewModelScope.launch {
+        if (to !in 0 until DOCK_SLOTS) return@launch
+        val list = dock.value.map { it?.pkg }.toMutableList()
+        list[from] = list[to].also { list[to] = list[from] }
+        writeDock(list)
+    }
+
+    private suspend fun writeDock(pkgs: List<String?>) {
+        val apps = catalog.apps.value.associateBy { it.pkg }
+        val meta = homeDao.appMetaList().associateBy { it.pkg }
+        for (m in meta.values) if (m.pinnedSlot != null && m.pkg !in pkgs) homeDao.upsertAppMeta(m.copy(pinnedSlot = null))
+        pkgs.forEachIndexed { slot, pkg ->
+            pkg ?: return@forEachIndexed
+            val a = apps[pkg]
+            val old = meta[pkg] ?: com.muthukumar.augur.core.data.AppMeta(pkg, a?.label ?: pkg, a?.installedTs ?: 0L, null, false, emptyList())
+            if (old.pinnedSlot != slot) homeDao.upsertAppMeta(old.copy(pinnedSlot = slot))
+        }
+    }
+
+    /** Moves a widget one place up (-1) or down (+1) in the stack's order. */
+    fun moveWidget(id: Int, by: Int) = viewModelScope.launch {
+        val list = homeDao.widgetList().toMutableList()
+        val i = list.indexOfFirst { it.appWidgetId == id }
+        val j = i + by
+        if (i < 0 || j !in list.indices) return@launch
+        list[i] = list[j].also { list[j] = list[i] }
+        list.forEachIndexed { order, w -> if (w.order != order) homeDao.upsertWidget(w.copy(order = order)) }
+    }
+
+    fun removeWidget(id: Int) = viewModelScope.launch {
+        homeDao.deleteWidget(id)
+        runCatching { android.appwidget.AppWidgetHost(context, WIDGET_HOST_ID).deleteAppWidgetId(id) }
+    }
+
+    // ---------------------------------------------------------------- Focus
+
+    val focusDays: StateFlow<List<FocusDayRow>> = settings.data.map { s ->
+        val stored = s.focusDaysList.associateBy { it.day }
+        FocusDayRow.defaults().map { d -> stored[d.day]?.let { FocusDayRow(d.day, it.enabled, it.startMin, it.endMin) } ?: d }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, FocusDayRow.defaults())
+
+    val tagged: StateFlow<Set<String>> = homeDao.appMeta().map { m -> m.filter { it.focusTagged }.mapTo(HashSet()) { it.pkg } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    fun setFocusDay(row: FocusDayRow) = viewModelScope.launch {
+        val days = focusDays.value.map { if (it.day == row.day) row else it }
+        settings.updateData { s ->
+            s.toBuilder().clearFocusDays().addAllFocusDays(
+                days.map { com.muthukumar.augur.core.data.settings.FocusDay.newBuilder().setDay(it.day).setEnabled(it.enabled).setStartMin(it.startMin).setEndMin(it.endMin).build() },
+            ).build()
+        }
+    }
+
+    fun setTagged(app: AppEntry, on: Boolean) = viewModelScope.launch {
+        val old = homeDao.appMeta(app.pkg) ?: com.muthukumar.augur.core.data.AppMeta(app.pkg, app.label, app.installedTs, null, false, emptyList())
+        homeDao.upsertAppMeta(old.copy(focusTagged = on))
+    }
+
+    // ---------------------------------------------------------------- Data
+
+    private val _data = MutableStateFlow(DataState("", 0))
+    val data: StateFlow<DataState> = _data.asStateFlow()
+
+    fun refreshData() = viewModelScope.launch {
+        val s = settings.data.first()
+        val file = context.getDatabasePath(com.muthukumar.augur.core.data.AugurDatabase.NAME)
+        val bytes = listOf(file, java.io.File(file.path + "-wal")).sumOf { if (it.exists()) it.length() else 0L }
+        val events = log.eventCount()
+        val since = maintenance.firstEventTs()?.let { " since ${date.format(Instant.ofEpochMilli(it))}" }.orEmpty()
+        val size = if (bytes >= 1_000_000) "%.0f MB".format(bytes / 1_000_000.0) else "${bytes / 1000} KB"
+        _data.value = DataState("augur.db · $size · %,d events$since · encrypted on this phone".format(events), s.retentionDays)
+    }
+
+    fun setRetention(days: Int) = viewModelScope.launch {
+        _data.value = _data.value.copy(retentionDays = days, busy = if (days == 0) null else "Pruning…")
+        retention.set(days)
+        refreshData().join()
+    }
+
+    /** A decrypted copy in the cache, handed to [onReady] for the share sheet. */
+    fun export(onReady: (java.io.File) -> Unit) = viewModelScope.launch {
+        _data.value = _data.value.copy(busy = "Exporting…")
+        runCatching { exporter.export() }.fold(
+            { _data.value = _data.value.copy(busy = null); onReady(it) },
+            { _data.value = _data.value.copy(busy = "Export failed: ${it.message}") },
+        )
+    }
+
+    fun eraseAll() = viewModelScope.launch {
+        _data.value = _data.value.copy(busy = "Erasing…")
+        eraser.erase()
+        _data.value = _data.value.copy(busy = null)
+        refreshData()
+    }
+
+    // ---------------------------------------------------------------- Permissions
+
+    private val _permissions = MutableStateFlow(permissionRows(permissionsReader.read()))
+    val permissions: StateFlow<List<PermissionRow>> = _permissions.asStateFlow()
+    fun refreshPermissions() { _permissions.value = permissionRows(permissionsReader.read()) }
+
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
+
+    companion object {
+        const val DOCK_SLOTS = 5
+        /** The home stack's `AppWidgetHost` id (`:feature:home` WidgetHost.HOST_ID). */
+        const val WIDGET_HOST_ID = 1024
+    }
 }
+
+/** What each permission turns off when it's missing (spec: Onboarding and Edge cases). */
+internal fun permissionRows(p: com.muthukumar.augur.core.context.PermissionState) = listOf(
+    PermissionRow(PERM_USAGE, "Usage access", p.usageAccess, "Without it there are no predictions.", required = true),
+    PermissionRow(PERM_ACTIVITY, "Physical activity", p.activityRecognition, "Motion (still, walking, in a vehicle) for context.", required = true),
+    PermissionRow(PERM_LOCATION, "Precise location", p.preciseLocation, "Places: Wi-Fi networks and location fixes.", required = true),
+    PermissionRow(PERM_NOTIFICATIONS, "Notification access", p.notificationAccess, "The notification boost and notification launch attribution.", required = false),
+    PermissionRow(PERM_HOME, "Default home app", p.defaultHome, "Augur sees home launches only while it's the home app.", required = true),
+)
+
+const val PERM_USAGE = "usage"
+const val PERM_ACTIVITY = "activity"
+const val PERM_LOCATION = "location"
+const val PERM_NOTIFICATIONS = "notifications"
+const val PERM_HOME = "home"
 
 /**
  * Settings → Intelligence from the stored flag decision, the latest replay run, L4's model and the

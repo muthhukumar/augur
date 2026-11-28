@@ -32,6 +32,7 @@ abstract class AugurDatabase : RoomDatabase() {
     abstract fun homeDao(): HomeDao
     abstract fun evalDao(): EvalDao
     abstract fun learnDao(): LearnDao
+    abstract fun maintenanceDao(): MaintenanceDao
 
     companion object { const val NAME = "augur.db" }
 }

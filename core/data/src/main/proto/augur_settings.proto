@@ -62,6 +62,11 @@ message AugurSettings {
   Experiment experiment = 24;
   // Start of the week (Monday 00:00) whose scorecard card was swiped away.
   int64 scorecard_dismissed_week = 25;
+
+  // Settings → Data. Event-log retention in days; 0 = keep forever (the spec's default).
+  int32 retention_days = 26;
+  // When the log was last pruned to retention_days (pruned at most daily).
+  int64 last_prune_ts = 27;
 }
 
 message Experiment {

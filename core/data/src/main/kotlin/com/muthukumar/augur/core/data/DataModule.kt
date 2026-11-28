@@ -33,6 +33,7 @@ object DataModule {
     @Provides fun clock(): Clock = Clock.systemUTC()
     @Provides fun zone(): ZoneId = ZoneId.systemDefault()
     @Provides fun learnDao(db: AugurDatabase): LearnDao = db.learnDao()
+    @Provides fun maintenanceDao(db: AugurDatabase): MaintenanceDao = db.maintenanceDao()
     @Provides fun countUpdater(zone: ZoneId, settings: SettingsStore): CountUpdater =
         CountUpdater(zone) { Tuning.of(settings.data.first()).halfLifeMs }
 }
