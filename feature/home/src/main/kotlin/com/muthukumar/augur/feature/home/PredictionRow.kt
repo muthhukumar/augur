@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.RowEntry
+import com.muthukumar.augur.core.data.HomeLayout
+import com.muthukumar.augur.core.data.IconSize
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.Augur
 import com.muthukumar.augur.core.design.AugurGlyphs
@@ -62,90 +65,139 @@ interface RowActions {
     suspend fun entryIcon(e: RowEntry, px: Int): android.graphics.Bitmap?
     fun open(e: RowEntry, bounds: androidx.compose.ui.geometry.Rect?)
     fun menu(e: RowEntry)
+    /** A drag from the row ended: drop it on the dock slot under the finger, if any. */
+    fun drop() = Unit
+}
+
+/** Icon size on home (row and dock) for the layout's S/M/L. */
+fun homeIcon(size: IconSize): Dp = when (size) {
+    IconSize.SMALL -> 48.dp
+    IconSize.MEDIUM -> AugurSize.rowIcon
+    IconSize.LARGE -> 64.dp
 }
 
 /**
- * The prediction row (spec: 4 slots, 56 dp icons + 12 sp label; tap = launch; long-press = action
- * sheet; horizontal swipe = ranks 5–8). Empty slots stay empty and keep their places. A slot whose
- * app changed cross-fades over 150 ms; a slot whose app stayed doesn't animate. [visit] changes on
- * every return home and brings the row back to its first page.
+ * What the row shows for a layout of [n] slots. The row is ranked for the saved size; right after
+ * the size changes (before the next return home re-ranks it) it is cut down, or filled from the
+ * ranks behind it.
+ */
+internal fun visibleSlots(row: LiveRow?, n: Int): List<RowEntry?> {
+    val slots = row?.slots.orEmpty()
+    val extra = row?.more.orEmpty()
+    return List(n) { i -> if (i < slots.size) slots[i] else extra.getOrNull(i - slots.size) }
+}
+
+/**
+ * The prediction row (spec: 56 dp icons + 12 sp label; tap = launch; long-press = action sheet;
+ * horizontal swipe = the next ranks). Launcher step 2: 1–6 slots ([HomeLayout.rowSlots]) on 1 or 2
+ * lines, labels on or off, S/M/L icons. Hold and drag an app onto the dock to pin it. Empty slots
+ * stay empty and keep their places. A slot whose app changed cross-fades over 150 ms; a slot whose
+ * app stayed doesn't animate. [visit] changes on every return home and brings back the first page.
  */
 @Composable
-fun PredictionRow(row: LiveRow?, visit: Int, actions: RowActions, modifier: Modifier = Modifier) {
+fun PredictionRow(row: LiveRow?, visit: Int, actions: RowActions, layout: HomeLayout = HomeLayout.DEFAULT, modifier: Modifier = Modifier) {
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     LaunchedEffect(visit) { if (pager.currentPage != 0) pager.scrollToPage(0) }
-    val slots = row?.slots ?: List(4) { null }
-    val more = row?.more.orEmpty()
+    val n = layout.rowSlots
+    val slots = visibleSlots(row, n)
+    val shownKeys = slots.mapNotNull { it?.key }.toSet()
+    val more = (row?.slots.orEmpty().filterNotNull() + row?.more.orEmpty()).filter { it.key !in shownKeys }.take(n)
     val count = slots.count { it != null }
     val motion = Augur.motion
-    Box(
-        modifier
-            .padding(horizontal = AugurSize.gutter)
-            .fillMaxWidth()
-            .height(AugurSize.rowTrayHeight)
-            .homeGlass(RoundedCornerShape(AugurRadius.radiusXl))
-            .semantics { contentDescription = if (count == 0) "Suggested apps. None right now." else "Suggested apps, $count" }
-            .testTag("row"),
-    ) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
-            val items = if (page == 0) slots else List(4) { more.getOrNull(it) }
-            Row(Modifier.fillMaxSize().padding(top = 12.dp)) {
-                items.forEachIndexed { i, e ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                        AnimatedContent(
-                            targetState = e,
-                            contentKey = { it?.key },
-                            transitionSpec = { fadeIn(motion.slotCrossfade()) togetherWith fadeOut(motion.slotCrossfade()) },
-                            label = "slot${page * 4 + i + 1}",
-                        ) { entry ->
-                            if (entry != null) RowSlot(entry, actions)
-                            else Spacer(Modifier.width(AugurSize.rowIcon).height(AugurSize.rowIcon + 20.dp))
+    val lines = layout.rowLines
+    val perLine = layout.rowPerLine
+    val labels = layout.rowLabels
+    BoxWithConstraints(modifier.padding(horizontal = AugurSize.gutter).fillMaxWidth()) {
+        val cell = maxWidth / perLine.coerceAtLeast(1)
+        val icon = minOf(homeIcon(layout.iconSize), cell - 14.dp)
+        val lineHeight = icon + if (labels) 20.dp else 0.dp
+        val height = 12.dp + lineHeight * lines + LINE_GAP * (lines - 1) + 24.dp
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                .homeGlass(RoundedCornerShape(AugurRadius.radiusXl))
+                .semantics { contentDescription = if (count == 0) "Suggested apps. None right now." else "Suggested apps, $count" }
+                .testTag("row"),
+        ) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
+                val items = if (page == 0) slots else List(n) { more.getOrNull(it) }
+                Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(LINE_GAP)) {
+                    items.chunked(perLine.coerceAtLeast(1)).forEachIndexed { line, chunk ->
+                        Row(Modifier.fillMaxWidth().height(lineHeight)) {
+                            // A short second line keeps the cell width of the first, centred.
+                            val pad = perLine - chunk.size
+                            if (pad > 0) Spacer(Modifier.weight(pad / 2f))
+                            chunk.forEachIndexed { j, e ->
+                                val i = line * perLine + j
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                    AnimatedContent(
+                                        targetState = e,
+                                        contentKey = { it?.key },
+                                        transitionSpec = { fadeIn(motion.slotCrossfade()) togetherWith fadeOut(motion.slotCrossfade()) },
+                                        label = "slot${page * n + i + 1}",
+                                    ) { entry ->
+                                        if (entry != null) RowSlot(entry, actions, icon, labels, cell, n)
+                                        else Spacer(Modifier.width(icon).height(lineHeight))
+                                    }
+                                }
+                            }
+                            if (pad > 0) Spacer(Modifier.weight(pad / 2f))
                         }
                     }
                 }
             }
-        }
-        Row(
-            Modifier.align(Alignment.TopCenter).padding(top = 96.dp).height(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            repeat(2) { i ->
-                val a by animateFloatAsState(if (pager.currentPage == i) 1f else 0.4f, Augur.motion.snappy(), label = "page$i")
-                Box(
-                    Modifier.size(AugurSize.stackDot).alpha(a).clip(CircleShape).background(Augur.colors.homeText)
-                        .pressable { scope.launch { pager.animateScrollToPage(i) } },
-                )
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).height(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                repeat(2) { i ->
+                    val a by animateFloatAsState(if (pager.currentPage == i) 1f else 0.4f, Augur.motion.snappy(), label = "page$i")
+                    Box(
+                        Modifier.size(AugurSize.stackDot).alpha(a).clip(CircleShape).background(Augur.colors.homeText)
+                            .pressable { scope.launch { pager.animateScrollToPage(i) } },
+                    )
+                }
             }
         }
     }
 }
 
+private val LINE_GAP = 8.dp
+
 @Composable
-private fun RowSlot(e: RowEntry, actions: RowActions) {
+private fun RowSlot(e: RowEntry, actions: RowActions, icon: Dp, labels: Boolean, cell: Dp, n: Int) {
     val haptics = rememberAugurHaptics()
     val bounds = rememberBounds()
+    val drag = LocalDockDrag.current
     Column(
         Modifier
-            .width(90.dp)
+            .width(cell)
             .trackBounds(bounds)
-            .pressable(onLongClick = {
-                haptics.longPress()
-                actions.menu(e)
-            }) { actions.open(e, bounds.value) }
-            .semantics { contentDescription = "${e.label}, suggested, slot ${e.slot}" }
+            .holdToDrag(
+                onTap = { actions.open(e, bounds.value) },
+                onHold = { actions.menu(e) },
+                onHoldStart = { haptics.longPress() },
+                onDragStart = drag?.let { d -> { at -> d.start(DragItem(e.app, e, fromSearch = false), at) } },
+                onDrag = { drag?.move(it) },
+                onDrop = { actions.drop() },
+            )
+            .semantics { contentDescription = "${e.label}, suggested, slot ${e.slot} of $n" }
             .testTag("slot:${e.key}"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PredictedIcon(e, AugurSize.rowIcon, actions)
-        Text(
-            e.label,
-            style = homeTextStyle(Augur.type.caption),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        PredictedIcon(e, icon, actions)
+        if (labels) {
+            Text(
+                e.label,
+                style = homeTextStyle(Augur.type.caption),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+            )
+        }
     }
 }
 
@@ -181,6 +233,7 @@ fun ActionSheet(
     placeName: String?,
     placeKnown: Boolean,
     dockFull: Boolean,
+    rowSize: Int = 4,
     actions: RowActions,
     onNotNow: () -> Unit,
     onNeverHere: () -> Unit,
@@ -195,7 +248,7 @@ fun ActionSheet(
             PredictedIcon(e, 44.dp, actions)
             Column {
                 Text(e.label, style = Augur.type.title3, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val where = if (e.slot in 1..4) "slot ${e.slot} of 4" else "rank ${e.slot}"
+                val where = if (e.slot in 1..rowSize) "slot ${e.slot} of $rowSize" else "rank ${e.slot}"
                 Text(if (e.shortcut != null) "Shortcut · ${e.app.label} · $where" else "Suggested · $where", style = Augur.type.footnote, color = c.textSecondary)
             }
         }

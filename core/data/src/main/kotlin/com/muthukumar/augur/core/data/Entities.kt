@@ -77,6 +77,8 @@ data class ScreenOn(
     val homeShownTs: Long?,
     val contextId: Long,
     val experimentArm: ExperimentArm?,
+    /** Row slots on screen when the session started (DB v8): the N in "top-N in the visible row". */
+    val rowSize: Int? = null,
 )
 
 @Entity(indices = [Index("ts")])

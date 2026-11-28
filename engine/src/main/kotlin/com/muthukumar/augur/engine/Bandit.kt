@@ -54,6 +54,9 @@ class Thompson(private val arms: BanditArms, private val random: Random) {
     companion object {
         /** Ranks (1-based, among the eligible) L3 chooses from. */
         val POOL = 4..12
+
+        /** The pool for a row of [slots] slots: the explored (last) slot's rank up to 8 ranks below it. */
+        fun pool(slots: Int): IntRange = if (slots == 4) POOL else slots..(slots + 8)
         /** Spec: launched from slot 4 within 30 s of the row showing it. */
         const val REWARD_MS = 30_000L
     }

@@ -342,7 +342,7 @@ private fun ResultRow(r: SearchResult, top: Boolean, icons: SearchIcons, modifie
             .clip(shape)
             .background(if (top) c.accentSoft else androidx.compose.ui.graphics.Color.Transparent, shape)
             .trackBounds(bounds)
-            .pressable(pressedScale = 0.98f) { onClick(bounds.value) }
+            .let { m -> if (r is SearchResult.App) m.dragToDock(r.app, null, pressedScale = 0.98f) { onClick(bounds.value) } else m.pressable(pressedScale = 0.98f) { onClick(bounds.value) } }
             .testTag("result:${r.label}")
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -376,7 +376,7 @@ private fun AzRow(app: AppEntry, icons: SearchIcons, onClick: (androidx.compose.
             .height(52.dp)
             .clip(RoundedCornerShape(AugurRadius.radiusSm))
             .trackBounds(bounds)
-            .pressable(pressedScale = 0.98f) { onClick(bounds.value) },
+            .dragToDock(app, null, pressedScale = 0.98f) { onClick(bounds.value) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -402,7 +402,7 @@ private fun SuggestedCell(e: RowEntry, icons: SearchIcons, modifier: Modifier, o
             .height(84.dp)
             .clip(RoundedCornerShape(AugurRadius.radiusSm))
             .trackBounds(bounds)
-            .pressable { onClick(bounds.value) }
+            .dragToDock(e.app, null) { onClick(bounds.value) }
             .semantics { contentDescription = "${e.label}, suggested" }
             .testTag("suggested:${e.key}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -425,4 +425,23 @@ private fun highlight(text: String, idx: List<Int>, strong: androidx.compose.ui.
     text.forEachIndexed { i, ch ->
         if (i in set) withStyle(SpanStyle(color = strong, fontWeight = FontWeight(600))) { append(ch) } else append(ch)
     }
+}
+
+/**
+ * Tap opens; hold and drag carries the app out of search onto the dock (search fades while it is
+ * dragged). Without a drag target (tests, previews) it is a plain tap.
+ */
+@Composable
+private fun Modifier.dragToDock(app: AppEntry, entry: RowEntry?, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier {
+    val drag = LocalDockDrag.current ?: return pressable(pressedScale = pressedScale, onClick = onClick)
+    val haptics = com.muthukumar.augur.core.design.rememberAugurHaptics()
+    return holdToDrag(
+        onTap = onClick,
+        onHold = {},
+        onHoldStart = { haptics.longPress() },
+        onDragStart = { at -> drag.start(DragItem(app, entry, fromSearch = true), at) },
+        onDrag = { drag.move(it) },
+        onDrop = { drag.onDrop() },
+        pressedScale = pressedScale,
+    )
 }

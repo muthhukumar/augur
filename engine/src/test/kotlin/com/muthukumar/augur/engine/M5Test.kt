@@ -191,3 +191,39 @@ class M5Test {
         assertFalse(ModeDetector.jaccard(emptyList(), emptyList()) >= ModeDetector.MIN_JACCARD)
     }
 }
+
+/** Launcher step 2: the row has 0–6 slots from the home layout. */
+class RowSizeTest {
+    private val ranked = (1..20).map { Ranked(Cand("app%02d".format(it)), 0.5 / it, null) }
+
+    @Test fun `six slots fill six and the second page has the next six`() {
+        val row = RowRanker(RowConfig(slots = 6, tau = 0.0)).rank(ranked, Filters())
+        assertEquals((1..6).map { "app%02d".format(it) }, row.keys)
+        assertEquals((7..12).map { "app%02d".format(it) }, row.more.map { it.cand.key })
+        assertEquals((7..12).toList(), row.more.map { it.slot })
+    }
+
+    @Test fun `a one-slot row never explores and a row of zero still logs shown`() {
+        var asked = false
+        val one = RowRanker(RowConfig(slots = 1, tau = 0.0)).rank(ranked, Filters(), explore = { asked = true; it.last() })
+        assertEquals(listOf("app01"), one.keys)
+        assertNull(one.explored)
+        assertFalse(asked)
+
+        val none = RowRanker(RowConfig(slots = 0)).rank(ranked, Filters(), followOn = ranked[3].copy(p = 0.9))
+        assertTrue(none.slots.isEmpty())
+        assertTrue(none.more.isEmpty())
+        assertEquals(12, none.shown.size) // the search grid and L4 negatives still need them
+    }
+
+    @Test fun `exploration takes the last slot from the ranks below it`() {
+        assertEquals(4..12, Thompson.pool(4))
+        assertEquals(6..14, Thompson.pool(6))
+        val row = RowRanker(RowConfig(slots = 6, tau = 0.0)).rank(ranked, Filters(), explore = { pool ->
+            assertEquals((6..14).map { "app%02d".format(it) }, pool.map { it.cand.key })
+            pool.last()
+        })
+        assertEquals("app14", row.keys[5])
+        assertEquals("app14", row.explored)
+    }
+}

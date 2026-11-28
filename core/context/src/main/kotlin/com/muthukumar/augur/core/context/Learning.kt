@@ -121,11 +121,11 @@ class BanditStore @Inject constructor(private val db: AugurDatabase, private val
         }.also { arms = it }
     }
 
-    /** Resolves the trial of a row that showed [key] in slot 4 from [shownAt], now that home was left. */
-    suspend fun resolve(key: String, bucket: String, shownAt: Long) {
+    /** Resolves the trial of a row that showed [key] in its explored [slot] (the last; 4 by default) from [shownAt], now that home was left. */
+    suspend fun resolve(key: String, bucket: String, shownAt: Long, slot: Int = 4) {
         val learn = db.learnDao()
         val last = db.logDao().latestHomeLaunch()
-        val hit = last != null && last.source == LaunchSource.PREDICTION_ROW && last.slot == 4 && last.key == key &&
+        val hit = last != null && last.source == LaunchSource.PREDICTION_ROW && last.slot == slot && last.key == key &&
             last.ts - shownAt in 0..Thompson.REWARD_MS
         val now = clock.millis()
         db.withTransaction {

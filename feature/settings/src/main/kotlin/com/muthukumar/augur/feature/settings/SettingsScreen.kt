@@ -446,7 +446,7 @@ private fun RungCard(r: RungRow, onOverride: (Int) -> Unit) {
 
 /** Auto · On · Off (M0 `.seg`). */
 @Composable
-private fun Segmented(options: List<String>, selected: Int, enabled: Boolean, label: String, onSelect: (Int) -> Unit) {
+internal fun Segmented(options: List<String>, selected: Int, enabled: Boolean, label: String, onSelect: (Int) -> Unit) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     val shape = RoundedCornerShape(AugurRadius.radiusSm)
@@ -507,7 +507,7 @@ private fun Tuning.coerceTau() = copy(tau = tau.coerceIn(0.0, 0.5))
 private fun Tuning.coerceSticky() = copy(stickiness = stickiness.coerceIn(1.0, 3.0))
 
 @Composable
-private fun Stepper(title: String, hint: String, value: String, enabled: Boolean = true, onMinus: () -> Unit, onPlus: () -> Unit) {
+internal fun Stepper(title: String, hint: String, value: String, enabled: Boolean = true, onMinus: () -> Unit, onPlus: () -> Unit) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {

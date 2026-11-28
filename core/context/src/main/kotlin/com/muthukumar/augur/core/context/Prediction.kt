@@ -132,7 +132,8 @@ class Predictor @Inject constructor(
     suspend fun row(ctx: Ctx, cands: List<Cand>, filters: Filters, previous: List<String?>): Pair<List<Ranked>, Row> {
         val f = flags()
         val e = engine()
-        val config = Tuning.of(settings.data.first()).rowConfig
+        val stored = settings.data.first()
+        val config = Tuning.of(stored).rowConfig.copy(slots = com.muthukumar.augur.core.data.HomeLayouts.of(stored).rowSlots)
         // L3 on: slot 4 is a Thompson draw for this context bucket (live: unseeded).
         val explore: ((List<Ranked>) -> Ranked?)? = if (Rung.L3 !in f.enabled) null else {
             val thompson = Thompson(bandit.arms(), kotlin.random.Random.Default)

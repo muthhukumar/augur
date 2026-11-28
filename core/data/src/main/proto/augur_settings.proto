@@ -67,6 +67,23 @@ message AugurSettings {
   int32 retention_days = 26;
   // When the log was last pruned to retention_days (pruned at most daily).
   int64 last_prune_ts = 27;
+
+  // Launcher step 2. How home is laid out (edit mode, Settings → Home). Unset = the M0 layout.
+  HomeLayout home_layout = 28;
+}
+
+// Home's zones and their options. Every field is written whenever the message is set.
+message HomeLayout {
+  // The bottom-anchored zones, top to bottom: names of HomeZone values (WIDGETS, CARD, ROW, DOCK, SEARCH).
+  repeated string order = 1;
+  bool widgets_hidden = 2;
+  int32 search = 3;        // 0 bottom (in `order`), 1 top of the screen, 2 hidden (swipe up still opens it)
+  int32 dock_slots = 4;    // 0 = dock off, else 1-7
+  bool dock_labels = 5;
+  int32 row_slots = 6;     // 0 = row off, else 1-6 (the "top-N" of the hit-rate metric)
+  int32 row_lines = 7;     // 1 or 2
+  bool row_labels = 8;
+  int32 icon_size = 9;     // 0 small, 1 medium, 2 large
 }
 
 message Experiment {

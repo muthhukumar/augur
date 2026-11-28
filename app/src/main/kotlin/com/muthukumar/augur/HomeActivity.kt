@@ -105,14 +105,17 @@ class HomeActivity : ComponentActivity(), HomeActions {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (openRequested(intent)) return
-        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) vm.closeOverlays()
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) vm.homePressed()
     }
 
-    /** Settings → Home → "Add a widget" comes back here with the picker open. */
+    /** Settings → Home → "Add a widget" or "Edit home" comes back here with the picker or edit mode open. */
     private fun openRequested(intent: Intent): Boolean {
-        if (intent.getStringExtra(SettingsLinks.EXTRA_OPEN) != SettingsLinks.OPEN_WIDGET_PICKER) return false
+        when (intent.getStringExtra(SettingsLinks.EXTRA_OPEN)) {
+            SettingsLinks.OPEN_WIDGET_PICKER -> vm.show(com.muthukumar.augur.feature.home.Overlay.WidgetPicker)
+            SettingsLinks.OPEN_EDIT_HOME -> vm.startEdit()
+            else -> return false
+        }
         intent.removeExtra(SettingsLinks.EXTRA_OPEN)
-        vm.show(com.muthukumar.augur.feature.home.Overlay.WidgetPicker)
         return true
     }
 

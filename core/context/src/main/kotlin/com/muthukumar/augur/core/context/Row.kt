@@ -173,13 +173,14 @@ class RowController @Inject constructor(
     private val boost: BoostSource,
     private val bandit: BanditStore,
     private val modes: ModeRepository,
+    private val settings: com.muthukumar.augur.core.data.SettingsStore,
     @AppScope private val scope: CoroutineScope,
     private val clock: Clock,
 ) {
     private val computing = Mutex()
 
     /** L3's open trial: the displayed row's slot-4 pick, resolved when home is left. */
-    private data class Trial(val key: String, val bucket: String, val shownAt: Long)
+    private data class Trial(val key: String, val bucket: String, val shownAt: Long, val slot: Int)
     @Volatile private var trial: Trial? = null
     private val gate = RowGate(
         scope = scope,
@@ -196,7 +197,7 @@ class RowController @Inject constructor(
 
     /** Home went out of sight (`onStop`, which includes the screen turning off). */
     fun onHidden() {
-        trial?.let { t -> scope.launch { runCatching { bandit.resolve(t.key, t.bucket, t.shownAt) } } }
+        trial?.let { t -> scope.launch { runCatching { bandit.resolve(t.key, t.bucket, t.shownAt, t.slot) } } }
         trial = null
         gate.onHidden()
     }
@@ -232,7 +233,7 @@ class RowController @Inject constructor(
 
     private fun logShown(r: LiveRow) {
         // A refinement that replaces the row replaces its trial too: only the row you saw counts.
-        trial = r.explored?.let { Trial(it, r.bucket, clock.millis()) }
+        trial = r.explored?.let { Trial(it, r.bucket, clock.millis(), r.slots.size) }
         scope.launch {
             val id = session.screenOnId() // waits briefly for ingestion, so the row is filed under this session
             val rows = r.shown.map { (rank, x) ->
@@ -258,8 +259,10 @@ class RowController @Inject constructor(
         val apps = catalog.apps.value.distinctBy { it.pkg }
         val byPkg = apps.associateBy { it.pkg }
         // Docked apps are one tap away, so they aren't candidates: the mode's own dock while it applies.
-        val docked = mode?.dockPkgs?.takeIf { it.isNotEmpty() }?.toSet()
-            ?: db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
+        // Only the slots the layout shows: an app pinned past the dock's size isn't one tap away.
+        val dockSlots = com.muthukumar.augur.core.data.HomeLayouts.of(settings.data.first()).dockSlots
+        val docked = mode?.dockPkgs?.takeIf { it.isNotEmpty() }?.take(dockSlots)?.toSet()
+            ?: db.homeDao().appMetaList().filter { (it.pinnedSlot ?: Int.MAX_VALUE) < dockSlots }.map { it.pkg }.toSet()
         val shortcuts = shortcutCandidates()
         val cands = (apps.filter { it.pkg !in docked }.map { Cand(it.pkg) } + shortcuts.values.map { Cand(it.pkg, it.id) })
             .sortedBy { it.key }
