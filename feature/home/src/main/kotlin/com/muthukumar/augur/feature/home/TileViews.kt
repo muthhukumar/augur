@@ -79,7 +79,7 @@ fun tileGlyph(t: Tile): ImageVector = when (t) {
  */
 fun tileDetail(s: TileState?, showOff: Boolean = true): String? = when {
     s == null -> null
-    s.tile == Tile.NOW_PLAYING && s.on != null -> (if (s.on) "Playing · " else "Paused · ") + s.detail
+    s.tile == Tile.NOW_PLAYING && s.on != null -> (if (s.on == true) "Playing · " else "Paused · ") + s.detail
     s.detail != null -> s.detail
     s.on == true -> "On"
     s.on == false && showOff -> "Off"
