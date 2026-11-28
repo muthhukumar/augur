@@ -77,6 +77,11 @@ sealed interface HomeCard {
     data object FirstRun : HomeCard
     /** ModeDetector found a routine: "Save this routine as a mode?" with its label ("Weekdays 09–11 · Office"). */
     data class ModeProposal(val modeId: Long, val label: String) : HomeCard
+    /**
+     * Sunday evening: this week's top-4 hit rate as "N times in 10", the change from last week
+     * ([lastInTen] null when last week had too few launches) and this week's corrections.
+     */
+    data class Score(val weekStart: Long, val inTen: Int, val lastInTen: Int?, val corrections: Int) : HomeCard
 }
 
 /** What covers home right now. Home (the button) closes all of them. */
@@ -120,6 +125,7 @@ class HomeViewModel @Inject constructor(
     val widgetHost: WidgetHost,
     private val rows: RowController,
     private val corrections: Corrections,
+    private val scorecard: com.muthukumar.augur.core.context.Scorecard,
     private val modes: ModeRepository,
     private val learn: LearnDao,
     private val clock: Clock,
@@ -158,6 +164,8 @@ class HomeViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val transient = MutableStateFlow<HomeCard.Message?>(null)
+    /** The scorecard, computed while home is hidden on Sunday evenings (so it's ready on return). */
+    private val score = MutableStateFlow<HomeCard.Score?>(null)
     private val dismissedPermission = MutableStateFlow<MissingPermission?>(null)
 
     /** Never more than one card; the most urgent wins. Read on return home (`now` ticks then). */
@@ -165,10 +173,11 @@ class HomeViewModel @Inject constructor(
         combine(_permissions, log.gaps(), settings.data, transient, dismissedPermission) { p, gaps, s, message, dismissed ->
             message ?: permissionCard(p, dismissed) ?: gapCard(gaps.firstOrNull()?.ts, s) ?: firstRunCard(s)
         },
-        placeDao.places(), settings.data, _now, learn.modes(),
-    ) { card, places, s, now, all ->
-        // Place naming, then a mode proposal, outrank the first-run card, but not warnings.
-        if (card != null && card != HomeCard.FirstRun) card else placeCard(places, s) ?: modeCard(all, places, s, now) ?: card
+        placeDao.places(), settings.data, _now, combine(learn.modes(), score) { m, sc -> m to sc },
+    ) { card, places, s, now, (all, sc) ->
+        // Place naming, a mode proposal, then the scorecard outrank the first-run card, but not warnings.
+        if (card != null && card != HomeCard.FirstRun) card
+        else placeCard(places, s) ?: modeCard(all, places, s, now) ?: scoreCard(sc, s, now) ?: card
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Focus hours right now: the end time ("13:00"), or null outside focus hours. */
@@ -225,7 +234,29 @@ class HomeViewModel @Inject constructor(
     fun onStop() {
         recordDwell()
         rows.onHidden()
+        refreshScore()
     }
+
+    private fun refreshScore() {
+        val now = clock.millis()
+        // From an hour before the evening starts, so the first return home after 18:00 has it.
+        if (!scorecard.isSundayEvening(now + 60 * 60 * 1000L)) { score.value = null; return }
+        viewModelScope.launch {
+            val w = runCatching { scorecard.weeks(now) }.getOrNull() ?: return@launch
+            val rate = w.thisWeek.top4
+            score.value = if (rate == null || w.thisWeek.homeLaunches < com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES) null
+            else HomeCard.Score(
+                weekStart = w.thisWeekStart,
+                inTen = com.muthukumar.augur.core.context.Scorecard.inTen(rate),
+                lastInTen = w.lastWeek.top4?.takeIf { w.lastWeek.homeLaunches >= com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES }
+                    ?.let(com.muthukumar.augur.core.context.Scorecard::inTen),
+                corrections = w.thisWeek.corrections,
+            )
+        }
+    }
+
+    private fun scoreCard(sc: HomeCard.Score?, s: AugurSettings, now: Long): HomeCard? =
+        sc?.takeIf { scorecard.isSundayEvening(now) && s.scorecardDismissedWeek != it.weekStart }
 
     fun onTouch() = rows.onTouch()
 
@@ -437,6 +468,7 @@ class HomeViewModel @Inject constructor(
             is HomeCard.PlaceName -> promptedPlace(card.placeId)
             HomeCard.FirstRun -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }
             is HomeCard.ModeProposal -> snoozeMode(card.modeId) // a swipe is "Not now"
+            is HomeCard.Score -> settings.updateData { it.toBuilder().setScorecardDismissedWeek(card.weekStart).build() }
         }
     }
 
@@ -528,7 +560,7 @@ class HomeViewModel @Inject constructor(
             hourDetail = "Hour ${how + 1} of 168",
             motion = (ctx?.motion?.name ?: "UNKNOWN").lowercase().replaceFirstChar { it.uppercase() },
             motionDetail = motionSince,
-            rungsOn = com.muthukumar.augur.core.context.EngineFlags.of(s).enabled.map { it.name }.toSet(),
+            rungsOn = com.muthukumar.augur.core.context.EngineFlags.live(s, clock.millis()).enabled.map { it.name }.toSet(),
         )
     }
 

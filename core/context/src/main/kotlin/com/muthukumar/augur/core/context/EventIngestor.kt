@@ -169,8 +169,9 @@ class EventIngestor @Inject constructor(
             suspend fun openSession(ts: Long) {
                 val snapshot = sessionContext(ts, stored, log)
                 val contextId = log.insertContext(snapshot)
-                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, null))
-                session = ScreenOn(id, ts, null, null, contextId, null)
+                val arm = stored.armAt(ts)
+                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, arm))
+                session = ScreenOn(id, ts, null, null, contextId, arm)
                 ctx = snapshot.copy(id = contextId)
                 open = true
                 lastResumed = null

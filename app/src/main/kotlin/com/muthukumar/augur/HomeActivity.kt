@@ -39,6 +39,8 @@ import javax.inject.Inject
  */
 @AndroidEntryPoint
 class HomeActivity : ComponentActivity(), HomeActions {
+    @javax.inject.Inject lateinit var homeVisibility: com.muthukumar.augur.core.context.HomeVisibility
+
     private val vm: HomeViewModel by viewModels()
     private val onboarding: OnboardingViewModel by viewModels()
     @Inject lateinit var settings: SettingsStore
@@ -76,11 +78,13 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     override fun onStart() {
         super.onStart()
+        homeVisibility.onStart() // Wi-Fi and location are read only while home is visible
         vm.widgetHost.startListening()
     }
 
     override fun onStop() {
         super.onStop()
+        homeVisibility.onStop()
         vm.widgetHost.stopListening()
         vm.onStop()
     }
@@ -162,6 +166,10 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     override fun openSettings() {
         startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    override fun openScorecard() {
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PAGE, SettingsActivity.PAGE_SCORECARD))
     }
 
     private companion object { const val REQUEST_CONFIGURE = 41 }

@@ -28,32 +28,52 @@ internal fun Context.granted(permission: String) = checkSelfPermission(permissio
 /**
  * The connected Wi-Fi BSSID, from a `ConnectivityManager` callback with
  * `FLAG_INCLUDE_LOCATION_INFO` (`WifiManager.getConnectionInfo()` is deprecated since API 31).
- * Android redacts the BSSID unless Augur holds precise location and is in the foreground, so it is
- * often null when sampled from the backstop job.
+ * Location is read only while home is visible (spec, onboarding step 3), so the callback is
+ * registered only then ([HomeVisibility]): a callback left registered in the background makes the
+ * system check Augur's location access on every Wi-Fi change, which the battery check counts as a
+ * location request. Stopping forgets the BSSID, so a background sample never uses a stale one.
  */
 @Singleton
 class WifiTracker @Inject constructor(@ApplicationContext private val context: Context) {
     @Volatile var bssid: String? = null
         private set
-    private var registered = false
+    private var callback: ConnectivityManager.NetworkCallback? = null
 
     @Synchronized fun start() {
-        if (registered) return
+        if (callback != null) return
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
-        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+        val cb = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 bssid = (caps.transportInfo as? WifiInfo)?.bssid?.takeUnless { it == REDACTED }?.lowercase()
             }
             override fun onLost(network: Network) { bssid = null }
-        })
-        registered = true
+        }
+        cm.registerNetworkCallback(request, cb)
+        callback = cb
+    }
+
+    @Synchronized fun stop() {
+        val cb = callback ?: return
+        runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+        callback = null
+        bssid = null
     }
 
     private companion object { const val REDACTED = "02:00:00:00:00:00" }
 }
 
-/** One-shot fused location; only called while an Augur screen is visible (no background location). */
+/** Whether home is on screen (`HomeActivity` started). Location and Wi-Fi are read only then. */
+@Singleton
+class HomeVisibility @Inject constructor(private val wifi: WifiTracker) {
+    @Volatile var visible: Boolean = false
+        private set
+
+    fun onStart() { visible = true; wifi.start() }
+    fun onStop() { visible = false; wifi.stop() }
+}
+
+/** One-shot fused location; only called while home is visible (no background location). */
 @Singleton
 class LocationReader @Inject constructor(@ApplicationContext private val context: Context) {
     @SuppressLint("MissingPermission")

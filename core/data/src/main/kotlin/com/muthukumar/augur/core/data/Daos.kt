@@ -202,6 +202,28 @@ interface LogDao {
 
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts")
     suspend fun gapList(): List<UsageEvent>
+
+    // ------------------------------------------------------------ M6 live metrics
+
+    /** Launches in `[fromTs, toTs)`, minus non-launch packages. */
+    @Query("SELECT * FROM Launch WHERE ts >= :fromTs AND ts < :toTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
+    suspend fun launchesBetween(fromTs: Long, toTs: Long): List<Launch>
+
+    @Query("SELECT * FROM ScreenOn WHERE ts >= :fromTs AND ts < :toTs ORDER BY ts, id")
+    suspend fun screenOnsBetween(fromTs: Long, toTs: Long): List<ScreenOn>
+
+    @Query("SELECT sessionId, ts, pkg FROM UsageEvent WHERE type = ${UsageEventType.ACTIVITY_RESUMED} AND ts >= :fromTs AND ts < :toTs ORDER BY ts, id")
+    suspend fun resumesBetween(fromTs: Long, toTs: Long): List<ResumeRow>
+
+    /** Visible-slot `Shown` ROW entries from screen session [fromScreenOnId] on, in insertion order. */
+    @Query("SELECT id, screenOnId, slot, pkg, shortcutId FROM Shown WHERE surface = 'ROW' AND slot IS NOT NULL AND screenOnId >= :fromScreenOnId ORDER BY id")
+    suspend fun shownSlotsFrom(fromScreenOnId: Long): List<ShownSlot>
+
+    @Query("SELECT * FROM Feedback WHERE kind IN ('NOT_NOW', 'NEVER_HERE') AND ts >= :fromTs AND ts < :toTs ORDER BY ts")
+    suspend fun correctionsBetween(fromTs: Long, toTs: Long): List<Feedback>
+
+    @Query("SELECT MIN(id) FROM ScreenOn WHERE ts >= :fromTs")
+    suspend fun firstScreenOnFrom(fromTs: Long): Long?
 }
 
 data class ShortcutKey(val pkg: String, val shortcutId: String)
@@ -209,6 +231,12 @@ data class ShortcutKey(val pkg: String, val shortcutId: String)
 data class PkgTs(val pkg: String, val ts: Long)
 
 /** A candidate key in a screen session (`Shown` or `Launch`). */
+data class ResumeRow(val sessionId: Long, val ts: Long, val pkg: String)
+
+data class ShownSlot(val id: Long, val screenOnId: Long, val slot: Int, val pkg: String, val shortcutId: String?) {
+    val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
+}
+
 data class ShownKey(val screenOnId: Long, val pkg: String, val shortcutId: String?) {
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }

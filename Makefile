@@ -3,7 +3,7 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else echo "$${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"; fi)
 export JAVA_HOME
 
-.PHONY: check emu install apk release publish releases test androidtest replay benchmark
+.PHONY: check emu install apk release publish releases test androidtest replay benchmark battery
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "JAVA_HOME=$(JAVA_HOME)"
@@ -37,6 +37,9 @@ benchmark:        ## Macrobenchmark (cold start, return home, ranker) on the con
 	VERSION_CODE=$$(adb shell dumpsys package com.muthukumar.augur | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1) \
 	VERSION_NAME=benchmark ./gradlew :benchmark:connectedBenchmarkAndroidTest -PnoBump -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 	@grep -h -o 'tests="[0-9]*" failures="[0-9]*"' benchmark/build/outputs/androidTest-results/connected/benchmark/*.xml
+
+battery:          ## Battery check on the connected device after a normal day: wakelocks, background location, jobs. BUGREPORT=1 also saves a bugreport for Battery Historian
+	python3 tools/battery_check.py$(if $(BUGREPORT), --bugreport)
 
 publish:          ## Publishing is a push to main: CI builds, signs and makes a GitHub Release for Parcel
 	@echo "Publish by pushing to main: .github/workflows/release-apk.yml builds, signs and releases it; Parcel installs it."

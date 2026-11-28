@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +74,8 @@ sealed interface SettingsPage {
     data object Hub : SettingsPage
     data object Intelligence : SettingsPage
     data object PlacesModes : SettingsPage
+    data object Experiment : SettingsPage
+    data object Scorecard : SettingsPage
     data class ModeDetail(val id: Long) : SettingsPage
 }
 
@@ -96,6 +99,8 @@ fun SettingsScreen(vm: SettingsViewModel, start: SettingsPage = SettingsPage.Hub
                 SettingsPage.Intelligence -> Intelligence(vm, ::back)
                 SettingsPage.PlacesModes -> PlacesModes(vm, ::back) { stack += SettingsPage.ModeDetail(it) }
                 is SettingsPage.ModeDetail -> ModeDetail(vm, p.id, ::back)
+                SettingsPage.Experiment -> Experiment(vm, ::back)
+                SettingsPage.Scorecard -> Scorecard(vm, ::back)
             }
         }
     }
@@ -168,6 +173,177 @@ private fun Hub(vm: SettingsViewModel, onBack: () -> Unit, open: (SettingsPage) 
             "${places.size} place${if (places.size == 1) "" else "s"} · ${modes.count { it.mode.confirmed }} mode${if (modes.count { it.mode.confirmed } == 1) "" else "s"}",
             onClick = { open(SettingsPage.PlacesModes) },
         )
+        val xp by vm.experimentState.collectAsStateWithLifecycle()
+        NavRow("Experiment", xp?.let { if (it.weeks.isEmpty()) "ABAB over 4 weeks · not running" else "${it.status} · ${it.title}" } ?: "ABAB over 4 weeks", onClick = {
+            vm.refresh()
+            open(SettingsPage.Experiment)
+        })
+        val sc by vm.scorecardState.collectAsStateWithLifecycle()
+        NavRow("Scorecard", sc?.headline ?: "This week's numbers", onClick = {
+            vm.refresh()
+            open(SettingsPage.Scorecard)
+        })
+    }
+}
+
+// ---------------------------------------------------------------- Experiment
+
+@Composable
+private fun Experiment(vm: SettingsViewModel, onBack: () -> Unit) {
+    val s by vm.experimentState.collectAsStateWithLifecycle()
+    Frame("Experiment", onBack) {
+        val st = s ?: return@Frame
+        ExperimentBody(st, onStart = vm::startExperiment, onStop = vm::stopExperiment)
+    }
+}
+
+/** The M0 Experiment page: status card, the four weeks, the pass rule, Start or Stop. */
+@Composable
+internal fun ExperimentBody(st: ExperimentState, onStart: () -> Unit, onStop: () -> Unit) {
+    val c = Augur.colors
+    val haptics = rememberAugurHaptics()
+    Column(verticalArrangement = Arrangement.spacedBy(AugurSpace.space2)) {
+        Group {
+            StatusPill(st.status, st.active)
+            Text(st.title, style = Augur.type.title3, color = c.text)
+            Text(st.explainer, style = Augur.type.footnote, color = c.textSecondary)
+        }
+        if (st.weeks.isNotEmpty()) {
+            Overline("Results so far", Modifier.padding(top = AugurSpace.space2))
+            Column {
+                WeekLine(listOf("Week", "Arm", "From", "Unlock→app", "Search", "Top-4"), header = true)
+                st.weeks.forEach { w ->
+                    WeekLine(listOf(w.week, w.arm, w.from, w.unlock, w.search, w.top4), current = w.current, armB = w.arm == "B")
+                }
+            }
+        }
+        Text(st.note, style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.padding(vertical = AugurSpace.space1))
+        if (st.canStart) ActionRow(AugurGlyphs.sparkle, "Start experiment", "Weeks 1 and 3 rank with L0 only, weeks 2 and 4 with the rungs that are on") {
+            haptics.correction()
+            onStart()
+        }
+        if (st.canStop) ActionRow(AugurGlyphs.x, "Stop experiment", "Results so far are kept") {
+            haptics.correction()
+            onStop()
+        }
+    }
+}
+
+/** The M0 `.pill.info` status: info-coloured while running or scheduled. */
+@Composable
+private fun StatusPill(text: String, active: Boolean) {
+    val c = Augur.colors
+    val shape = RoundedCornerShape(AugurRadius.radiusFull)
+    Row(
+        Modifier.clip(shape).background(if (active) c.infoSoft else c.surface, shape).let { if (active) it else it.border(1.dp, c.lineStrong, shape) }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val fg = if (active) c.info else c.textSecondary
+        Box(Modifier.size(6.dp).clip(CircleShape).background(fg))
+        Text(text, style = Augur.type.caption, color = fg)
+    }
+}
+
+/** One `.wk` row: Week 40 · Arm 40 · From 56 · Unlock→app flex · Search 56 · Top-4 52. */
+@Composable
+private fun WeekLine(cells: List<String>, header: Boolean = false, current: Boolean = false, armB: Boolean = false) {
+    val c = Augur.colors
+    val widths = listOf(40.dp, 40.dp, 56.dp, null, 56.dp, 52.dp)
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        Modifier.fillMaxWidth().height(if (header) 32.dp else 44.dp)
+            .let { if (current) it.clip(shape).background(c.accentSoft, shape) else it }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        cells.forEachIndexed { i, t ->
+            val m = widths[i]?.let { Modifier.width(it) } ?: Modifier.weight(1f)
+            when {
+                header -> Text(t.uppercase(), style = Augur.type.caption.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight(600)), color = c.textTertiary, modifier = m, maxLines = 1)
+                i == 1 -> Box(m) {
+                    val s = RoundedCornerShape(6.dp)
+                    Box(
+                        Modifier.size(24.dp).clip(s).background(if (armB) c.accent else Color.Transparent, s).let { if (armB) it else it.border(1.dp, c.lineStrong, s) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(t, style = Augur.type.caption.copy(fontWeight = FontWeight(600)), color = if (armB) c.onAccent else c.text) }
+                }
+                i >= 3 -> Text(t, style = Augur.type.footnote.copy(fontFamily = Augur.type.mono.fontFamily), color = c.text, modifier = m, maxLines = 1)
+                else -> Text(t, style = Augur.type.footnote, color = c.text, modifier = m, maxLines = 1)
+            }
+        }
+    }
+    if (!current) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+}
+
+/** The M0 `.xrow`: an outlined action row with an icon, title and hint. */
+@Composable
+private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, hint: String, onClick: () -> Unit) {
+    val c = Augur.colors
+    val shape = RoundedCornerShape(AugurRadius.radiusMd)
+    Row(
+        Modifier.padding(top = AugurSpace.space1).fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(1.dp, c.line, shape)
+            .pressable(pressedScale = 0.99f, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Glyph(icon, 20.dp)
+        Column {
+            Text(title, style = Augur.type.bodyStrong, color = c.text)
+            Text(hint, style = Augur.type.footnote, color = c.textSecondary)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Scorecard
+
+@Composable
+private fun Scorecard(vm: SettingsViewModel, onBack: () -> Unit) {
+    val s by vm.scorecardState.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.refresh() }
+    Frame("Scorecard", onBack) {
+        val st = s ?: return@Frame
+        ScorecardBody(st)
+    }
+}
+
+@Composable
+internal fun ScorecardBody(st: ScorecardState) {
+    val c = Augur.colors
+    Column(verticalArrangement = Arrangement.spacedBy(AugurSpace.space2)) {
+        Group {
+            Text(st.headline, style = Augur.type.title3, color = c.text)
+            Text(st.detail, style = Augur.type.footnote, color = c.textSecondary)
+        }
+        Row(Modifier.padding(top = AugurSpace.space2, start = 12.dp, end = 12.dp)) {
+            Overline("Metric", Modifier.weight(1f))
+            Overline("This week", Modifier.width(104.dp))
+            Overline("Last week", Modifier.width(104.dp))
+        }
+        Group {
+            st.rows.forEachIndexed { i, r ->
+                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.name, style = Augur.type.bodyStrong, color = c.text)
+                        Text(r.hint, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary)
+                    }
+                    Text(r.thisWeek, style = Augur.type.footnote.copy(fontFamily = Augur.type.mono.fontFamily), color = c.text, modifier = Modifier.width(104.dp))
+                    Text(r.lastWeek, style = Augur.type.footnote.copy(fontFamily = Augur.type.mono.fontFamily), color = c.textSecondary, modifier = Modifier.width(104.dp))
+                }
+            }
+        }
+        Overline("Corrections this week (${st.corrections.size})", Modifier.padding(top = AugurSpace.space2))
+        if (st.corrections.isEmpty()) Info("None. Long-press a suggestion for Not now or Never here.")
+        else Group {
+            st.corrections.forEach { r ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(r.app, style = Augur.type.body, color = c.text, modifier = Modifier.weight(1f))
+                    Text("${r.kind} · ${r.time}", style = Augur.type.footnote, color = c.textSecondary)
+                }
+            }
+        }
     }
 }
 

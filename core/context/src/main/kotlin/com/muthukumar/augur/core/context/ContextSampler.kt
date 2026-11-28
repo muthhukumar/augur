@@ -1,7 +1,5 @@
 package com.muthukumar.augur.core.context
 
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
 import com.muthukumar.augur.core.data.ContextSnapshot
 import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.LogDao
@@ -21,6 +19,7 @@ import javax.inject.Singleton
 @Singleton
 class ContextSampler @Inject constructor(
     private val wifi: WifiTracker,
+    private val home: HomeVisibility,
     private val location: LocationReader,
     private val device: DeviceSignals,
     private val motion: MotionState,
@@ -55,7 +54,7 @@ class ContextSampler @Inject constructor(
         return snapshot.copy(id = log.insertContext(snapshot))
     }
 
-    /** Wi-Fi first; a fused fix only while an Augur screen is in the foreground. */
+    /** Wi-Fi first; a fused fix only while home is visible. */
     suspend fun refreshPlace(): Long? {
         val now = clock.millis()
         val bssid = wifi.bssid
@@ -92,7 +91,7 @@ class ContextSampler @Inject constructor(
         )
     }
 
-    private fun foreground() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    private fun foreground() = home.visible
 
     private companion object { const val PLACE_CACHE_MS = 10 * 60 * 1000L }
 }

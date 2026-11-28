@@ -363,6 +363,39 @@ class EventIngestorTest {
         assertTrue(rows.none { it.homeOriginated })
     }
 
+    /** Spec: ABAB, "Each `ScreenOn` is stamped with its arm" (by its start time; none outside the 4 weeks or after Stop). */
+    @Test fun screenOnsAreStampedWithTheExperimentArm() = runBlocking {
+        val monday = Instant.parse("2026-11-23T00:00:00Z").toEpochMilli()
+        settings.updateData {
+            it.toBuilder().setExperiment(
+                com.muthukumar.augur.core.data.settings.Experiment.newBuilder().setStartTs(monday).setZone("UTC"),
+            ).build()
+        }
+        val day = 24 * hour
+        session(t0 - day, "maps")  // Sunday: before the start
+        session(t0, "maps")        // week 1: A
+        now = t0 + hour
+        ingestor().ingest()
+        session(t0 + 7 * day, "mail") // week 2: B
+        now = t0 + 7 * day + hour
+        ingestor().ingest()
+        settings.updateData { it.toBuilder().setExperiment(it.experiment.toBuilder().setStoppedTs(t0 + 8 * day)).build() }
+        session(t0 + 9 * day, "mail") // after Stop: unstamped
+        now = t0 + 9 * day + hour
+        ingestor().ingest()
+
+        val arms = db.logDao().allScreenOns().sortedBy { it.ts }.map { it.experimentArm }
+        val A = com.muthukumar.augur.core.data.ExperimentArm.A
+        val B = com.muthukumar.augur.core.data.ExperimentArm.B
+        assertEquals(listOf(null, A, B, null), arms)
+        // Arm A ranks with L0 alone; arm B with what FlagController enabled.
+        val s = settings.data.first().toBuilder().clearExperiment()
+            .setExperiment(com.muthukumar.augur.core.data.settings.Experiment.newBuilder().setStartTs(monday).setZone("UTC"))
+            .addRungs(com.muthukumar.augur.core.data.settings.RungState.newBuilder().setRung("L1").setOn(true).setWeight(1.0)).build()
+        assertEquals(setOf(com.muthukumar.augur.engine.Rung.L0), EngineFlags.live(s, t0).enabled)
+        assertEquals(setOf(com.muthukumar.augur.engine.Rung.L0, com.muthukumar.augur.engine.Rung.L1), EngineFlags.live(s, t0 + 7 * day).enabled)
+    }
+
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("augur-test").toFile()
 
     private companion object { const val SYSTEM_UI = "com.android.systemui" }
