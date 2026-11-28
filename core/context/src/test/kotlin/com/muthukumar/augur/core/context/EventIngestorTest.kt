@@ -183,7 +183,7 @@ class EventIngestorTest {
         assertTrue(db.countDao().allAppCounts().none { it.pkg == SYSTEM_UI })
         assertTrue(db.countDao().allTransitions().any { it.prevPkg == "maps" && it.nextPkg == "mail" })
         assertTrue(db.countDao().allTransitions().none { it.prevPkg == SYSTEM_UI || it.nextPkg == SYSTEM_UI })
-        assertEquals(1, settings.data.first().launchRepairVersion)
+        assertEquals(EventIngestor.REPAIR_VERSION, settings.data.first().launchRepairVersion)
     }
 
     @Test fun launchesCarryTheirContextAndPrevApp() = runBlocking {
@@ -305,6 +305,45 @@ class EventIngestorTest {
 
         RebuildCountsUseCase(db, CountUpdater(zone))()
         assertEquals(before, counts())
+    }
+
+    @Test fun shortcutLaunchCountsUnderItsOwnKeyAndRebuildMatches() = runBlocking {
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        now = t0 + 2_000
+        ingestor().ingest()
+
+        val sid = db.logDao().latestScreenOn()!!.id
+        db.logDao().insertLaunch(Launch(0, t0 + 5_000, "chat", "amma", LaunchSource.PREDICTION_ROW, 1, sid, homeOriginated = true))
+        ev(t0 + 5_400, ACTIVITY_RESUMED, "chat")
+        ev(t0 + 60_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
+        ev(t0 + 61_000, ACTIVITY_RESUMED, "mail")
+        now = t0 + 2 * min
+        assertEquals(2, ingestor().ingest().launches)
+
+        val (apps, transitions, _) = counts()
+        assertEquals(listOf("chat/amma", "mail"), apps.map { it.pkg })
+        // prev stays the app: mail followed chat.
+        assertEquals(1.0, transitions.single { it.prevPkg == "chat" && it.nextPkg == "mail" }.count, 0.0)
+        assertEquals(1, db.logDao().frequentShortcuts(1).size)
+        assertEquals(0, db.logDao().frequentShortcuts(3).size)
+
+        val before = counts()
+        RebuildCountsUseCase(db, CountUpdater(zone))()
+        assertEquals(before, counts())
+    }
+
+    @Test fun rebuildKeepsColdStartSeeds() = runBlocking {
+        val seed = com.muthukumar.augur.core.data.AppCount("maps", 10.0, t0, seeded = true)
+        db.countDao().insertAppCounts(listOf(seed))
+        session(t0, "maps")
+        now = t0 + hour
+        ingestor().ingest()
+        val real = db.countDao().allAppCounts().filter { !it.seeded }
+        assertEquals(listOf("maps" to 1.0), real.map { it.pkg to it.decayedCount })
+        RebuildCountsUseCase(db, CountUpdater(zone))()
+        assertEquals(listOf(seed), db.countDao().allAppCounts().filter { it.seeded })
+        assertEquals(real, db.countDao().allAppCounts().filter { !it.seeded })
     }
 
     @Test fun notificationClickWithin3sIsANotificationLaunch() = runBlocking {

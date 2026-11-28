@@ -61,6 +61,13 @@ android {
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Macrobenchmark target (:benchmark): the release build, profileable, signed with the release key
+        // so it installs over a release build's data (Augur stays onboarded and default home).
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+        }
     }
 
     compileOptions {

@@ -61,6 +61,7 @@ fun DebugScreen(
     placeName: (Long) -> String?,
     onRunReplay: () -> Unit,
     onExport: () -> Unit,
+    onSeed: () -> Unit,
     onGrantUsage: () -> Unit,
     onGrantRuntime: () -> Unit,
 ) {
@@ -104,7 +105,7 @@ fun DebugScreen(
         }
 
         item { Overline("Engine") }
-        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport) }
+        item { EnginePanel(engine, label, placeName, zone, onRunReplay, onExport, onSeed) }
 
         if (gaps.isNotEmpty()) {
             item {
@@ -199,6 +200,7 @@ private fun EnginePanel(
     zone: ZoneId,
     onRunReplay: () -> Unit,
     onExport: () -> Unit,
+    onSeed: () -> Unit,
 ) {
     val c = Augur.colors
     val t = Augur.type
@@ -217,6 +219,7 @@ private fun EnginePanel(
                 ActionText("Run replay now", onRunReplay, Modifier.weight(1f))
                 ActionText("Export database", onExport, Modifier.weight(1f))
             }
+            ActionText("Seed from usage stats (first-run state)", onSeed)
         }
         if (e.results.isNotEmpty()) {
             Group {

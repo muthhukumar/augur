@@ -41,6 +41,12 @@ class ContextSampler @Inject constructor(
         return build(now, place?.placeId, prevPkg)
     }
 
+    /** The place now: the cached one if under 10 minutes old, else resolved (Wi-Fi, then a fix). */
+    suspend fun placeNow(): Long? {
+        val now = clock.millis()
+        return cached?.takeIf { now - it.at < PLACE_CACHE_MS }?.placeId ?: refreshPlace()
+    }
+
     override suspend fun sampleAndStore(): ContextSnapshot {
         val now = clock.millis()
         val place = cached?.takeIf { now - it.at < PLACE_CACHE_MS }?.placeId ?: refreshPlace()

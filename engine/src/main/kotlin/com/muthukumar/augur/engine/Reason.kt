@@ -21,13 +21,14 @@ private val DAYS = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fri
 
 /**
  * The one-line "Why this?" text. [label] turns a package into its app name; [placeName] names a
- * place id ("Office"), or null for an unnamed place.
+ * place id ("Office"), or null for an unnamed place. A [widget]'s evidence is uses (taps, pins,
+ * looks), not opens.
  */
-fun Reason.render(label: (String) -> String, placeName: (Long) -> String?): String = when (this) {
-    is Reason.Recent -> "Opened ${ago(agoMs)}"
-    is Reason.Frequent -> "One of your most-opened apps lately"
+fun Reason.render(label: (String) -> String, placeName: (Long) -> String?, widget: Boolean = false): String = when (this) {
+    is Reason.Recent -> "${if (widget) "Used" else "Opened"} ${ago(agoMs)}"
+    is Reason.Frequent -> if (widget) "Your most-used widget lately" else "One of your most-opened apps lately"
     is Reason.After -> if (prev == Features.UNLOCK) "Often opened right after unlocking" else "Often opened after ${label(prev)}"
-    is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} opens"
+    is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} ${if (widget) "uses" else "opens"}"
 }
 
 private fun Reason.Feature.phrase(label: (String) -> String, placeName: (Long) -> String?): String = when (family) {

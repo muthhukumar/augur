@@ -59,7 +59,10 @@ data class Launch(
     val slot: Int?,
     val screenOnId: Long,
     val homeOriginated: Boolean,
-)
+) {
+    /** The count key: `pkg`, or `pkg/shortcutId` for a shortcut (engine `Cand.key`). */
+    val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
+}
 
 /**
  * One screen session (SCREEN_INTERACTIVE → SCREEN_NON_INTERACTIVE). Its id doubles as
@@ -156,11 +159,17 @@ data class NonLaunchPackage(
 
 // ------------------------------------------------------------------ derived (rebuildable from raw)
 
-@Entity(primaryKeys = ["pkg"])
+/**
+ * L0's decayed count per candidate key. A [seeded] row is the onboarding cold-start seed (30 days
+ * of usage stats); it sits beside the real row, is never touched by launches or rebuilds, and
+ * replay never reads it.
+ */
+@Entity(primaryKeys = ["pkg", "seeded"])
 data class AppCount(
     val pkg: String,
     val decayedCount: Double,
     val lastTs: Long,
+    @androidx.room.ColumnInfo(defaultValue = "0") val seeded: Boolean = false,
 )
 
 @Entity(primaryKeys = ["prevPkg", "nextPkg"])

@@ -7,11 +7,14 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 
 @Database(
-    version = 4,
+    version = 5,
     exportSchema = true,
     // v2 (M2): AppMeta and WidgetSlot. Adding tables is automatic; the M1 log is kept.
-    // v3 (M3): ReplayResult. v4: NonLaunchPackage.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    // v3 (M3): ReplayResult. v4: NonLaunchPackage. v5 (M4): AppCount.seeded (part of the key).
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5),
+    ],
     entities = [
         UsageEvent::class, Launch::class, ScreenOn::class, ContextSnapshot::class, Shown::class,
         Feedback::class, NotificationEvent::class, PlaceObservation::class,

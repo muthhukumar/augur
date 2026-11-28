@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                     placeName = vm::placeName,
                     onRunReplay = vm::runReplay,
                     onExport = { vm.export(::share) },
+                    onSeed = vm::seedFirstRun,
                     onGrantUsage = {
                         startActivity(
                             Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:$packageName")),

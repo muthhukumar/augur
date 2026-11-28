@@ -121,6 +121,23 @@ interface LogDao {
     @Query("SELECT pkg FROM Launch WHERE screenOnId = :screenOnId AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts DESC, id DESC LIMIT 1")
     suspend fun lastLaunchPkg(screenOnId: Long): String?
 
+    /** Spec: shortcuts you've launched through Augur [min] or more times are candidates. */
+    @Query(
+        "SELECT pkg, shortcutId FROM Launch WHERE homeOriginated = 1 AND shortcutId IS NOT NULL " +
+            "GROUP BY pkg, shortcutId HAVING COUNT(*) >= :min",
+    )
+    suspend fun frequentShortcuts(min: Int): List<ShortcutKey>
+
+    /** Widget feedback in time order, with the context of the screen session it happened in. */
+    @Query(
+        "SELECT f.ts AS ts, f.kind AS kind, f.widgetId AS widgetId, c.placeId AS placeId, c.motion AS motion, " +
+            "c.headphones AS headphones, c.charging AS charging FROM Feedback f " +
+            "LEFT JOIN ContextSnapshot c ON c.id = f.contextId WHERE f.widgetId IS NOT NULL ORDER BY f.ts, f.id",
+    )
+    suspend fun widgetFeedback(): List<WidgetFeedback>
+
+    @Query("SELECT COUNT(*) FROM Feedback") suspend fun feedbackCount(): Int
+
     @Query("SELECT COUNT(*) FROM UsageEvent")
     suspend fun eventCount(): Int
 
@@ -155,6 +172,18 @@ interface LogDao {
     suspend fun gapList(): List<UsageEvent>
 }
 
+data class ShortcutKey(val pkg: String, val shortcutId: String)
+
+data class WidgetFeedback(
+    val ts: Long,
+    val kind: FeedbackKind,
+    val widgetId: Int,
+    val placeId: Long?,
+    val motion: Motion?,
+    val headphones: Boolean?,
+    val charging: Boolean?,
+)
+
 data class SessionContext(
     val screenOnId: Long,
     val placeId: Long?,
@@ -180,7 +209,7 @@ data class LaunchWithContext(
 
 @Dao
 interface CountDao {
-    @Query("SELECT * FROM AppCount WHERE pkg = :pkg")
+    @Query("SELECT * FROM AppCount WHERE pkg = :pkg AND seeded = 0")
     suspend fun appCount(pkg: String): AppCount?
 
     @Upsert suspend fun upsertAppCount(count: AppCount)
@@ -197,11 +226,15 @@ interface CountDao {
     )
     suspend fun addFeature(key: String, pkg: String, delta: Double)
 
-    @Query("DELETE FROM AppCount") suspend fun clearAppCounts()
+    /** Real counts only; seeds survive a rebuild. */
+    @Query("DELETE FROM AppCount WHERE seeded = 0") suspend fun clearAppCounts()
+    @Query("DELETE FROM AppCount WHERE seeded = 1") suspend fun clearSeeds()
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAppCounts(rows: List<AppCount>)
+    @Query("SELECT COUNT(*) FROM AppCount WHERE seeded = 1") suspend fun seedCount(): Int
     @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()
     @Query("DELETE FROM FeatureCount") suspend fun clearFeatures()
 
-    @Query("SELECT * FROM AppCount ORDER BY pkg") suspend fun allAppCounts(): List<AppCount>
+    @Query("SELECT * FROM AppCount ORDER BY pkg, seeded") suspend fun allAppCounts(): List<AppCount>
     @Query("SELECT * FROM TransitionCount ORDER BY prevPkg, nextPkg") suspend fun allTransitions(): List<TransitionCount>
     @Query("SELECT * FROM FeatureCount ORDER BY featureKey, pkg") suspend fun allFeatures(): List<FeatureCount>
 }

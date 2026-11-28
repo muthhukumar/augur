@@ -105,7 +105,7 @@ class EngineTest {
         val focus = Filters(focusActive = true, focusTagged = setOf("a"), neverHere = setOf("b"), notNow = setOf("c"))
         val row = ranker.rank(ranked, focus)
         assertEquals(listOf("d", "e", null, null), row.slots.map { it?.cand?.key })
-        assertTrue(row.shown.none { it.cand.key in setOf("a", "b", "c") })
+        assertTrue(row.shown.none { it.second.cand.key in setOf("a", "b", "c") })
         // Outside focus hours the focus tag doesn't hide anything.
         assertEquals("a", ranker.rank(ranked, focus.copy(focusActive = false)).slots[0]?.cand?.key)
     }
@@ -114,7 +114,7 @@ class EngineTest {
     fun `confidence threshold leaves slots empty`() {
         val row = RowRanker().rank(listOf(r("a", 0.6), r("b", 0.06), r("c", 0.049), r("d", 0.01)), Filters())
         assertEquals(listOf("a", "b", null, null), row.slots.map { it?.cand?.key })
-        assertEquals(listOf(1, 2, 0, 0), row.shown.map { it.slot })
+        assertEquals(listOf(1, 2, 5, 6), row.shown.map { it.second.slot })
     }
 
     @Test
@@ -152,5 +152,67 @@ class EngineTest {
         val ms = (System.nanoTime() - start) / 1e6 / runs
         println("rank+row for 300 candidates, L0+L1+L2: %.3f ms (JVM, warm)".format(ms))
         assertTrue(ms < 8.0, "took $ms ms")
+    }
+
+    // ------------------------------------------------------------------ M4
+
+    @Test
+    fun `row second page holds ranks 5-8 the row doesn't show, and Shown carries ranks`() {
+        val ranked = listOf(r("a", 0.3), r("b", 0.2), r("c", 0.1), r("d", 0.08), r("e", 0.04), r("f", 0.03), r("g", 0.02), r("h", 0.01), r("i", 0.005))
+        val row = RowRanker().rank(ranked, Filters(notNow = setOf("b")))
+        assertEquals(listOf("a", "c", "d", null), row.slots.map { it?.cand?.key }) // e is under τ
+        assertEquals(listOf("e", "f", "g", "h"), row.more.map { it.cand.key }) // asked for: no confidence rule
+        assertEquals(listOf(5, 6, 7, 8), row.more.map { it.slot })
+        // Ranks are among the eligible (b filtered out), every slot and page-2 entry is logged.
+        assertEquals(listOf(1 to "a", 2 to "c", 3 to "d", 4 to "e"), row.shown.take(4).map { it.first to it.second.cand.key })
+        assertTrue(row.shown.none { it.second.cand.key == "b" })
+    }
+
+    @Test
+    fun `focus hides a tagged app's shortcuts too`() {
+        val ranked = listOf(Ranked(Cand("chat", "amma"), 0.4, null), r("chat", 0.3), r("mail", 0.2))
+        val row = RowRanker().rank(ranked, Filters(focusActive = true, focusTagged = setOf("chat")))
+        assertEquals(listOf("mail", null, null, null), row.slots.map { it?.cand?.key })
+    }
+
+    @Test
+    fun `shortcuts count under their own key, apart from their app`() {
+        val engine = Engine()
+        repeat(3) { engine.onLaunch(ctx(at(0, 9 + it)), Cand("chat", "amma")) }
+        engine.onLaunch(ctx(at(0, 14)), Cand("chat"))
+        assertEquals(3.0, engine.counts.launches("chat/amma"))
+        assertEquals(1.0, engine.counts.launches("chat"))
+    }
+
+    @Test
+    fun `widget feedback weights are fractional, and a count never goes below zero`() {
+        val counts = Counts()
+        val f = ctx(at(0, 9)).toLaunchFeatures()
+        counts.apply("widget:1", at(0, 9), f, weight = 2.0) // pin
+        counts.apply("widget:1", at(0, 9), f, weight = 0.3) // dwell
+        counts.apply("widget:2", at(0, 9), f, weight = -0.5) // swipe-away
+        assertEquals(2.3, counts.decayedAt("widget:1", at(0, 9)), 1e-9)
+        assertEquals(2.3, counts.launches("widget:1"), 1e-9)
+        assertEquals(0.0, counts.decayedAt("widget:2", at(0, 9)))
+        assertEquals(0.0, counts.launches("widget:2"))
+        val ranked = Engine(counts).rank(ctx(at(7, 9)), listOf(Cand("w", widgetId = 2), Cand("w", widgetId = 1)), setOf(Rung.L0, Rung.L2))
+        assertEquals(1, ranked.first().cand.widgetId)
+    }
+
+    @Test
+    fun `seeds add to L0 and decay with its half-life, but never to L1 or L2`() {
+        val counts = Counts()
+        val now = at(7, 9)
+        counts.loadSeed("maps", 10.0, at(0, 9)) // last used a week ago: half left
+        assertEquals(5.0, counts.decayedAt("maps", now), 1e-9)
+        assertEquals(at(0, 9), counts.lastTs("maps"))
+        assertEquals(0.0, counts.launches("maps"))
+        assertEquals(0.0, counts.transition(Features.UNLOCK, "maps"))
+        // A real launch adds on top; the seed keeps decaying on its own.
+        counts.apply("maps", now, ctx(now).toLaunchFeatures())
+        assertEquals(6.0, counts.decayedAt("maps", now), 1e-9)
+        assertEquals(now, counts.lastTs("maps"))
+        val seeded = Engine(counts).rank(ctx(now + 3_600_000L), listOf(Cand("maps"), Cand("x")), setOf(Rung.L0))
+        assertEquals("maps", seeded.first().cand.key)
     }
 }

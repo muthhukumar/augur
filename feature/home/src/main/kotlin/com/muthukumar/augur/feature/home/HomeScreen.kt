@@ -109,10 +109,25 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val focusUntil by vm.focusUntil.collectAsStateWithLifecycle()
     val overlay by vm.overlay.collectAsStateWithLifecycle()
     val refused by vm.bindRefused.collectAsStateWithLifecycle()
+    val row by vm.row.collectAsStateWithLifecycle()
+    val visit by vm.visit.collectAsStateWithLifecycle()
     val haptics = rememberAugurHaptics()
     val launchOptions = rememberLaunchOptions()
     val scope = rememberCoroutineScope()
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
+    val rowActions = remember(vm, launchOptions) {
+        object : RowActions {
+            override suspend fun appIcon(app: AppEntry, px: Int) = vm.icon(app, px)
+            override suspend fun entryIcon(e: com.muthukumar.augur.core.context.RowEntry, px: Int) =
+                e.shortcut?.let { vm.icon(it, px) } ?: vm.icon(e.app, px)
+            override fun open(e: com.muthukumar.augur.core.context.RowEntry, bounds: androidx.compose.ui.geometry.Rect?) {
+                scope.launch {
+                    if (!vm.launch(e, LaunchSource.PREDICTION_ROW, e.slot, launchOptions.rect(bounds), launchOptions.bundle(bounds))) haptics.reject()
+                }
+            }
+            override fun menu(e: com.muthukumar.augur.core.context.RowEntry) = vm.show(Overlay.Action(e))
+        }
+    }
 
     // Pin countdown and focus hours move on while home is visible; ranking never does.
     LaunchedEffect(Unit) {
@@ -122,7 +137,18 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // The first touch anywhere freezes the row until home is left (no refinement after it).
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).type ==
+                        androidx.compose.ui.input.pointer.PointerEventType.Press
+                    ) vm.onTouch()
+                }
+            }
+        },
+    ) {
         HomeScrim()
         Column(
             Modifier
@@ -161,7 +187,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 }
             }
             Box(Modifier.semantics { traversalIndex = 0f }) {
-                WidgetStack(vm, widgets, now, onAdd = { vm.show(Overlay.WidgetPicker) })
+                WidgetStack(vm, widgets, now, visit, best = vm::bestWidget, onAdd = { vm.show(Overlay.WidgetPicker) })
             }
             Spacer(Modifier.height(AugurSpace.space2))
             // Cards enter only on return home (the card flow changes then), never while visible.
@@ -180,12 +206,12 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                                 is HomeCard.Permission -> actions.fixPermission(c.missing)
                                 else -> Unit
                             }
-                        }, onDismiss = { vm.dismiss(c) })
+                        }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
                         Spacer(Modifier.height(AugurSpace.space3))
                     }
                 }
             }
-            PredictionTray(Modifier.semantics { traversalIndex = 1f })
+            PredictionRow(row, visit, rowActions, Modifier.semantics { traversalIndex = 1f })
             Spacer(Modifier.height(AugurSpace.space4))
             Dock(
                 dock = dock,
@@ -216,6 +242,19 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
             })
             Overlay.WidgetPicker -> WidgetPicker(vm, refused, onPick = actions::addWidget, onDismiss = vm::closeOverlays)
             is Overlay.DockPicker -> DockPicker(vm, apps, onPick = { vm.pinToDock(it, o.slot) }, onDismiss = vm::closeOverlays)
+            is Overlay.Action -> ActionSheet(
+                e = o.entry,
+                placeName = vm.placeNow().second,
+                placeKnown = vm.placeNow().first,
+                dockFull = dock.none { it == null },
+                actions = rowActions,
+                onNotNow = { vm.notNow(o.entry) },
+                onNeverHere = { vm.neverHere(o.entry) },
+                onPin = { vm.pinToDock(o.entry) },
+                onAppInfo = { vm.appInfo(o.entry, null) },
+                onDismiss = vm::closeOverlays,
+            )
+            is Overlay.DockReplace -> DockReplaceSheet(o.app, dock, rowActions, onPick = { slot -> vm.pinPredicted(o.app, slot) }, onDismiss = vm::closeOverlays)
             else -> Unit
         }
     }
@@ -251,29 +290,6 @@ private fun FocusChip(until: String, onClick: () -> Unit) {
         ) {
             Glyph(AugurGlyphs.focus, AugurSize.iconSm, Augur.colors.homeText)
             Text("Focus until $until", style = homeTextStyle(Augur.type.caption))
-        }
-    }
-}
-
-/**
- * The prediction row's tray. M2 has no predictions, so it shows the designed "no confident
- * predictions" state: an empty tray with its page dots. Predictions fill it from M4.
- */
-@Composable
-private fun PredictionTray(modifier: Modifier) {
-    Box(
-        modifier
-            .padding(horizontal = AugurSize.gutter)
-            .fillMaxWidth()
-            .height(AugurSize.rowTrayHeight)
-            .homeGlass(RoundedCornerShape(AugurRadius.radiusXl))
-            .semantics { contentDescription = "Suggested apps. None yet." },
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(2) { i ->
-                Box(Modifier.size(AugurSize.stackDot).alpha(if (i == 0) 1f else 0.4f).clip(CircleShape).background(Augur.colors.homeText))
-            }
         }
     }
 }
@@ -367,7 +383,7 @@ private fun SearchPill(modifier: Modifier, onClick: () -> Unit) {
 
 /** One 72 dp card. Tap acts on it; a sideways swipe past 40% of its width dismisses it. */
 @Composable
-private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> Unit) {
+private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> Unit, onName: (String) -> Unit) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     val scope = rememberCoroutineScope()
@@ -378,6 +394,8 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
         is HomeCard.Permission -> CardContent(AugurGlyphs.alert, card.missing.title, card.missing.body, Tone.DANGER)
         is HomeCard.Gap -> CardContent(AugurGlyphs.alert, "Some activity wasn't recorded", "${card.range}. Suggestions may be less sure today.", Tone.INFO)
         is HomeCard.Message -> CardContent(AugurGlyphs.alert, card.text, "Tap to dismiss.", Tone.PLAIN)
+        is HomeCard.PlaceName -> CardContent(AugurGlyphs.pin, "Name this place? ${ordinal(card.visits)} visit", "", Tone.PLAIN)
+        HomeCard.FirstRun -> CardContent(AugurGlyphs.sparkle, "Suggestions get better this week", "Started from 30 days of usage history. Swipe to dismiss.", Tone.PLAIN)
     }
     val (well, glyph) = when (tone) {
         Tone.DANGER -> c.dangerSoft to c.danger
@@ -417,7 +435,12 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
                         past = false
                     },
                 )
-                .pressable(pressedScale = 0.98f) { if (card is HomeCard.Message) onDismiss() else onClick() }
+                .let { m ->
+                    when (card) {
+                        is HomeCard.PlaceName, HomeCard.FirstRun -> m // acted on by its chips, or a swipe
+                        else -> m.pressable(pressedScale = 0.98f) { if (card is HomeCard.Message) onDismiss() else onClick() }
+                    }
+                }
                 .semantics {
                     customActions = listOf(CustomAccessibilityAction("Dismiss card") { onDismiss(); true })
                 }
@@ -430,11 +453,44 @@ private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> U
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (card is HomeCard.PlaceName) {
+                    // Home / Office / Skip (asked once; a swipe is Skip).
+                    Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Home", "Office").forEach { name ->
+                            NameChip(name, ghost = false) {
+                                haptics.correction()
+                                onName(name)
+                            }
+                        }
+                        NameChip("Skip", ghost = true, onClick = onDismiss)
+                    }
+                } else {
+                    Text(body, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (card is HomeCard.Permission) Glyph(AugurGlyphs.chevR, AugurSize.iconMd)
         }
     }
+}
+
+/** A 28 dp chip on the place-naming card, inside a 48 dp touch target. */
+@Composable
+private fun NameChip(text: String, ghost: Boolean, onClick: () -> Unit) {
+    val c = Augur.colors
+    val shape = RoundedCornerShape(AugurRadius.radiusFull)
+    Box(Modifier.height(36.dp).pressable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.height(28.dp).clip(shape).let { if (ghost) it else it.border(1.dp, c.lineStrong, shape) }.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, style = Augur.type.caption, color = if (ghost) c.textSecondary else c.text)
+        }
+    }
+}
+
+private fun ordinal(n: Int): String {
+    val suffix = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
+    return "$n$suffix"
 }
 
 private enum class Tone { DANGER, INFO, PLAIN }

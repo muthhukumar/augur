@@ -11,8 +11,12 @@ import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AppLauncher
 import com.muthukumar.augur.core.context.HomeSession
+import com.muthukumar.augur.core.context.Corrections
+import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Permissions
+import com.muthukumar.augur.core.context.RowController
+import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.data.AppMeta
 import com.muthukumar.augur.core.data.Feedback
@@ -63,6 +67,10 @@ sealed interface HomeCard {
     data class Permission(val missing: MissingPermission) : HomeCard
     data class Gap(val gapTs: Long, val range: String) : HomeCard
     data class Message(val text: String) : HomeCard
+    /** After the 5th visit to an unnamed place; asked once per place. */
+    data class PlaceName(val placeId: Long, val visits: Int) : HomeCard
+    /** The first week after onboarding: the row started from seeded usage history. */
+    data object FirstRun : HomeCard
 }
 
 /** What covers home right now. Home (the button) closes all of them. */
@@ -72,6 +80,10 @@ sealed interface Overlay {
     data object Context : Overlay
     data object WidgetPicker : Overlay
     data class DockPicker(val slot: Int) : Overlay
+    /** Long-press on a predicted app or shortcut. */
+    data class Action(val entry: RowEntry) : Overlay
+    /** "Pin to dock" with a full dock: tap the dock app to replace. */
+    data class DockReplace(val app: AppEntry) : Overlay
 }
 
 data class ContextInfo(
@@ -98,11 +110,16 @@ class HomeViewModel @Inject constructor(
     private val placeDao: PlaceDao,
     private val settings: SettingsStore,
     val widgetHost: WidgetHost,
+    private val rows: RowController,
+    private val corrections: Corrections,
     private val clock: Clock,
     private val zone: ZoneId,
 ) : ViewModel() {
 
     val apps: StateFlow<List<AppEntry>> = catalog.apps
+
+    /** The prediction row and everything ranked with it. Changes only on return home (and the one allowed refinement). */
+    val row: StateFlow<LiveRow?> = rows.row
 
     private val _permissions = MutableStateFlow(permissionsReader.read())
     val permissions: StateFlow<PermissionState> = _permissions.asStateFlow()
@@ -123,10 +140,15 @@ class HomeViewModel @Inject constructor(
     private val transient = MutableStateFlow<HomeCard.Message?>(null)
     private val dismissedPermission = MutableStateFlow<MissingPermission?>(null)
 
+    /** Never more than one card; the most urgent wins. Read on return home (`now` ticks then). */
     val card: StateFlow<HomeCard?> = combine(
-        _permissions, log.gaps(), settings.data, transient, dismissedPermission,
-    ) { p, gaps, s, message, dismissed ->
-        message ?: permissionCard(p, dismissed) ?: gapCard(gaps.firstOrNull()?.ts, s)
+        combine(_permissions, log.gaps(), settings.data, transient, dismissedPermission) { p, gaps, s, message, dismissed ->
+            message ?: permissionCard(p, dismissed) ?: gapCard(gaps.firstOrNull()?.ts, s) ?: firstRunCard(s)
+        },
+        placeDao.places(), settings.data, _now,
+    ) { card, places, s, _ ->
+        // Place naming outranks the first-run card, but not warnings.
+        if (card != null && card != HomeCard.FirstRun) card else placeCard(places, s) ?: card
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Focus hours right now: the end time ("13:00"), or null outside focus hours. */
@@ -153,11 +175,52 @@ class HomeViewModel @Inject constructor(
         _bindRefused.value = info.provider.flattenToString()
     }
 
+    private val _visit = MutableStateFlow(0)
+    /** Counts returns home: the row's page and the widget stack reset on each. */
+    val visit: StateFlow<Int> = _visit.asStateFlow()
+
     fun onResume() {
+        _visit.value++
         _permissions.value = permissionsReader.read()
         _now.value = clock.millis()
         transient.value = null
         session.onHomeShown(canIngest = _permissions.value.usageAccess)
+        rows.onShown()
+        visitStart = clock.millis()
+        launchedThisVisit = false
+        widgetSince = visitStart
+    }
+
+    /** Home left the screen (an app opened, or the screen turned off). */
+    fun onStop() {
+        recordDwell()
+        rows.onHidden()
+    }
+
+    fun onTouch() = rows.onTouch()
+
+    // ---------------------------------------------------------------- widget dwell
+
+    private var visitStart = 0L
+    private var launchedThisVisit = false
+    private var currentWidget: StackWidget? = null
+    private var widgetSince = 0L
+    private var widgetTappedThisVisit = false
+
+    /** The stack shows [w] from now (first shown, or swiped to). */
+    fun widgetShown(w: StackWidget?) {
+        if (w?.id == currentWidget?.id) return
+        currentWidget = w
+        widgetSince = clock.millis()
+    }
+
+    /** Spec: dwell ≥ 2 s with no launch counts 0.3 for the widget that was showing. */
+    private fun recordDwell() {
+        val w = currentWidget
+        if (w != null && !launchedThisVisit && !widgetTappedThisVisit && clock.millis() - maxOf(widgetSince, visitStart) >= DWELL_MS) {
+            viewModelScope.launch { feedback(FeedbackKind.WIDGET_DWELL, w) }
+        }
+        widgetTappedThisVisit = false
     }
 
     fun tick() {
@@ -168,15 +231,73 @@ class HomeViewModel @Inject constructor(
 
     /** Returns false if the app couldn't start; home then shows why. */
     suspend fun launch(app: AppEntry, source: LaunchSource, slot: Int?, bounds: Rect?, opts: Bundle? = null): Boolean {
+        launchedThisVisit = true
         val ok = launcher.launch(app, source, slot, bounds, opts)
         if (!ok) transient.value = HomeCard.Message("${app.label} isn't installed anymore.")
         return ok
     }
 
-    suspend fun launch(s: ShortcutEntry, bounds: Rect?, opts: Bundle? = null): Boolean {
-        val ok = launcher.launch(s, LaunchSource.SEARCH, null, bounds, opts)
+    suspend fun launch(s: ShortcutEntry, bounds: Rect?, opts: Bundle? = null, source: LaunchSource = LaunchSource.SEARCH, slot: Int? = null): Boolean {
+        launchedThisVisit = true
+        val ok = launcher.launch(s, source, slot, bounds, opts)
         if (!ok) transient.value = HomeCard.Message("${s.label} isn't available anymore.")
         return ok
+    }
+
+    /** A predicted app or shortcut: from the row (slots 1–8) or the zero-query grid (source SEARCH). */
+    suspend fun launch(e: RowEntry, source: LaunchSource, slot: Int?, bounds: Rect?, opts: Bundle?): Boolean {
+        val s = e.shortcut
+        return if (s != null) launch(s, bounds, opts, source, slot) else launch(e.app, source, slot, bounds, opts)
+    }
+
+    /** Typed-search ties break by blended p (spec). */
+    fun p(key: String): Double = rows.latest()?.p?.get(key) ?: 0.0
+
+    /** Ranks 1–8 for this moment, for the zero-query grid (read when search opens). */
+    fun suggested(): List<RowEntry> = rows.latest()?.top8.orEmpty()
+
+    /** The widget ranked first now, read on return home. */
+    fun bestWidget(): Int? = rows.latest()?.widgets?.firstOrNull()?.widgetId
+
+    /** Place of the latest ranking, for "Never here". */
+    fun placeNow(): Pair<Boolean, String?> = rows.latest().let { (it?.ctx?.placeId != null) to it?.placeName }
+
+    fun zeroQueryShown() = rows.zeroQueryShown()
+
+    // ---------------------------------------------------------------- corrections (action sheet)
+
+    /** Spec: each action writes a `Feedback` row and applies immediately: the slot clears, the rest waits. */
+    fun notNow(e: RowEntry) = correct(e) { corrections.notNow(e.key, it.snapshot) }
+
+    fun neverHere(e: RowEntry) = correct(e) { corrections.neverHere(e.key, it.snapshot) }
+
+    /** Pins the app (a shortcut's app) to the first free dock slot, or asks which dock app to replace. */
+    fun pinToDock(e: RowEntry) {
+        val free = dock.value.indexOfFirst { it == null }
+        if (free < 0) {
+            _overlay.value = Overlay.DockReplace(e.app)
+            return
+        }
+        pinPredicted(e.app, free)
+    }
+
+    /** Pin from the row: the PIN feedback row, then the dock slot. The app leaves the row (docked apps aren't candidates). */
+    fun pinPredicted(app: AppEntry, slot: Int) = viewModelScope.launch {
+        rows.latest()?.let { corrections.pin(app.pkg, it.snapshot) }
+        pinToDock(app, slot).join()
+        rows.clear(app.pkg)
+    }
+
+    fun appInfo(e: RowEntry, bounds: Rect?) {
+        _overlay.value = Overlay.None
+        runCatching { catalog.openAppInfo(e.app, bounds) }
+    }
+
+    private fun correct(e: RowEntry, write: suspend (LiveRow) -> Unit) {
+        val r = rows.latest() ?: return
+        _overlay.value = Overlay.None
+        rows.clear(e.key)
+        viewModelScope.launch { write(r) }
     }
 
     suspend fun shortcuts(): List<ShortcutEntry> = catalog.shortcuts()
@@ -217,7 +338,24 @@ class HomeViewModel @Inject constructor(
 
     fun unpinWidget(w: StackWidget) = viewModelScope.launch { homeDao.pinWidget(w.id, null) }
 
-    fun widgetTapped(w: StackWidget) = viewModelScope.launch { feedback(FeedbackKind.WIDGET_TAP, w) }
+    fun widgetTapped(w: StackWidget) = viewModelScope.launch {
+        widgetTappedThisVisit = true
+        feedback(FeedbackKind.WIDGET_TAP, w)
+    }
+
+    /** "Why this?" for a widget: its pin, or the reason it ranks where it does now. */
+    fun widgetWhy(w: StackWidget): String {
+        val until = w.pinnedUntil?.takeIf { it > clock.millis() }
+        if (until != null) return "Pinned until ${DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(Instant.ofEpochMilli(until))}"
+        val ranked = rows.latest()?.widgets.orEmpty()
+        val i = ranked.indexOfFirst { it.widgetId == w.id }
+        val why = ranked.getOrNull(i)?.why
+        return when {
+            why != null -> why
+            i == 0 && ranked.size > 1 -> "First in your stack. Augur learns from taps, pins and swipes."
+            else -> "Augur learns which widget you need from taps, pins and swipes."
+        }
+    }
     fun widgetSwiped(w: StackWidget) = viewModelScope.launch { feedback(FeedbackKind.WIDGET_SWIPE, w) }
 
     private suspend fun feedback(kind: FeedbackKind, w: StackWidget) {
@@ -250,8 +388,27 @@ class HomeViewModel @Inject constructor(
             is HomeCard.Message -> transient.value = null
             is HomeCard.Permission -> dismissedPermission.value = card.missing
             is HomeCard.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(card.gapTs).build() }
+            is HomeCard.PlaceName -> promptedPlace(card.placeId)
+            HomeCard.FirstRun -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }
         }
     }
+
+    /** "Home" or "Office" from the place-naming card. */
+    fun namePlace(card: HomeCard.PlaceName, name: String) = viewModelScope.launch {
+        placeDao.allPlaces().firstOrNull { it.id == card.placeId }?.let { placeDao.updatePlace(it.copy(name = name)) }
+        promptedPlace(card.placeId)
+    }
+
+    private suspend fun promptedPlace(id: Long) {
+        settings.updateData { if (id in it.placePromptedList) it else it.toBuilder().addPlacePrompted(id).build() }
+    }
+
+    private fun placeCard(places: List<com.muthukumar.augur.core.data.Place>, s: AugurSettings): HomeCard? =
+        places.firstOrNull { it.name == null && it.visitCount >= PLACE_PROMPT_VISITS && it.id !in s.placePromptedList }
+            ?.let { HomeCard.PlaceName(it.id, it.visitCount) }
+
+    private fun firstRunCard(s: AugurSettings): HomeCard? =
+        if (s.onboardedTs > 0 && !s.firstRunDismissed && clock.millis() - s.onboardedTs < FIRST_RUN_MS) HomeCard.FirstRun else null
 
     private fun permissionCard(p: PermissionState, dismissed: MissingPermission?): HomeCard? {
         val missing = when {
@@ -315,6 +472,9 @@ class HomeViewModel @Inject constructor(
         const val MAX_WIDGET_DP = 220f
         const val ROW_DP = 88f
         const val GAP_CARD_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        const val FIRST_RUN_MS = 7L * 24 * 60 * 60 * 1000
+        const val PLACE_PROMPT_VISITS = 5
+        const val DWELL_MS = 2_000L
         private val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     }
 }

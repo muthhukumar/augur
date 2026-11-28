@@ -105,8 +105,8 @@ object SqliteSource {
         // Same rule as the phone's LogDao.allLaunches: launches of non-launch packages don't count.
         val skip = if (hasTable(conn, "NonLaunchPackage")) " WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage)" else ""
         conn.createStatement().use { st ->
-            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated FROM Launch$skip").use { r ->
-                while (r.next()) launches += RLaunch(r.getLong(1), r.getLong(2), r.getString(3), r.getLong(4), r.getInt(5) != 0)
+            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated, shortcutId FROM Launch$skip").use { r ->
+                while (r.next()) launches += RLaunch(r.getLong(1), r.getLong(2), r.getString(3), r.getLong(4), r.getInt(5) != 0, r.getString(6))
             }
         }
         val contexts = HashMap<Long, RContext>()

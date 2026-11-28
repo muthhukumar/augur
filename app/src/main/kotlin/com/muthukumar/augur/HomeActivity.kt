@@ -82,10 +82,16 @@ class HomeActivity : ComponentActivity(), HomeActions {
     override fun onStop() {
         super.onStop()
         vm.widgetHost.stopListening()
+        vm.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        // Macrobenchmark: onResume → the next frame committed (budget 16 ms with the updated row).
+        android.os.Trace.beginAsyncSection("Augur.returnHome", 0)
+        window.decorView.viewTreeObserver.registerFrameCommitCallback {
+            android.os.Trace.endAsyncSection("Augur.returnHome", 0)
+        }
         vm.onResume()
     }
 

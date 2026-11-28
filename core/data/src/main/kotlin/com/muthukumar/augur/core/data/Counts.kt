@@ -20,7 +20,7 @@ import kotlin.math.pow
 class CountUpdater(private val zone: ZoneId, private val halfLifeMs: Long = DEFAULT_HALF_LIFE_MS) {
 
     suspend fun apply(dao: CountDao, launch: Launch, ctx: ContextSnapshot, prevPkg: String?) {
-        val pkg = launch.pkg
+        val pkg = launch.key // a shortcut counts under pkg/shortcutId; prev stays the app package
         val old = dao.appCount(pkg)
         val decayed = if (old == null) 0.0 else old.decayedCount * 2.0.pow(-(launch.ts - old.lastTs).toDouble() / halfLifeMs)
         dao.upsertAppCount(AppCount(pkg, decayed + 1.0, launch.ts))
