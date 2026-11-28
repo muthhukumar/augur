@@ -80,7 +80,6 @@ class MainActivity : ComponentActivity() {
                     label = vm::label,
                     placeName = vm::placeName,
                     onRunReplay = vm::runReplay,
-                    onExport = { vm.export(::share) },
                     onSeed = vm::seedFirstRun,
                     onProposeMode = vm::proposeModeNow,
                     onGrantUsage = {
@@ -98,15 +97,6 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 )
-    }
-
-    private fun share(file: java.io.File) {
-        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.export", file)
-        val send = Intent(Intent.ACTION_SEND)
-            .setType("application/vnd.sqlite3")
-            .putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, "Export augur.db"))
     }
 
     override fun onResume() {

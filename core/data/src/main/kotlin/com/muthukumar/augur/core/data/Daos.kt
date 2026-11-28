@@ -371,4 +371,42 @@ interface LearnDao {
     @Query("DELETE FROM Mode WHERE confirmed = 0 AND signature NOT IN (:keep)") suspend fun deleteStaleProposals(keep: List<String>)
 }
 
+/**
+ * Settings → Data: event-log retention and "Erase all learning". Retention prunes the raw log by
+ * time (the derived counts keep what they learned); erase empties everything learned from it.
+ */
+@Dao
+interface MaintenanceDao {
+    @Query("DELETE FROM UsageEvent WHERE ts < :before") suspend fun pruneEvents(before: Long): Int
+    @Query("DELETE FROM Launch WHERE ts < :before") suspend fun pruneLaunches(before: Long): Int
+    @Query("DELETE FROM Shown WHERE screenOnId IN (SELECT id FROM ScreenOn WHERE ts < :before)") suspend fun pruneShown(before: Long): Int
+    @Query("DELETE FROM ScreenOn WHERE ts < :before") suspend fun pruneScreenOns(before: Long): Int
+    @Query("DELETE FROM Feedback WHERE ts < :before") suspend fun pruneFeedback(before: Long): Int
+    @Query("DELETE FROM ContextSnapshot WHERE ts < :before") suspend fun pruneContexts(before: Long): Int
+    @Query("DELETE FROM NotificationEvent WHERE ts < :before") suspend fun pruneNotifications(before: Long): Int
+    @Query("DELETE FROM PlaceObservation WHERE ts < :before") suspend fun pruneObservations(before: Long): Int
+
+    @Query("SELECT MIN(ts) FROM UsageEvent") suspend fun firstEventTs(): Long?
+
+    @Query("DELETE FROM UsageEvent") suspend fun clearEvents()
+    @Query("DELETE FROM Launch") suspend fun clearLaunches()
+    @Query("DELETE FROM ScreenOn") suspend fun clearScreenOns()
+    @Query("DELETE FROM ContextSnapshot") suspend fun clearContexts()
+    @Query("DELETE FROM Shown") suspend fun clearShown()
+    @Query("DELETE FROM Feedback") suspend fun clearFeedback()
+    @Query("DELETE FROM NotificationEvent") suspend fun clearNotifications()
+    @Query("DELETE FROM PlaceObservation") suspend fun clearObservations()
+    @Query("DELETE FROM Place") suspend fun clearPlaces()
+    @Query("DELETE FROM AppCount") suspend fun clearAppCounts()
+    @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()
+    @Query("DELETE FROM FeatureCount") suspend fun clearFeatures()
+    @Query("DELETE FROM ReplayResult") suspend fun clearReplays()
+    @Query("DELETE FROM BanditTrial") suspend fun clearTrials()
+    @Query("DELETE FROM BanditArm") suspend fun clearArms()
+    @Query("DELETE FROM LinearModel") suspend fun clearModels()
+    @Query("DELETE FROM Mode") suspend fun clearModes()
+    /** "Never here" points at places, which are erased with everything else. */
+    @Query("UPDATE AppMeta SET excludedPlaces = ''") suspend fun clearExcludedPlaces()
+}
+
 data class ModelInfo(val version: Long, val trainedTs: Long, val replayTop4: Double?, val examples: Int)

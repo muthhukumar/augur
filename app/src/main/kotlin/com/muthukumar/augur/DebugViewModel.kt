@@ -10,12 +10,10 @@ import com.muthukumar.augur.core.context.EventIngestor
 import com.muthukumar.augur.core.context.LivePrediction
 import com.muthukumar.augur.core.context.LiveRanking
 import com.muthukumar.augur.core.context.WeeklyLearning
-import com.muthukumar.augur.core.data.DatabaseExporter
 import com.muthukumar.augur.core.data.EvalDao
 import com.muthukumar.augur.core.data.ReplayResult
 import com.muthukumar.augur.core.data.settings.RungState
 import kotlinx.coroutines.flow.combine
-import java.io.File
 import com.muthukumar.augur.core.context.MotionTracker
 import com.muthukumar.augur.core.context.PlaceRepository
 import com.muthukumar.augur.core.data.LaunchWithContext
@@ -62,7 +60,6 @@ class DebugViewModel @Inject constructor(
     private val motion: MotionTracker,
     private val weekly: WeeklyLearning,
     private val livePrediction: LivePrediction,
-    private val exporter: DatabaseExporter,
     private val seeder: com.muthukumar.augur.core.context.ColdStartSeeder,
     private val sampler: com.muthukumar.augur.core.context.ContextSampler,
     private val learn: com.muthukumar.augur.core.data.LearnDao,
@@ -124,16 +121,6 @@ class DebugViewModel @Inject constructor(
                 { "Seeding failed: ${it.message}" },
             )
             refreshLive()
-        }
-    }
-
-    fun export(onReady: (File) -> Unit) {
-        viewModelScope.launch {
-            engineStatus.value = "Exporting…"
-            runCatching { exporter.export() }.fold(
-                { engineStatus.value = "Exported ${it.length() / 1024} KB"; onReady(it) },
-                { engineStatus.value = "Export failed: ${it.message}" },
-            )
         }
     }
 

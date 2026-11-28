@@ -68,17 +68,19 @@ class AndroidNonLaunchPackages @Inject constructor(@ApplicationContext private v
     }
 }
 
-/** The 15-minute backstop: ingest, then re-cluster places. No constraints (spec). */
+/** The 15-minute backstop: ingest, re-cluster places, then prune to the retention window (daily). No constraints (spec). */
 @HiltWorker
 class IngestWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val ingestor: EventIngestor,
     private val places: PlaceRepository,
+    private val retention: LogRetention,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         ingestor.ingest()
         places.recluster()
+        retention.prune()
         return Result.success()
     }
 

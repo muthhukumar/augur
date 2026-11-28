@@ -38,7 +38,8 @@ class MetricsData(
 
 /**
  * The spec's live metrics over a time window (computed from the raw tables):
- * - [top4]: home-originated launches from a visible prediction slot (1–4), over all home-originated launches;
+ * - [top4]: home-originated launches from the prediction row (any rank, including 5–8 behind the
+ *   swipe), over all home-originated launches;
  * - unlock-to-app ([unlockMedianMs], [unlockP75Ms]): `KEYGUARD_HIDDEN` → the target's
  *   `ACTIVITY_RESUMED` in the same session, for sessions whose first launch after unlock was
  *   home-originated;
@@ -82,7 +83,7 @@ object LiveMetrics {
         val ids = inWindow.mapTo(HashSet()) { it.id }
 
         val home = d.launches.filter { it.homeOriginated && it.screenOnId in ids }
-        val row = home.count { it.source == "PREDICTION_ROW" && (it.slot == null || it.slot <= SLOTS) }
+        val row = home.count { it.source == "PREDICTION_ROW" }
         val search = home.count { it.source in SEARCH_SOURCES }
 
         // Unlock-to-app: the session's first launch after unlock, if home started it.

@@ -97,7 +97,7 @@ internal fun scorecardState(thisWeek: LiveStats, lastWeek: LiveStats, weekStart:
     fun churn(m: LiveStats) = m.churn?.let { "%.2f".format(it) } ?: "–"
     fun corr(m: LiveStats) = "${m.corrections}" + (m.correctionRate?.let { " · %.0f%%".format(it * 100) } ?: "")
     val rows = listOf(
-        ScoreRow("Top-4 hit rate", percent(thisWeek.top4), percent(lastWeek.top4), "Home launches from the row's 4 slots"),
+        ScoreRow("Top-4 hit rate", percent(thisWeek.top4), percent(lastWeek.top4), "Home launches from the prediction row"),
         ScoreRow("Unlock → app", unlock(thisWeek), unlock(lastWeek), "Median time from unlock to the app you opened from home"),
         ScoreRow("Search share", percent(thisWeek.searchShare), percent(lastWeek.searchShare), "Home launches through search or the A–Z list"),
         ScoreRow("Slot churn", churn(thisWeek), churn(lastWeek), "Changed slots per screen-on (aim: under 1)"),

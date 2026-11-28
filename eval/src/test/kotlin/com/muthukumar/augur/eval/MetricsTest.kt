@@ -21,7 +21,7 @@ class MetricsTest {
         )
         val launches = listOf(
             MLaunch(1, 2_000, "maps", "PREDICTION_ROW", 2, 1, true),   // unlock→app 950
-            MLaunch(2, 2_500, "chat", "PREDICTION_ROW", 6, 1, true),   // rank 5–8: not top-4
+            MLaunch(2, 2_500, "chat", "PREDICTION_ROW", 6, 1, true),   // rank 5–8: still counts (spec: every row launch)
             MLaunch(3, 6_000, "files", "SEARCH", null, 2, true),       // unlock→app 930
             MLaunch(4, 9_500, "mail", "OTHER", null, 3, false),        // first launch not from home: no time
             MLaunch(5, 9_800, "news", "APP_LIST", null, 3, true),
@@ -34,7 +34,7 @@ class MetricsTest {
         )
         val m = LiveMetrics.compute(MetricsData(launches, sessions, resumes, corrections = listOf(MCorrection(3_000), MCorrection(99_000))), 0, 20_000)
         assertEquals(5, m.homeLaunches)
-        assertEquals(0.2, m.top4!!, 1e-9)
+        assertEquals(0.4, m.top4!!, 1e-9)
         assertEquals(0.4, m.searchShare!!, 1e-9)
         assertEquals(3, m.unlockN)
         assertEquals(930L, m.unlockMedianMs)

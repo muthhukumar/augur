@@ -72,6 +72,10 @@ import kotlin.math.roundToInt
 /** Where Settings is. Back pops one level; from the hub it closes Settings. */
 sealed interface SettingsPage {
     data object Hub : SettingsPage
+    data object Home : SettingsPage
+    data object Focus : SettingsPage
+    data object Data : SettingsPage
+    data object Permissions : SettingsPage
     data object Intelligence : SettingsPage
     data object PlacesModes : SettingsPage
     data object Experiment : SettingsPage
@@ -96,6 +100,10 @@ fun SettingsScreen(vm: SettingsViewModel, start: SettingsPage = SettingsPage.Hub
         ) { p ->
             when (p) {
                 SettingsPage.Hub -> Hub(vm, ::back) { stack += it }
+                SettingsPage.Home -> HomeGroup(vm, ::back)
+                SettingsPage.Focus -> FocusGroup(vm, ::back)
+                SettingsPage.Data -> DataGroup(vm, ::back)
+                SettingsPage.Permissions -> PermissionsGroup(vm, ::back)
                 SettingsPage.Intelligence -> Intelligence(vm, ::back)
                 SettingsPage.PlacesModes -> PlacesModes(vm, ::back) { stack += SettingsPage.ModeDetail(it) }
                 is SettingsPage.ModeDetail -> ModeDetail(vm, p.id, ::back)
@@ -108,7 +116,7 @@ fun SettingsScreen(vm: SettingsViewModel, start: SettingsPage = SettingsPage.Hub
 
 /** The M0 settings frame: back chevron, large title, then the body, scrolling. */
 @Composable
-private fun Frame(title: String, onBack: () -> Unit, body: @Composable () -> Unit) {
+internal fun Frame(title: String, onBack: () -> Unit, body: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -127,13 +135,13 @@ private fun Frame(title: String, onBack: () -> Unit, body: @Composable () -> Uni
 }
 
 @Composable
-private fun Info(text: String) {
+internal fun Info(text: String) {
     Text(text, style = Augur.type.footnote, color = Augur.colors.textSecondary, modifier = Modifier.padding(bottom = AugurSpace.space1))
 }
 
 /** A bordered group on the surface colour (`.rung`, `.grp` in M0). */
 @Composable
-private fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val c = Augur.colors
     val shape = RoundedCornerShape(AugurRadius.radiusMd)
     Column(
@@ -143,7 +151,7 @@ private fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit
 }
 
 @Composable
-private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
     val c = Augur.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(AugurRadius.radiusMd)).background(c.surface)
@@ -165,14 +173,24 @@ private fun Hub(vm: SettingsViewModel, onBack: () -> Unit, open: (SettingsPage) 
     val intel by vm.intelligence.collectAsStateWithLifecycle()
     val places by vm.places.collectAsStateWithLifecycle()
     val modes by vm.modes.collectAsStateWithLifecycle()
+    val dock by vm.dock.collectAsStateWithLifecycle()
+    val widgets by vm.widgets.collectAsStateWithLifecycle()
+    val tagged by vm.tagged.collectAsStateWithLifecycle()
+    val days by vm.focusDays.collectAsStateWithLifecycle()
+    val perms by vm.permissions.collectAsStateWithLifecycle()
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.refreshPermissions() }
     Frame("Settings", onBack) {
-        val on = intel?.rungs?.filter { it.on }?.joinToString(", ") { it.rung.name } ?: "L0"
-        NavRow("Intelligence", "On: $on", onClick = { open(SettingsPage.Intelligence) })
+        val inDock = dock.count { it != null }
+        NavRow("Home", "$inDock dock app${if (inDock == 1) "" else "s"} · ${widgets.size} widget${if (widgets.size == 1) "" else "s"}", onClick = { open(SettingsPage.Home) })
+        val focusDays = days.count { it.enabled }
+        NavRow("Focus", "${tagged.size} tagged app${if (tagged.size == 1) "" else "s"} · ${if (focusDays == 0) "no focus hours" else "$focusDays day${if (focusDays == 1) "" else "s"} a week"}", onClick = { open(SettingsPage.Focus) })
         NavRow(
             "Places and modes",
             "${places.size} place${if (places.size == 1) "" else "s"} · ${modes.count { it.mode.confirmed }} mode${if (modes.count { it.mode.confirmed } == 1) "" else "s"}",
             onClick = { open(SettingsPage.PlacesModes) },
         )
+        val on = intel?.rungs?.filter { it.on }?.joinToString(", ") { it.rung.name } ?: "L0"
+        NavRow("Intelligence", "On: $on", onClick = { open(SettingsPage.Intelligence) })
         val xp by vm.experimentState.collectAsStateWithLifecycle()
         NavRow("Experiment", xp?.let { if (it.weeks.isEmpty()) "ABAB over 4 weeks · not running" else "${it.status} · ${it.title}" } ?: "ABAB over 4 weeks", onClick = {
             vm.refresh()
@@ -183,6 +201,9 @@ private fun Hub(vm: SettingsViewModel, onBack: () -> Unit, open: (SettingsPage) 
             vm.refresh()
             open(SettingsPage.Scorecard)
         })
+        NavRow("Data", "Export, retention, erase", onClick = { open(SettingsPage.Data) })
+        val missing = perms.count { !it.granted }
+        NavRow("Permissions", if (missing == 0) "All granted" else "$missing missing", onClick = { open(SettingsPage.Permissions) })
     }
 }
 
@@ -279,7 +300,7 @@ private fun WeekLine(cells: List<String>, header: Boolean = false, current: Bool
 
 /** The M0 `.xrow`: an outlined action row with an icon, title and hint. */
 @Composable
-private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, hint: String, onClick: () -> Unit) {
+internal fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, hint: String, onClick: () -> Unit) {
     val c = Augur.colors
     val shape = RoundedCornerShape(AugurRadius.radiusMd)
     Row(
@@ -391,7 +412,7 @@ private fun RungId(text: String) {
 
 /** The on/off pill: filled with a dot when on, outlined when off. */
 @Composable
-private fun Pill(on: Boolean, text: String = if (on) "On" else "Off") {
+internal fun Pill(on: Boolean, text: String = if (on) "On" else "Off") {
     val c = Augur.colors
     val shape = RoundedCornerShape(AugurRadius.radiusFull)
     val bg by animateColorAsState(if (on) c.accent else c.surface, Augur.motion.slotCrossfade(), label = "pill")
@@ -501,7 +522,7 @@ private fun Stepper(title: String, hint: String, value: String, enabled: Boolean
 }
 
 @Composable
-private fun StepButton(text: String, label: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun StepButton(text: String, label: String, enabled: Boolean, onClick: () -> Unit) {
     val c = Augur.colors
     Box(
         Modifier.size(48.dp).let { if (enabled) it.pressable(onClick = onClick) else it }.semantics { contentDescription = label },
@@ -556,7 +577,7 @@ private fun PlacesModes(vm: SettingsViewModel, onBack: () -> Unit, openMode: (Lo
 }
 
 @Composable
-private fun ListRow(title: String, subtitle: String, trailing: @Composable RowScope.() -> Unit = {}, onClick: () -> Unit) {
+internal fun ListRow(title: String, subtitle: String, trailing: @Composable RowScope.() -> Unit = {}, onClick: () -> Unit) {
     val c = Augur.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(AugurRadius.radiusSm)).pressable(pressedScale = 0.99f, onClick = onClick),
@@ -659,7 +680,7 @@ private fun ModeDetail(vm: SettingsViewModel, id: Long, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
     val c = Augur.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).pressable(pressedScale = 0.99f, onClick = onClick)
