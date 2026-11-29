@@ -249,6 +249,10 @@ interface LogDao {
     @Query("SELECT MIN(ts) FROM UsageEvent WHERE ts > :ts AND type < ${UsageEventType.FIRST_MARKER}")
     suspend fun firstEventAfter(ts: Long): Long?
 
+    /** True when the screen came on in `[fromTs, toTs]`. */
+    @Query("SELECT EXISTS(SELECT 1 FROM UsageEvent WHERE type = ${UsageEventType.SCREEN_INTERACTIVE} AND ts BETWEEN :fromTs AND :toTs)")
+    suspend fun screenOnBetween(fromTs: Long, toTs: Long): Boolean
+
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts")
     suspend fun gapList(): List<UsageEvent>
 

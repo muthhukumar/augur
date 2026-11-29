@@ -543,6 +543,7 @@ private fun CardZone(vm: HomeViewModel, actions: HomeActions, card: HomeCard?) {
                     is HomeCard.Permission -> actions.fixPermission(c.missing)
                     is HomeCard.ModeProposal -> vm.saveMode(c)
                     is HomeCard.Score -> actions.openScorecard()
+                    is HomeCard.Gap -> vm.dismiss(c) // nothing to fix: a tap just clears it
                     else -> Unit
                 }
             }, onDismiss = { vm.dismiss(c) }, onName = { name -> (c as? HomeCard.PlaceName)?.let { vm.namePlace(it, name) } })
