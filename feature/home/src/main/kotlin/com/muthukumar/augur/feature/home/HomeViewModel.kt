@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AppLauncher
+import com.muthukumar.augur.core.context.EventIngestor
 import com.muthukumar.augur.core.context.HomeSession
 import com.muthukumar.augur.core.context.Corrections
 import com.muthukumar.augur.core.context.LiveRow
@@ -275,7 +276,7 @@ class HomeViewModel @Inject constructor(
     /** Never more than one card; the most urgent wins. Read on return home (`now` ticks then). */
     val card: StateFlow<HomeCard?> = combine(
         combine(_permissions, log.gaps(), settings.data, transient, dismissedPermission) { p, gaps, s, message, dismissed ->
-            message ?: permissionCard(p, dismissed) ?: gapCard(gaps.firstOrNull()?.ts, s) ?: firstRunCard(s)
+            message ?: permissionCard(p, dismissed) ?: gapCard(gaps.map { it.ts }, s) ?: firstRunCard(s)
         },
         placeDao.places(), settings.data, _now, combine(learn.modes(), score) { m, sc -> m to sc },
     ) { card, places, s, now, (all, sc) ->
@@ -978,9 +979,23 @@ class HomeViewModel @Inject constructor(
         return if (missing == dismissed) null else HomeCard.Permission(missing)
     }
 
-    private suspend fun gapCard(gapTs: Long?, s: AugurSettings): HomeCard? {
-        if (gapTs == null || gapTs <= s.dismissedGapTs || clock.millis() - gapTs > GAP_CARD_MAX_AGE_MS) return null
-        val end = log.firstEventAfter(gapTs) ?: clock.millis()
+    /**
+     * The newest gap that is still a real hole, newest first. Rows written by the older, looser
+     * rule (a screen-on logged a moment after the first resume, or a reboot) are skipped here, and
+     * so are holes whose screen-on arrived in a later ingest.
+     */
+    private suspend fun gapCard(gapTs: List<Long>, s: AugurSettings): HomeCard? {
+        val now = clock.millis()
+        for (ts in gapTs) {
+            if (ts <= s.dismissedGapTs || now - ts > GAP_CARD_MAX_AGE_MS) return null
+            val end = log.firstEventAfter(ts) ?: continue
+            if (log.screenOnBetween(end, end + EventIngestor.GAP_SCREEN_WINDOW_MS)) continue
+            return gapCardAt(ts, end)
+        }
+        return null
+    }
+
+    private fun gapCardAt(gapTs: Long, end: Long): HomeCard {
         val day = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(zone)
         val time = DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
         return HomeCard.Gap(gapTs, "${day.format(Instant.ofEpochMilli(gapTs))}–${time.format(Instant.ofEpochMilli(end))}")

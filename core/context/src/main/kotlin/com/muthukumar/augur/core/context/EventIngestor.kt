@@ -159,10 +159,14 @@ class EventIngestor @Inject constructor(
                 }
             }
 
-            val gap = events.isNotEmpty() && cursor > 0 && events.first().ts - cursor > GAP_MS && (
-                (!open && events.first().type != UsageEventType.SCREEN_INTERACTIVE) ||
-                    (open && events.first().type == UsageEventType.SCREEN_INTERACTIVE)
-                )
+            // A hole: the screen was off, then activity resumed with no screen-on near it. An app
+            // (an alarm, a call) can resume a moment before SCREEN_INTERACTIVE is logged, so any
+            // screen-on within GAP_SCREEN_WINDOW_MS counts. A screen-on with no screen-off before
+            // it is a shutdown or a dead battery: the phone was off, nothing went unrecorded.
+            val gap = events.isNotEmpty() && cursor > 0 && !open && events.first().ts - cursor > GAP_MS &&
+                events.none {
+                    it.type == UsageEventType.SCREEN_INTERACTIVE && it.ts - events.first().ts <= GAP_SCREEN_WINDOW_MS
+                }
             if (gap) {
                 log.insertEvent(UsageEvent(0, cursor, UsageEventType.GAP_PKG, null, UsageEventType.GAP, session?.id ?: 0))
             }
@@ -254,6 +258,7 @@ class EventIngestor @Inject constructor(
 
     companion object {
         const val GAP_MS = 60 * 60 * 1000L
+        const val GAP_SCREEN_WINDOW_MS = 60_000L
         const val REPAIR_VERSION = 2
         const val FIRST_RUN_LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
         const val LIVE_SAMPLE_WINDOW_MS = 15 * 60 * 1000L

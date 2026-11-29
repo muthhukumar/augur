@@ -244,6 +244,38 @@ class EventIngestorTest {
         assertEquals(GAP, gaps.single().type)
     }
 
+    @Test fun noGapWhenAnAppResumesJustBeforeScreenOn() = runBlocking {
+        session(t0, "maps")
+        now = t0 + 10 * min
+        ingestor().ingest()
+
+        // Morning alarm: the clock resumes, the screen-on is logged a second later.
+        val later = t0 + 8 * hour
+        ev(later, ACTIVITY_RESUMED, "clock")
+        ev(later + 1_000, SCREEN_INTERACTIVE)
+        ev(later + 2 * min, SCREEN_NON_INTERACTIVE)
+        now = later + 5 * min
+        val r = ingestor().ingest()
+
+        assertFalse(r.gap)
+        assertTrue(db.logDao().gapList().isEmpty())
+    }
+
+    @Test fun noGapAfterAShutdown() = runBlocking {
+        // The phone died mid-session: no screen-off was logged, then it booted hours later.
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "maps")
+        now = t0 + 10 * min
+        ingestor().ingest()
+
+        session(t0 + 5 * hour, "mail")
+        now = t0 + 6 * hour
+        val r = ingestor().ingest()
+
+        assertFalse(r.gap)
+        assertTrue(db.logDao().gapList().isEmpty())
+    }
+
     @Test fun noGapForAQuietScreenOffPeriod() = runBlocking {
         session(t0, "maps")
         now = t0 + 10 * min
