@@ -1,92 +1,137 @@
-# Android app template
+# Augur
 
-A single-module Jetpack Compose app that already has the things every new Android project needs:
-the right toolchain versions, version bumping on APK builds, release signing from a git-ignored
-file, a Makefile, and a GitHub Actions release workflow that Parcel installs from.
+A context-aware Android home screen that predicts the apps, shortcuts and widgets you are about to
+need. Everything runs on the device; the app makes no network calls at all.
 
-Start from it with the `new-android-app` skill, or by hand:
+> [!IMPORTANT]
+> **This is a self-hosted template, not a hosted service.**
+>
+> I built Augur for my own use and publish the source so you can run your own copy.
+>
+> - There is **no public instance**, no sign-up, and no account you can use.
+> - I **do not provide** credentials, API keys, or access to anything of mine.
+> - I **do not publish an APK** for general use. You build the app yourself.
+> - It is provided **as-is**: no uptime, support, or update guarantee.
+>
+> Augur is fully offline, so there is nothing to connect. Build it, install it, set it as your home
+> app.
 
-```bash
-rsync -a --exclude .git --exclude build --exclude .gradle --exclude .kotlin \
-  --exclude '*.keystore' --exclude keystore.properties --exclude local.properties \
-  ~/android-app-template/ ~/myapp/
-cd ~/myapp
-./scripts/rename.sh com.muthukumar.myapp "Myapp"
-./scripts/make-keystore.sh myapp
-make install          # builds and installs on the emulator
-git init && git add -A && git commit -m "Initial commit"
+**Status:** personal project. Android only, portrait phones. No accounts, no analytics, no network
+permissions.
+
+## What's inside
+
+- **Home screen** — a context widget stack, a four-slot prediction row, a pinned dock and search.
+  No app grid; the full A–Z list sits behind search.
+- **On-device context** — event logging and context sampling into an encrypted Room database.
+- **Prediction ladders L0–L4** — each behind a flag controlled by the built-in replay harness, so
+  only models that prove themselves are turned on.
+- **Beyond the basics** — follow-on suggestions, deep-action shortcut predictions, detected routines
+  ("modes"), arrival/departure refresh, focus guardrails, cold-start seeding, a weekly scorecard and
+  an opt-in notification boost.
+- **Explainable** — "Why this?", one-tap corrections, swipe for ranks 5–8, widget pinning.
+- **Measurement** — replay harness, metrics logging, ABAB experiment mode and data export.
+
+**Non-goals:** icon packs, theming engines, folders, desktop grids, gesture-customisation menus,
+cloud sync, accounts, ads, tablets and foldables, Play Store distribution.
+
+## Architecture
+
 ```
+Android app ──► encrypted Room database (events, context, predictions)
+                 └─ on-device prediction engine
+```
+
+- Kotlin, Jetpack Compose, multi-module (`core/*`, `engine`, `feature`, `eval`, `benchmark`).
+- No backend, no Firebase, no HTTP client, no analytics SDK.
+- The app needs to be selected as the **default home app** to work as a launcher.
 
 ## Requirements
 
-- **A JDK**: `JAVA_HOME` is set in `~/.zshrc` to Android Studio's JBR and Gradle builds with it. If
-  `JAVA_HOME` is ever unset, the Makefile falls back to Homebrew `openjdk@17`; `make check` prints
-  which one it is using.
-- **Android SDK**: `~/Library/Android/sdk` with platform `android-37.0` (the template compiles with
-  `compileSdk = 37`).
-- **Emulator**: driven through `~/scripts/emu` (`emu boot` starts it); see the `android-emulator` skill.
+| | Required | Notes |
+|---|---|---|
+| JDK | 17 | Bundled with Android Studio |
+| Android Studio | Latest stable | Or the command-line SDK |
+| Android device | API 37+ (`minSdk` 37) | `targetSdk` 37 — a recent Android release is required |
+| Gradle | 9.9.1 | Wrapper included |
 
-## Commands
+## Build and install
 
-| Command | What it does |
-|---|---|
-| `make install` | Debug build, installed on the emulator, **no version bump** |
-| `make apk` | Debug APK without installing |
-| `make release` | Signed release APK and bumps `version.properties` |
-| `make releases` | Latest CI release runs and the newest GitHub Release |
-| `make test` | Unit tests, no bump |
-| `make check` | Prints the JDK/SDK/Gradle the build will use |
-| `make emu` | Boots the shared emulator if it isn't running |
+```bash
+git clone https://github.com/YOURNAME/augur.git
+cd augur
 
-`-PnoBump` is what keeps debug builds from consuming version codes. **Any** `assemble*` / `bundle*` /
-`package*` task without `-PnoBump` bumps — including `assembleDebug` — and it bumps at configuration
-time, so a failed build still uses a version code. Publish by pushing to `main` (CI builds the release), not with `make release`.
+# Recommended: change app/build.gradle.kts
+#   applicationId = "com.muthukumar.augur"
+# to something you own.
 
-## What is already wired
-
-- **Versions**: Gradle 9.9.1, AGP 9.5.1, Kotlin 2.4.21, Compose BOM 2026.09.00, `compileSdk` 37,
-  `minSdk` 26, `targetSdk` 36. Update `gradle/libs.versions.toml`, not the `build.gradle.kts` files.
-- **Version bump**: `app/build.gradle.kts` reads `version.properties`, increments `versionCode` and
-  `versionPatch` on any assemble/bundle/package task without `-PnoBump`, and writes it back. In CI, `VERSION_CODE` / `VERSION_NAME` from `release-apk.yml` override it.
-- **Signing**: `keystore.properties` (git-ignored) holds `storeFile`, `storePassword`, `keyAlias`,
-  `keyPassword`. `keystore.properties.example` shows the shape; `scripts/make-keystore.sh` creates it.
-- **Publishing**: `.github/workflows/release-apk.yml` builds a signed APK on every push to `main` and
-  attaches it (plus `.sha256`) to a GitHub Release; **Parcel** installs it on the phone. One-time
-  setup: the four `RELEASE_*` secrets from the app's keystore (the `publish-apk` skill does it; the
-  full guide is `~/apps/parcel/REPO_SETUP.md`). Once an app ships from CI, don't publish
-  local builds: their versionCode is lower.
-- **Design tokens**: `ui/theme/Theme.kt` is the Northstar language in its **Geist palette**
-  (near-black ground, monochrome accent, blue focus/info, amber priority), dark by default. Copy in
-  `~/design-language/canvas/source/Cairn.kt` instead when the product is spatial or
-  writing-led. Change only the accent, the mark and the app name; keep the light scheme as a real
-  second mode.
-- **Fonts**: Geist and Geist Mono variable fonts are in `res/font/`; `AppFonts.Sans` is applied to
-  every Material text style. The activity forces light system-bar icons because the app is dark-first.
-
-## Renaming
-
-`scripts/rename.sh <applicationId> "<App Name>"` moves the Kotlin sources and rewrites the package id
-in Gradle files, the manifest and all Kotlin files. If you copy the template before renaming, the
-`app/src/main/kotlin/com/example/app` tree moves with it.
-
-The launcher icon is a placeholder monochrome circle (`res/drawable/ic_launcher_foreground.xml` and
-`ic_launcher_monochrome.xml`). Replace both with the real mark from `design-language`.
-
-## Structure
-
-```
-app/src/main/kotlin/com/example/app/
-  MainActivity.kt          # edge-to-edge entry point
-  ui/HomeScreen.kt         # one screen showing the tokens and a primary action
-  ui/theme/Theme.kt        # design tokens (colour, type) and AppTheme
-app/src/main/res/          # manifest resources, placeholder adaptive icon
-gradle/libs.versions.toml  # all versions in one place
-scripts/                   # rename.sh, make-keystore.sh
-Makefile                   # install / apk / release / releases / test / emu
-.github/workflows/         # release-apk.yml (push to main → GitHub Release)
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Never commit
+Release build, signed with **your** key — create a git-ignored `keystore.properties`:
 
-`keystore.properties`, `*.keystore`, `*.jks`, `local.properties`, `build/`, `.gradle/` — all ignored.
-Check with `git status --porcelain` before the first push (`ship` skill).
+```properties
+storeFile=your-release.keystore
+storePassword=…
+keyAlias=…
+keyPassword=…
+```
+
+then `./gradlew assembleRelease`.
+
+After installing, open **Settings → Apps → Default apps → Home app** and choose Augur. Without that
+it cannot act as a launcher.
+
+## First run
+
+1. Set Augur as the default home app.
+2. Grant the permissions onboarding asks for. These are what make predictions possible — usage
+   access is the important one.
+3. Use the phone normally for a few days. The early rungs are deliberately conservative.
+4. Open **Settings → Experiments** to see the replay harness and turn higher rungs on individually.
+
+## Configuration
+
+There are no keys or server settings. All tuning is in the app's own settings and in the feature
+flags that gate each prediction rung.
+
+App name and icon live in `app/src/main/res/values/strings.xml` and `app/src/main/res/mipmap-*`.
+Change them if you distribute your build, so people do not confuse it with mine.
+
+## Data ownership
+
+- **You own your data.** Events, context samples and predictions stay in the app's encrypted
+  database on the device.
+- Nothing leaves the phone. There is no sync, no backup and no upload.
+- Uninstalling the app deletes the database. Use the built-in export first if you want to keep it.
+- Because this is a launcher, it can see which apps you open. That is the point of the app, and the
+  reason to build it yourself rather than install someone else's build.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Home button opens the old launcher | Augur is not the default home app | Settings → Apps → Default apps → Home app |
+| Predictions stay empty | Usage access not granted | Settings → Apps → Augur → Permissions |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Same app ID, different signing key | Uninstall the old app or change `applicationId` |
+| `minSdk` error at install | Device below API 37 | Use a newer device or lower `minSdk` at your own risk |
+| Gradle sync fails | Wrong JDK selected | Android Studio → Settings → Build Tools → Gradle → Gradle JDK → 17 |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+The license covers the code. If you publish your own build, please use a different app name and
+icon so users do not confuse it with mine.
+
+## Security
+
+This is a personal project published as a template. There is no server and no secret to protect.
+If you find a security problem in the code, please report it privately with GitHub's
+[private vulnerability reporting](../../security/advisories/new) rather than in a public issue.
+
+## Contributing
+
+This is a personal project published as a template. **I am not accepting pull requests or feature
+requests**, and issues are not monitored. Fork it and make it your own. That is what it is for.
