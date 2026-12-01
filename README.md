@@ -120,7 +120,8 @@ Change them if you distribute your build, so people do not confuse it with mine.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Bundled third-party assets and their licenses are listed in
+[NOTICE](NOTICE).
 
 The license covers the code. If you publish your own build, please use a different app name and
 icon so users do not confuse it with mine.
