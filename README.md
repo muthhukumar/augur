@@ -58,8 +58,8 @@ Android app ──► encrypted Room database (events, context, predictions)
 ## Build and install
 
 ```bash
-git clone https://github.com/YOURNAME/augur.git
-cd augur
+git clone https://github.com/muthhukumar/augur-oss.git
+cd augur-oss
 
 # Recommended: change app/build.gradle.kts
 #   applicationId = "com.muthukumar.augur"
