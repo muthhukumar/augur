@@ -49,6 +49,10 @@ data class GridItem(val key: Int, val cell: Cell)
 /**
  * Home's widget grid: columns from the screen width, cell sizes, the spans a provider asks for,
  * and placement. Pure math, so it is tested on the JVM.
+ *
+ * Rows count up from the bottom: row 0 sits on the zone below the grid (home is bottom-anchored),
+ * and a cell's [Cell.row] is its lowest row. So the free space above the widgets is where new rows
+ * go, and the first free spot is the lowest one. Only the screen turns rows into y.
  */
 object WidgetGrid {
     /** Space inside each cell around a widget, in dp (both sides together: 2 × 4 dp). */
@@ -80,7 +84,7 @@ object WidgetGrid {
         return SpanLimits(defX, defY, mnX, mnY, mxX, mxY)
     }
 
-    /** The first free spot (row by row, left to right) for a [spanX] × [spanY] widget. */
+    /** The first free spot (row by row from the bottom, left to right) for a [spanX] × [spanY] widget. */
     fun firstFree(taken: List<Cell>, spanX: Int, spanY: Int, cols: Int, fromRow: Int = 0): Cell {
         val w = spanX.coerceIn(1, cols)
         var r = fromRow
@@ -154,4 +158,20 @@ object WidgetGrid {
 
     /** Rows the grid needs to show every group. */
     fun rowsUsed(items: List<GridItem>) = items.maxOfOrNull { it.cell.bottom } ?: 0
+
+    /** On a grid [rows] tall, how many rows from the top [cell]'s top edge is (screen y in rows). */
+    fun topOnScreen(cell: Cell, rows: Int) = rows - cell.bottom
+
+    /** The row of a [spanY]-tall cell whose top edge is [fromTop] rows down a grid [rows] tall. */
+    fun rowAt(fromTop: Int, spanY: Int, rows: Int) = rows - fromTop - spanY
+
+    /** The row under a point [fromTop] rows down a grid [rows] tall (fractions round down). */
+    fun rowUnder(fromTop: Float, rows: Int) = rows - 1 - kotlin.math.floor(fromTop).toInt()
+
+    /**
+     * Rows the grid may grow to: the rows it shows now ([gridPx] tall) plus the free space above
+     * home's zones ([freePx]), in cells [cellPx] tall. At least 1, and never fewer than [used].
+     */
+    fun rowsThatFit(gridPx: Float, freePx: Float, cellPx: Float, used: Int): Int =
+        max(max(1, used), kotlin.math.floor((gridPx + max(0f, freePx)) / cellPx + 0.01f).toInt())
 }

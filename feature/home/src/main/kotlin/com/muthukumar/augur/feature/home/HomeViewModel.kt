@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -238,13 +239,34 @@ class HomeViewModel @Inject constructor(
     /** The grid's measure on this screen; null until home is laid out once. */
     val grid: StateFlow<GridSpec?> = _grid.asStateFlow()
 
+    /** Rows that fit above home's zones, as home last measured them (null until it did). */
+    private var roomRows: Int? = null
+    private var screenHeightDp = 0f
+
     /** Home measured the widget zone ([widthDp] wide, on a screen [screenWidthDp] × [screenHeightDp]). */
     fun gridMeasured(widthDp: Float, screenWidthDp: Float, screenHeightDp: Float) {
         val cols = WidgetGrid.columns(screenWidthDp)
         val cellW = widthDp / cols
         val cellH = WidgetGrid.cellHeight(cellW)
-        // Leave room under the grid for the row, dock and search: about half the screen.
-        val spec = GridSpec(cols, cellW, cellH, maxRows = ((screenHeightDp * 0.5f) / cellH).toInt().coerceIn(2, 8))
+        if (screenHeightDp != this.screenHeightDp) roomRows = null // rotated or resized: measure again
+        this.screenHeightDp = screenHeightDp
+        publishGrid(GridSpec(cols, cellW, cellH, maxRows = 0))
+    }
+
+    /**
+     * Home measured how many rows fit between the top of the screen (or the top search bar) and
+     * the zones under the grid. Not while editing: edit mode's frames take space home doesn't.
+     */
+    fun gridRoom(rows: Int) {
+        if (_edit.value != null || rows < 1 || rows == roomRows) return
+        roomRows = rows
+        _grid.value?.let(::publishGrid)
+    }
+
+    private fun publishGrid(base: GridSpec) {
+        // Until home has measured, about half the screen (the row, dock and search take the rest).
+        val rows = roomRows ?: ((screenHeightDp * 0.5f) / base.cellH).toInt().coerceIn(2, 8)
+        val spec = base.copy(maxRows = rows)
         if (spec != _grid.value) _grid.value = spec
     }
 
@@ -253,7 +275,23 @@ class HomeViewModel @Inject constructor(
     /** The saved slots, made valid for this grid (what edits start from outside edit mode). */
     @Volatile private var savedSlots: List<WidgetSlot> = emptyList()
 
-    private val normalizedSaved: Flow<List<WidgetSlot>> = combine(homeDao.widgets(), _grid.filterNotNull()) { slots, spec ->
+    /**
+     * Grid rows count up from the bottom now. Slots saved before counted down from the top: they are
+     * turned once (same place on screen) before the grid reads them.
+     */
+    private val rowsUp = MutableStateFlow(false).also { ready ->
+        viewModelScope.launch {
+            if (!settings.data.first().widgetRowsUp) {
+                val slots = homeDao.widgetList()
+                val up = WidgetSlots.rowsUp(slots)
+                if (up != slots) homeDao.upsertWidgets(up)
+                settings.updateData { it.toBuilder().setWidgetRowsUp(true).build() }
+            }
+            ready.value = true
+        }
+    }
+
+    private val normalizedSaved: Flow<List<WidgetSlot>> = combine(homeDao.widgets(), _grid.filterNotNull(), rowsUp.filter { it }) { slots, spec, _ ->
         val out = WidgetSlots.normalize(slots, spec.cols) { s -> widgetHost.info(s.appWidgetId)?.let { limitsOf(it, spec) }?.let { it.defX to it.defY } ?: (2 to 2) }
         // Rows from before the grid (or a grid with fewer columns) are saved once in their new place.
         if (out != slots) viewModelScope.launch { homeDao.upsertWidgets(out) }

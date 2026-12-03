@@ -78,17 +78,19 @@ object RhythmGeometry {
     /**
      * Where the ring sits on a [w]×[h] surface: centre and inner radius. Home is bottom-anchored and
      * tells the wallpaper the free band above its zones ([freeTop]..[freeBottom], px); the week is
-     * centred in it and sized to fit (never wider than the default). Without a band, or when the band
-     * is too short for a legible week, it sits high on the screen at its default size.
+     * centred in it and sized to fit (never wider than the default). Without a band (another
+     * launcher, or before home reports one) it sits high on the screen at its default size. A band
+     * too short for a legible week (widgets fill the screen) gives null: the week isn't drawn, as it
+     * would only show through behind the widgets.
      */
-    fun frame(w: Float, h: Float, style: RhythmStyle, freeTop: Float? = null, freeBottom: Float? = null): Frame {
+    fun frame(w: Float, h: Float, style: RhythmStyle, freeTop: Float? = null, freeBottom: Float? = null): Frame? {
         val m = minOf(w, h)
         val r = m * if (style == RhythmStyle.RING) 0.27f else 0.34f
         val default = Frame(w / 2f, h * if (style == RhythmStyle.RING) 0.33f else 0.36f, r, r * TICK_RATIO)
         if (freeTop == null || freeBottom == null) return default
         val band = freeBottom - freeTop - 2 * m * 0.025f // breathing room above and below
         val fit = band / 2f / OUTER_RATIO // inner radius whose outer edge fills half the band
-        if (fit < m * MIN_RADIUS) return default
+        if (fit < m * MIN_RADIUS) return null
         val radius = minOf(r, fit)
         return Frame(w / 2f, (freeTop + freeBottom) / 2f, radius, radius * TICK_RATIO)
     }
@@ -96,7 +98,7 @@ object RhythmGeometry {
     /** The longest tick against the inner radius, and the outer edge (tick + the now dot) against it. */
     const val TICK_RATIO = 0.41f
     const val OUTER_RATIO = 1.6f
-    /** Below this inner radius (share of the shorter side) the week isn't legible; use the default place. */
+    /** Below this inner radius (share of the shorter side) the week isn't legible, so it isn't drawn. */
     const val MIN_RADIUS = 0.08f
 
     /** Centre, inner radius, and the longest tick (the busiest hour). */

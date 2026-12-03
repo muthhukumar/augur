@@ -141,4 +141,45 @@ class WidgetGridTest {
         assertEquals(Cell(0, 0, 2, 1), out.first { it.appWidgetId == 6 }.cell)
         noOverlaps(WidgetSlots.items(out).map { it.cell })
     }
+
+    @Test fun `rows saved from the top turn bottom-up without moving on screen`() {
+        // Top-down: a 4x1 on the top row, a 2x2 below it on rows 1-2, one unplaced.
+        val old = listOf(slot(1, Cell(0, 0, 4, 1)), slot(2, Cell(0, 1, 2, 2)), slot(3, null))
+        val up = WidgetSlots.rowsUp(old)
+        assertEquals(Cell(0, 2, 4, 1), up.first { it.appWidgetId == 1 }.cell) // still on top
+        assertEquals(Cell(0, 0, 2, 2), up.first { it.appWidgetId == 2 }.cell) // still at the bottom
+        assertEquals(-1, up.first { it.appWidgetId == 3 }.row)
+        // Screen order is unchanged: each top edge is the same number of rows down a 3-row grid.
+        for (id in 1..2) {
+            assertEquals(old.first { it.appWidgetId == id }.row, WidgetGrid.topOnScreen(up.first { it.appWidgetId == id }.cell, 3))
+        }
+        assertEquals(emptyList<WidgetSlot>(), WidgetSlots.rowsUp(emptyList()))
+    }
+
+    @Test fun `screen rows and grid rows convert both ways`() {
+        // A 2-tall widget whose top edge is 1 row down a 4-row grid sits on rows 1-2.
+        assertEquals(1, WidgetGrid.rowAt(fromTop = 1, spanY = 2, rows = 4))
+        assertEquals(1, WidgetGrid.topOnScreen(Cell(0, 1, 1, 2), 4))
+        // The top screen row is the grid's highest row; the bottom one is row 0.
+        assertEquals(3, WidgetGrid.rowUnder(0.2f, 4))
+        assertEquals(0, WidgetGrid.rowUnder(3.9f, 4))
+    }
+
+    @Test fun `the grid may grow into the free space above home's zones`() {
+        // 2 rows shown (200 px) and 250 px free above: 4 rows of 100 px fit.
+        assertEquals(4, WidgetGrid.rowsThatFit(200f, 250f, 100f, used = 2))
+        // Rounding noise doesn't lose a row that fits exactly.
+        assertEquals(3, WidgetGrid.rowsThatFit(199.999f, 100f, 100f, used = 2))
+        // Never fewer than the rows in use, even when something now covers the free space.
+        assertEquals(3, WidgetGrid.rowsThatFit(300f, -80f, 100f, used = 3))
+        assertEquals(1, WidgetGrid.rowsThatFit(0f, 20f, 100f, used = 0))
+    }
+
+    @Test fun `new widgets fill the bottom row first`() {
+        val a = WidgetSlots.add(emptyList(), WidgetSlot(10, "p/.A", 0, null), 2 to 2, null, 4)
+        val b = WidgetSlots.add(a, WidgetSlot(11, "p/.B", 1, null), 2 to 1, null, 4)
+        assertEquals(Cell(2, 0, 2, 1), b.first { it.appWidgetId == 11 }.cell)
+        val c = WidgetSlots.add(b, WidgetSlot(12, "p/.C", 2, null), 4 to 1, null, 4)
+        assertEquals(Cell(0, 2, 4, 1), c.first { it.appWidgetId == 12 }.cell) // above both
+    }
 }
