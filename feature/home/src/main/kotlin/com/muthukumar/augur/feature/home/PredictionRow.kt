@@ -100,13 +100,15 @@ internal fun visibleSlots(row: LiveRow?, n: Int): List<RowEntry?> {
  */
 @Composable
 fun PredictionRow(row: LiveRow?, visit: Int, actions: RowActions, layout: HomeLayout = HomeLayout.DEFAULT, modifier: Modifier = Modifier) {
-    val pager = rememberPagerState { 2 }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(visit) { if (pager.currentPage != 0) pager.scrollToPage(0) }
     val n = layout.rowSlots
     val slots = visibleSlots(row, n)
     val shownKeys = slots.mapNotNull { it?.key }.toSet()
     val more = (row?.slots.orEmpty().filterNotNull() + row?.more.orEmpty()).filter { it.key !in shownKeys }.take(n)
+    // A second page only when there's something on it: a swipe used to show an empty page.
+    val pages = if (more.isEmpty()) 1 else 2
+    val pager = rememberPagerState { pages }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(visit) { if (pager.currentPage != 0) pager.scrollToPage(0) }
     val count = slots.count { it != null }
     val motion = Augur.motion
     val lines = layout.rowLines
@@ -152,11 +154,11 @@ fun PredictionRow(row: LiveRow?, visit: Int, actions: RowActions, layout: HomeLa
                     }
                 }
             }
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).height(6.dp),
+            if (pages > 1) Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).height(6.dp).testTag("rowDots"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                repeat(2) { i ->
+                repeat(pages) { i ->
                     val a by animateFloatAsState(if (pager.currentPage == i) 1f else 0.4f, Augur.motion.snappy(), label = "page$i")
                     Box(
                         Modifier.size(AugurSize.stackDot).alpha(a).clip(CircleShape).background(Augur.colors.homeText)

@@ -120,7 +120,9 @@ fun WidgetPicker(
     BackHandler(onBack = onDismiss)
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         // Scrim: tap outside closes.
-        Box(Modifier.fillMaxSize().background(c.scrim).pointerInput(Unit) { detectTapGestures { if (!dragging) onDismiss() } })
+        // Reads the drag live: the tap loop outlives recompositions, so a captured `dragging` stayed false.
+        val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+        Box(Modifier.fillMaxSize().background(c.scrim).pointerInput(Unit) { detectTapGestures { if (drop.item == null) dismiss() } })
         Column(
             Modifier
                 .align(Alignment.BottomCenter)

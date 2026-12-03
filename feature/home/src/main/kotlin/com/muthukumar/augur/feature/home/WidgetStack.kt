@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -504,7 +505,7 @@ private fun TargetCell(cell: Cell, g: GridSpec) {
  * The outline is dashed, solid accent when selected, and filled when a dragged group would stack here.
  */
 @Composable
-private fun EditOverlay(
+internal fun EditOverlay(
     group: WidgetGroup,
     selected: Boolean,
     stackTarget: Boolean,
@@ -514,6 +515,12 @@ private fun EditOverlay(
     onMoveEnd: () -> Unit,
 ) {
     val c = Augur.colors
+    // The gesture loops below outlive recompositions (keyed on the group only); they must call the
+    // latest callbacks, which read the group's current cell. Captured ones made a moved widget jump.
+    val tap by rememberUpdatedState(onSelect)
+    val start by rememberUpdatedState(onMoveStart)
+    val move by rememberUpdatedState(onMove)
+    val end by rememberUpdatedState(onMoveEnd)
     Box(
         Modifier
             .fillMaxSize()
@@ -527,8 +534,15 @@ private fun EditOverlay(
                     style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))),
                 )
             }
-            .pointerInputTap(group.key, onSelect)
-            .pointerInputDrag(group.key, onMoveStart, onMove, onMoveEnd)
+            .pointerInput(group.key) { detectTapGestures(onTap = { tap() }) }
+            .pointerInput(group.key) {
+                detectDragGestures(
+                    onDragStart = { start() },
+                    onDrag = { change, d -> change.consume(); move(d, change.position) },
+                    onDragEnd = { end() },
+                    onDragCancel = { end() },
+                )
+            }
             .semantics { contentDescription = "${group.members.first().label}${if (group.isStack) " stack" else ""}. Tap to select, drag to move." }
             .testTag("widget:${group.key}"),
         contentAlignment = Alignment.Center,
@@ -543,31 +557,19 @@ private fun EditOverlay(
     }
 }
 
-private fun Modifier.pointerInputTap(key: Int, onTap: () -> Unit) =
-    this.then(Modifier.pointerInput(key) { detectTapGestures(onTap = { onTap() }) })
-
-private fun Modifier.pointerInputDrag(key: Int, onStart: () -> Unit, onMove: (Offset, Offset) -> Unit, onEnd: () -> Unit) =
-    this.then(
-        Modifier.pointerInput(key) {
-            detectDragGestures(
-                onDragStart = { onStart() },
-                onDrag = { change, d -> change.consume(); onMove(d, change.position) },
-                onDragEnd = onEnd,
-                onDragCancel = onEnd,
-            )
-        },
-    )
-
 /**
  * Handles on the selected group's edges, only on the axes its widgets can resize. Dragging one
  * reports the total movement; the grid snaps it to cells within the widget's limits.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.ResizeHandles(
+internal fun androidx.compose.foundation.layout.BoxScope.ResizeHandles(
     group: WidgetGroup,
     onResize: (WidgetGrid.Edge, Offset) -> Unit,
     onResizeEnd: () -> Unit,
 ) {
+    // Latest callbacks, as in [EditOverlay]: a resize after a move must start from the new cell.
+    val resize by rememberUpdatedState(onResize)
+    val resizeEnd by rememberUpdatedState(onResizeEnd)
     val l = group.limits
     val edges = buildList {
         if (l.minX < l.maxX) { add(WidgetGrid.Edge.LEFT); add(WidgetGrid.Edge.RIGHT) }
@@ -598,9 +600,9 @@ private fun androidx.compose.foundation.layout.BoxScope.ResizeHandles(
                 .pointerInput("resize:${group.key}:$e") {
                     detectDragGestures(
                         onDragStart = { total = Offset.Zero },
-                        onDrag = { change, d -> change.consume(); total += d; onResize(e, total) },
-                        onDragEnd = onResizeEnd,
-                        onDragCancel = onResizeEnd,
+                        onDrag = { change, d -> change.consume(); total += d; resize(e, total) },
+                        onDragEnd = { resizeEnd() },
+                        onDragCancel = { resizeEnd() },
                     )
                 }
                 .semantics { contentDescription = "Resize ${e.name.lowercase()} edge" }

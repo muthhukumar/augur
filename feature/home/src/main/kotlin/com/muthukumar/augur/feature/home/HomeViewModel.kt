@@ -688,10 +688,7 @@ class HomeViewModel @Inject constructor(
     fun pinToDock(app: AppEntry, slot: Int) = viewModelScope.launch {
         _overlay.value = Overlay.None
         modeWithDock()?.let { m ->
-            val list = dock.value.map { it?.pkg }.toMutableList()
-            list.replaceAll { if (it == app.pkg) null else it }
-            list[slot] = app.pkg
-            learn.updateMode(m.copy(dockPkgs = list.filterNotNull()))
+            learn.updateMode(m.copy(dockPkgs = pinIntoModeDock(m.dockPkgs, app.pkg, slot)))
             return@launch
         }
         homeDao.unpin(app.pkg)
@@ -1055,4 +1052,17 @@ class HomeViewModel @Inject constructor(
         const val MODE_SNOOZE_MS = 7L * 24 * 60 * 60 * 1000
         private val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     }
+}
+
+/**
+ * A mode's dock with [pkg] put in visible [slot] (slot i shows `dockPkgs[i]`). Works on the mode's own
+ * list, not the visible dock: apps past the dock's current size or not installed right now stay
+ * (they used to be dropped). The app leaves any other place in the list; what was in [slot] goes.
+ */
+internal fun pinIntoModeDock(dockPkgs: List<String>, pkg: String, slot: Int): List<String> {
+    val l = dockPkgs.toMutableList<String?>()
+    while (l.size <= slot) l.add(null)
+    l.replaceAll { if (it == pkg) null else it }
+    l[slot] = pkg
+    return l.filterNotNull()
 }

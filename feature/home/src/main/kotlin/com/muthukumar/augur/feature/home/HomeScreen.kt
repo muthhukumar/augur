@@ -247,18 +247,16 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         },
                     )
                 }
-                .pointerInput(editing) {
-                    detectTapGestures(
-                        onTap = { if (editing) vm.select(null) },
-                        // Double-tap empty space to lock (on by default; needs the lock service).
-                        onDoubleTap = if (editing || tileSettings.doubleTapOff) null else { _ -> vm.doubleTapLock() },
-                        onLongPress = {
-                            if (editing) return@detectTapGestures
-                            haptics.longPress()
-                            vm.show(Overlay.HomeMenu)
-                        },
-                    )
-                }
+                .homeTaps(
+                    editing = editing,
+                    doubleTapOff = tileSettings.doubleTapOff,
+                    onTap = { vm.select(null) },
+                    onDoubleTap = { vm.doubleTapLock() },
+                    onLongPress = {
+                        haptics.longPress()
+                        vm.show(Overlay.HomeMenu)
+                    },
+                )
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = AugurSpace.space4),
             verticalArrangement = Arrangement.Bottom,
@@ -430,7 +428,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 e = o.entry,
                 placeName = vm.placeNow().second,
                 placeKnown = vm.placeNow().first,
-                dockFull = dock.none { it == null },
+                dockFull = dockFull(dock),
                 rowSize = layout.rowSlots,
                 actions = rowActions,
                 onNotNow = { vm.notNow(o.entry) },
@@ -778,12 +776,14 @@ private fun SearchPill(modifier: Modifier, onClick: () -> Unit) {
 
 /** One 72 dp card. Tap acts on it; a sideways swipe past 40% of its width dismisses it. */
 @Composable
-private fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> Unit, onName: (String) -> Unit) {
+internal fun HomeCardView(card: HomeCard, onClick: () -> Unit, onDismiss: () -> Unit, onName: (String) -> Unit) {
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(0f) }
-    var past by remember { mutableStateOf(false) }
+    // Per card: the next card of the same kind (another place to name, another routine) takes this
+    // one's place without a transition, and must not inherit the swiped-away offset.
+    val offset = remember(card) { Animatable(0f) }
+    var past by remember(card) { mutableStateOf(false) }
     val motion = Augur.motion
     val (icon, title, body, tone) = when (card) {
         is HomeCard.Permission -> CardContent(AugurGlyphs.alert, card.missing.title, card.missing.body, Tone.DANGER)
@@ -1038,5 +1038,34 @@ private fun DockPicker(vm: HomeViewModel, apps: List<AppEntry>, onPick: (AppEntr
                 }
             }
         }
+    }
+}
+
+/** Every dock slot is taken. A dock that is off (no slots) isn't full: there's nothing to replace. */
+internal fun dockFull(dock: List<Any?>): Boolean = dock.isNotEmpty() && dock.none { it == null }
+
+/**
+ * Taps on empty home: tap clears the selection in edit mode, double-tap locks (on by default; needs
+ * the lock service; off in Settings), hold opens the home menu. Keyed on [doubleTapOff] too: whether
+ * double-tap is listened for is decided when the detector starts, so turning it off in Settings used
+ * to keep locking until edit mode was toggled.
+ */
+@Composable
+internal fun Modifier.homeTaps(
+    editing: Boolean,
+    doubleTapOff: Boolean,
+    onTap: () -> Unit,
+    onDoubleTap: () -> Unit,
+    onLongPress: () -> Unit,
+): Modifier {
+    val tap by androidx.compose.runtime.rememberUpdatedState(onTap)
+    val double by androidx.compose.runtime.rememberUpdatedState(onDoubleTap)
+    val hold by androidx.compose.runtime.rememberUpdatedState(onLongPress)
+    return pointerInput(editing, doubleTapOff) {
+        detectTapGestures(
+            onTap = { if (editing) tap() },
+            onDoubleTap = if (editing || doubleTapOff) null else { _ -> double() },
+            onLongPress = { if (!editing) hold() },
+        )
     }
 }

@@ -303,11 +303,13 @@ fun SearchContent(
             }
             if (query.isBlank() || results.isEmpty()) {
                 item(key = "az-title") { Overline("All apps · A–Z", Modifier.padding(vertical = AugurSpace.space2)) }
-                var letter: Char? = null
+                // One header per letter. The collator puts "Éclair" between "Earth" and "Email", so
+                // accents fold into their letter, and a letter that comes back never repeats its
+                // header (a repeated key crashed the list).
+                val headed = HashSet<Char>()
                 for (app in apps) {
-                    val first = app.label.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#'
-                    if (first != letter) {
-                        letter = first
+                    val first = azLetter(app.label)
+                    if (headed.add(first)) {
                         item(key = "h:$first") {
                             Box(Modifier.height(28.dp), contentAlignment = Alignment.CenterStart) {
                                 Text(first.toString(), style = Augur.type.footnote.copy(fontWeight = FontWeight(600)), color = c.textTertiary)
@@ -490,4 +492,11 @@ private fun Modifier.dragToDock(app: AppEntry, entry: RowEntry?, pressedScale: F
         onDrop = { drag.onDrop() },
         pressedScale = pressedScale,
     )
+}
+
+/** The A–Z header an app sorts under: its first letter without accents, upper case; '#' for anything else. */
+internal fun azLetter(label: String): Char {
+    val c = label.trimStart().firstOrNull() ?: return '#'
+    val base = java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD).firstOrNull() ?: c
+    return base.uppercaseChar().takeIf { it.isLetter() } ?: '#'
 }
