@@ -129,7 +129,7 @@ class RhythmWallpaperService : WallpaperService() {
         }
 
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
-            if (action == FREE_SPACE && y > x) {
+            if (action == FREE_SPACE && y >= x) {
                 if (freeTop != x.toFloat() || freeBottom != y.toFloat()) {
                     freeTop = x.toFloat()
                     freeBottom = y.toFloat()
@@ -254,7 +254,8 @@ class RhythmWallpaperService : WallpaperService() {
 
             val zone = ZoneId.systemDefault()
             val now = com.muthukumar.augur.engine.HourOfWeek.of(System.currentTimeMillis(), zone)
-            val f = RhythmGeometry.frame(w, h, s.style, freeTop, freeBottom)
+            // No room above home's zones (widgets fill it): only the background.
+            val f = RhythmGeometry.frame(w, h, s.style, freeTop, freeBottom) ?: return
             val inkColor = if (dark) 0xFFEDEDED.toInt() else 0xFF171717.toInt()
             val tint = s.modeId?.let { RhythmGeometry.tint(it, dark) }
             val density = resources.displayMetrics.density

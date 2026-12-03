@@ -141,6 +141,7 @@ internal fun EditFrame(
     passThrough: Boolean,
     reorder: ZoneReorder,
     modifier: Modifier,
+    showTab: Boolean = true,
     onSelect: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -207,7 +208,7 @@ internal fun EditFrame(
             )
         }
         // The tab: grip + name, above the zone's top-left corner.
-        Row(
+        if (showTab) Row(
             Modifier
                 .padding(start = AugurSize.gutter)
                 .offset(y = -(EDIT_GAP - 4.dp))

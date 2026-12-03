@@ -70,6 +70,16 @@ object WidgetSlots {
         return move(slots.filter { it.appWidgetId != s.appWidgetId } + s.at(WidgetGrid.clampInto(cell, cols)), s.stack, cell, cols)
     }
 
+    /**
+     * Rows saved counting down from the top (before the grid was bottom-up) turned to count up from
+     * the bottom, so every widget keeps its place on screen. Slots with no cell yet stay unplaced.
+     */
+    fun rowsUp(slots: List<WidgetSlot>): List<WidgetSlot> {
+        val placed = slots.filter { it.col >= 0 && it.row >= 0 && it.spanY > 0 }
+        val used = placed.maxOfOrNull { it.row + it.spanY } ?: return slots
+        return slots.map { if (it in placed) it.copy(row = used - it.row - it.spanY) else it }
+    }
+
     /** Removes widget [id]; a stack it keyed is re-keyed to a member that stays. */
     fun remove(slots: List<WidgetSlot>, id: Int): List<WidgetSlot> {
         val rest = slots.filter { it.appWidgetId != id }

@@ -135,9 +135,11 @@ private class GridEdit {
 
 /**
  * Home's widget grid: cells sized from the screen width (4 columns under 400 dp, else 5), each
- * group at its cell and span. A stack swipes between its widgets; on each return home ([visit]) it
- * shows its best widget for the moment. In edit mode ([editing], the widgets zone selected) groups
- * move by drag, resize by their handles, and become a stack when held over another group.
+ * group at its cell and span. Rows count up from the bottom ([WidgetGrid]), so the grid grows
+ * upward into the free space above home's zones. A stack swipes between its widgets; on each
+ * return home ([visit]) it shows its best widget for the moment. In edit mode ([editing], the
+ * widgets zone selected) the grid shows every row that fits; groups move by drag, resize by their
+ * handles, and become a stack when held over another group.
  */
 @Composable
 fun WidgetGridZone(
@@ -167,9 +169,9 @@ fun WidgetGridZone(
         val cw = with(density) { g.cellW.dp.toPx() }
         val ch = with(density) { g.cellH.dp.toPx() }
         val used = WidgetGrid.rowsUsed(groups.map { com.muthukumar.augur.core.data.GridItem(it.key, it.cell) })
-        // Edit mode and a drop show one more row, so there is room to move into.
-        val extra = if (dropping) (drop.item?.spanY ?: 1) else if (editing) 1 else 0
-        val rows = maxOf(1, minOf(g.maxRows, used + extra), used)
+        // Edit mode and a drop show every row that fits above home's zones (they grow the grid
+        // upward; nothing below moves), so any free row, the top one included, takes a widget.
+        val rows = if (editing || dropping) maxOf(g.maxRows, used, 1) else maxOf(used, 1)
         val edit = remember { GridEdit() }
         val haptics = rememberAugurHaptics()
         var origin by remember { mutableStateOf(Offset.Zero) }
@@ -180,9 +182,10 @@ fun WidgetGridZone(
             val b = drop.gridBounds
             val p = drop.pointer
             val t = if (b != null && b.inflate(ch).contains(p)) {
+                val sy = i.spanY.coerceAtMost(rows)
                 val c = ((p.x - b.left) / cw - i.spanX / 2f).roundToInt().coerceIn(0, g.cols - i.spanX.coerceAtMost(g.cols))
-                val r = ((p.y - b.top) / ch - i.spanY / 2f).roundToInt().coerceIn(0, (g.maxRows - i.spanY).coerceAtLeast(0))
-                Cell(c, r, i.spanX.coerceAtMost(g.cols), i.spanY)
+                val top = ((p.y - b.top) / ch - sy / 2f).roundToInt().coerceIn(0, rows - sy)
+                Cell(c, WidgetGrid.rowAt(top, sy, rows), i.spanX.coerceAtMost(g.cols), sy)
             } else null
             if (t != drop.target) {
                 drop.target = t
@@ -206,14 +209,14 @@ fun WidgetGridZone(
         ) {
             if (editing || dropping) CellGuides(g.cols, rows, g.cellW, g.cellH)
             val shadow = edit.preview ?: drop.target
-            if (shadow != null && edit.stackOn == null) TargetCell(shadow, g)
+            if (shadow != null && edit.stackOn == null) TargetCell(shadow, g, rows)
 
             for (group in groups) {
                 androidx.compose.runtime.key(group.key) {
                     val isMoving = edit.moving == group.key
                     val shown = if (edit.resizing == group.key) edit.preview ?: group.cell else group.cell
                     val x by animateFloatAsState(shown.col * cw, Augur.motion.drag(), label = "x")
-                    val y by animateFloatAsState(shown.row * ch, Augur.motion.drag(), label = "y")
+                    val y by animateFloatAsState(WidgetGrid.topOnScreen(shown, rows) * ch, Augur.motion.drag(), label = "y")
                     val w by animateFloatAsState(shown.spanX * g.cellW, Augur.motion.drag(), label = "w")
                     val h by animateFloatAsState(shown.spanY * g.cellH, Augur.motion.drag(), label = "h")
                     Box(
@@ -222,7 +225,7 @@ fun WidgetGridZone(
                             .offset {
                                 val o = if (isMoving) edit.offset else Offset.Zero
                                 val bx = if (isMoving) group.cell.col * cw else x
-                                val by = if (isMoving) group.cell.row * ch else y
+                                val by = if (isMoving) WidgetGrid.topOnScreen(group.cell, rows) * ch else y
                                 IntOffset((bx + o.x).roundToInt(), (by + o.y).roundToInt())
                             }
                             .size(w.dp, h.dp)
@@ -245,14 +248,16 @@ fun WidgetGridZone(
                                 onMove = { d, finger ->
                                     edit.offset += d
                                     val c = group.cell
+                                    val y0 = WidgetGrid.topOnScreen(c, rows) * ch
                                     val col = ((c.col * cw + edit.offset.x) / cw).roundToInt().coerceIn(0, g.cols - c.spanX)
-                                    val row = ((c.row * ch + edit.offset.y) / ch).roundToInt().coerceIn(0, (g.maxRows - c.spanY).coerceAtLeast(0))
-                                    val next = Cell(col, row, c.spanX, c.spanY)
+                                    val top = ((y0 + edit.offset.y) / ch).roundToInt().coerceIn(0, (rows - c.spanY).coerceAtLeast(0))
+                                    val next = Cell(col, WidgetGrid.rowAt(top, c.spanY, rows), c.spanX, c.spanY)
                                     if (next != edit.preview) { edit.preview = next; haptics.detent() }
                                     // The finger in grid cells: is it over another group?
                                     val fx = c.col * cw + edit.offset.x + finger.x
-                                    val fy = c.row * ch + edit.offset.y + finger.y
-                                    val over = groups.firstOrNull { it.key != group.key && it.cell.contains((fx / cw).toInt(), (fy / ch).toInt()) }?.key
+                                    val fy = y0 + edit.offset.y + finger.y
+                                    val under = if (fx < 0f || fy < 0f) null else (fx / cw).toInt() to WidgetGrid.rowUnder(fy / ch, rows)
+                                    val over = under?.let { (cx, cy) -> groups.firstOrNull { it.key != group.key && it.cell.contains(cx, cy) }?.key }
                                     if (over != edit.hover) { edit.hover = over; edit.stackOn = null }
                                 },
                                 onMoveEnd = {
@@ -266,9 +271,16 @@ fun WidgetGridZone(
                             if (selected == group.key && edit.moving == null) {
                                 ResizeHandles(group, onResize = { edge, total ->
                                     edit.resizing = group.key
+                                    // Rows count up: the top edge on screen is the cell's far edge
+                                    // (its row stays), the bottom edge moves its row. Down is fewer rows.
+                                    val gridEdge = when (edge) {
+                                        WidgetGrid.Edge.TOP -> WidgetGrid.Edge.BOTTOM
+                                        WidgetGrid.Edge.BOTTOM -> WidgetGrid.Edge.TOP
+                                        else -> edge
+                                    }
                                     val next = WidgetGrid.resize(
-                                        group.cell, edge, (total.x / cw).roundToInt(), (total.y / ch).roundToInt(), group.limits, g.cols,
-                                    ).let { if (it.bottom > g.maxRows) it.copy(spanY = g.maxRows - it.row) else it }
+                                        group.cell, gridEdge, (total.x / cw).roundToInt(), -(total.y / ch).roundToInt(), group.limits, g.cols,
+                                    ).let { if (it.bottom > rows) it.copy(spanY = maxOf(1, rows - it.row)) else it }
                                     if (next != edit.preview) { edit.preview = next; haptics.detent() }
                                 }, onResizeEnd = {
                                     edit.preview?.let { if (it != group.cell) vm.placeGroup(group.key, it) }
@@ -485,11 +497,11 @@ private fun CellGuides(cols: Int, rows: Int, cellW: Float, cellH: Float) {
 
 /** Where a move, resize or drop lands. */
 @Composable
-private fun TargetCell(cell: Cell, g: GridSpec) {
+private fun TargetCell(cell: Cell, g: GridSpec, rows: Int) {
     val c = Augur.colors
     Box(
         Modifier
-            .offset((cell.col * g.cellW).dp, (cell.row * g.cellH).dp)
+            .offset((cell.col * g.cellW).dp, (WidgetGrid.topOnScreen(cell, rows) * g.cellH).dp)
             .size((cell.spanX * g.cellW).dp, (cell.spanY * g.cellH).dp)
             .padding(CELL_INSET)
             .clip(RoundedCornerShape(WIDGET_RADIUS))

@@ -148,6 +148,11 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val ongoing by vm.ongoing.collectAsStateWithLifecycle()
     val peek by vm.peek.collectAsStateWithLifecycle()
     val editing = edit != null
+    // Editing the widget grid keeps home's own layout (no tabs, gaps or placeholders), so its rows
+    // sit exactly where they will on home and the grid can grow into all the free space above.
+    val gridEditing = edit?.selected == HomeZone.WIDGETS
+    // Edit mode's chrome (tabs, wider gaps, the card placeholder): everywhere but while the grid is edited.
+    val editChrome = editing && !gridEditing
     val haptics = rememberAugurHaptics()
     val launchOptions = rememberLaunchOptions()
     val scope = rememberCoroutineScope()
@@ -215,6 +220,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     var root by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var contentTop by remember { mutableStateOf(0) }
     var searchBottom by remember { mutableStateOf(0) }
+    // The widget grid's height on home (px): with the free band above it, how many rows fit.
+    var gridHeight by remember { mutableStateOf(-1) }
     Box(
         Modifier.fillMaxSize().onGloballyPositioned { root = it }.pointerInput(Unit) {
             awaitPointerEventScope {
@@ -272,15 +279,18 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 }
             }
             // Edit mode also frames the zones that are on screen but empty (cards); a top search bar stays at the top.
-            val zones = if (editing) layout.order.filter { !layout.isHidden(it) && !(it == HomeZone.SEARCH && layout.search == SearchPosition.TOP) } else layout.visible
+            val zones = if (editChrome) layout.order.filter { !layout.isHidden(it) && !(it == HomeZone.SEARCH && layout.search == SearchPosition.TOP) } else layout.visible
             val reorder = rememberZoneReorder(vm, zones)
             zones.forEachIndexed { index, zone ->
               // Keyed by zone: a reorder moves the zone's composition (and its drag) with it.
               androidx.compose.runtime.key(zone) {
-                val gap = if (editing) EDIT_GAP else if (index == 0) 0.dp else ZONE_GAP
+                val gap = if (editChrome) EDIT_GAP else if (index == 0) 0.dp else ZONE_GAP
                 val content: @Composable () -> Unit = {
                     when (zone) {
-                        HomeZone.WIDGETS -> Box(Modifier.semantics { traversalIndex = 0f }) {
+                        HomeZone.WIDGETS -> Box(
+                            Modifier.semantics { traversalIndex = 0f }
+                                .onGloballyPositioned { if (!editing && widgetDrop.item == null) gridHeight = it.size.height },
+                        ) {
                             WidgetGridZone(
                                 vm, widgetGroups, now, visit,
                                 editing = edit?.selected == HomeZone.WIDGETS,
@@ -289,10 +299,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                                 onAdd = { vm.show(Overlay.WidgetPicker) },
                             )
                         }
-                        HomeZone.CARD -> if (editing) EditCardPlaceholder() else CardZone(vm, actions, card)
+                        HomeZone.CARD -> if (editChrome) EditCardPlaceholder() else CardZone(vm, actions, card)
                         HomeZone.ROW -> Column {
                             // Step 5: the ongoing pill and the clipboard chip, above the strip.
-                            AnimatedVisibility(!editing && (ongoing != null || clipChip != null), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+                            AnimatedVisibility(!editChrome && (ongoing != null || clipChip != null), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
                                 NowLine(
                                     ongoing, ongoing?.let(vm::ongoingApp), clipChip,
                                     appIcon = { a, px -> vm.icon(a, px) },
@@ -304,7 +314,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                             }
                             // The actions strip sits above the row and is ranked with it (launcher step 4).
                             val strip = row?.tiles.orEmpty()
-                            AnimatedVisibility(!editing && strip.isNotEmpty(), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
+                            AnimatedVisibility(!editChrome && strip.isNotEmpty(), enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
                                 TileStrip(
                                     strip, tileStates,
                                     onUse = { useTile(it, com.muthukumar.augur.core.data.TileSource.STRIP) },
@@ -329,7 +339,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         HomeZone.SEARCH -> SearchPill(Modifier.semantics { traversalIndex = 3f }) { if (!editing) vm.show(Overlay.Search) }
                     }
                 }
-                if (editing) {
+                if (editChrome || (gridEditing && zone == HomeZone.WIDGETS)) {
                     EditFrame(
                         zone = zone,
                         selected = edit?.selected == zone,
@@ -338,9 +348,14 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         passThrough = (zone == HomeZone.DOCK || zone == HomeZone.WIDGETS) && edit?.selected == zone,
                         reorder = reorder,
                         modifier = Modifier.padding(top = gap),
+                        // No tab while the grid is edited: there is no gap for it, and the panel names the zone.
+                        showTab = !gridEditing,
                         onSelect = { haptics.detent(); vm.select(zone) },
                         content = content,
                     )
+                } else if (gridEditing) {
+                    // The other zones show as on home but don't take touches; a tap leaves the grid.
+                    if (zone != HomeZone.CARD || card != null) Box(Modifier.padding(top = gap).blockTouches { vm.select(null) }) { content() }
                 } else if (zone == HomeZone.CARD) {
                     if (card != null) Box(Modifier.padding(top = gap)) { content() }
                 } else {
@@ -361,16 +376,27 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
         }
         val statusTop = WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current)
         val freeTop = if (layout.search == SearchPosition.TOP && !editing) maxOf(searchBottom, statusTop) else statusTop
+        // How many grid rows fit: the grid as it is plus the free band above home's zones (each
+        // cell already pads its widget by 4 dp, so no margin). Measured on home only, once it settles.
+        val gridSpec by vm.grid.collectAsStateWithLifecycle()
+        val cellPx = with(LocalDensity.current) { (gridSpec?.cellH ?: 0f).dp.toPx() }
+        LaunchedEffect(freeTop, contentTop, gridHeight, cellPx, editing, layout.widgetsHidden) {
+            if (editing || layout.widgetsHidden || gridHeight < 0 || cellPx <= 0f || contentTop <= 0) return@LaunchedEffect
+            delay(300) // let zone animations settle first
+            val used = com.muthukumar.augur.core.data.WidgetGrid.rowsUsed(widgetGroups.map { com.muthukumar.augur.core.data.GridItem(it.key, it.cell) })
+            vm.gridRoom(com.muthukumar.augur.core.data.WidgetGrid.rowsThatFit(gridHeight.toFloat(), (contentTop - freeTop).toFloat(), cellPx, used))
+        }
         // Not while editing: the edit panel and frames come and go; the band settles on Done.
         LaunchedEffect(freeTop, contentTop, editing) {
-            if (!editing && contentTop > freeTop) {
+            // Sent even when empty (widgets reach the top), so the wallpaper never keeps an old, larger band.
+            if (!editing && contentTop > 0) {
                 delay(300) // let zone animations settle before the wallpaper redraws
-                actions.wallpaperSpace(freeTop, contentTop)
+                actions.wallpaperSpace(freeTop, maxOf(freeTop, contentTop))
             }
         }
 
         if (editing) EditPanel(
-            vm, edit!!, layout, Modifier.align(if (edit?.selected == HomeZone.WIDGETS) Alignment.BottomCenter else Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) },
+            vm, edit!!, layout, Modifier.align(if (gridEditing) Alignment.BottomCenter else Alignment.TopCenter), onAddWidget = { vm.show(Overlay.WidgetPicker) },
             widget = widgetGroups.firstOrNull { it.key == edit?.widget },
             onRemoveWidget = { haptics.correction(); vm.removeWidget(it) },
             onUnstack = { haptics.correction(); vm.unstack(it) },
@@ -522,6 +548,17 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
 }
 
 private val ZONE_GAP = 12.dp
+
+/** Takes every touch before the content under it does; a tap calls [onTap]. */
+private fun Modifier.blockTouches(onTap: () -> Unit) = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            e.changes.forEach { it.consume() }
+            if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Release && e.changes.none { it.pressed }) onTap()
+        }
+    }
+}
 private val DRAG_ICON = 56.dp
 
 /** The one card (cards enter only on return home: the card flow changes then, never while visible). */

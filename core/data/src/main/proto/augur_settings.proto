@@ -83,6 +83,10 @@ message AugurSettings {
 
   // Launcher step 6. Wallpaper: home text over it, and the rhythm wallpaper's options.
   WallpaperSettings wallpaper = 33;
+
+  // Widget grid rows count up from the bottom (row 0 sits on the zone below the grid). Set once the
+  // saved slots, which counted down from the top, were converted.
+  bool widget_rows_up = 34;
 }
 
 message WallpaperSettings {

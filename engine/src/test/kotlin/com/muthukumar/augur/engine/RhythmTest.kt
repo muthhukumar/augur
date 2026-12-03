@@ -91,17 +91,18 @@ class RhythmTest {
     @Test fun fitsTheFreeBandAboveHomeZones() {
         val w = 1080f
         val h = 2400f
-        val def = RhythmGeometry.frame(w, h, RhythmStyle.RING)
+        val def = RhythmGeometry.frame(w, h, RhythmStyle.RING)!!
         // A tall band: centred in it, never larger than the default.
-        val tall = RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 1400f)
+        val tall = RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 1400f)!!
         assertEquals(800f, tall.cy, 1e-3f)
         assertEquals(def.radius, tall.radius, 1e-3f)
         // A shorter band: shrinks so the outer edge stays inside.
-        val short = RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 900f)
+        val short = RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 900f)!!
         assertTrue(short.radius < def.radius)
         assertTrue(short.cy - short.radius * RhythmGeometry.OUTER_RATIO >= 200f)
         assertTrue(short.cy + short.radius * RhythmGeometry.OUTER_RATIO <= 900f)
-        // Too short to read: back to the default place.
-        assertEquals(def, RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 400f))
+        // Too short to read (widgets fill the screen): not drawn, rather than behind the widgets.
+        assertEquals(null, RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 400f))
+        assertEquals(null, RhythmGeometry.frame(w, h, RhythmStyle.RING, 200f, 200f))
     }
 }
