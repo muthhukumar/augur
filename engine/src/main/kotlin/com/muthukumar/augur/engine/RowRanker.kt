@@ -86,7 +86,8 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         val chosen = if (explorer == null) config.slots else config.slots - 1 // slots ranked by blend
         val reserved = HashMap<Int, Ranked>()
         previous.forEachIndexed { i, key ->
-            if (i >= chosen || key == null || key in placed || key !in topKeys) return@forEachIndexed
+            // A slot the follow-on already took can't be held: its old app competes for the others.
+            if (i >= chosen || slots[i] != null || key == null || key in placed || key !in topKeys) return@forEachIndexed
             val r = byKey.getValue(key)
             if (r.p >= config.tau) reserved[i] = r
         }

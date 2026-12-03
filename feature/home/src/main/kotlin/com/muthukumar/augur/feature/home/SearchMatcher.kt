@@ -12,14 +12,18 @@ object SearchMatcher {
     fun match(label: String, query: String): Match? {
         val q = fold(query.trim())
         if (q.isEmpty()) return null
-        val l = fold(label)
-        if (l.length != label.length) return null // folding changed lengths: indices would be off
+        // Folded one character at a time, remembering where each folded character came from, so a
+        // label whose folding changes its length ("İ" → "i̇", a decomposed accent) still matches and
+        // highlights the right characters.
+        val (l, from) = foldMapped(label)
 
-        if (l.startsWith(q)) return Match(MatchKind.PREFIX, q.indices.toList())
+        fun origin(range: IntRange) = range.map { from[it] }.distinct()
+
+        if (l.startsWith(q)) return Match(MatchKind.PREFIX, origin(q.indices))
 
         for (i in 1 until l.length) {
-            if (isWordStart(label, i) && l.startsWith(q, i)) {
-                return Match(MatchKind.WORD_START, (i until i + q.length).toList())
+            if (from[i] != from[i - 1] && isWordStart(label, from[i]) && l.startsWith(q, i)) {
+                return Match(MatchKind.WORD_START, origin(i until i + q.length))
             }
         }
 
@@ -31,7 +35,22 @@ object SearchMatcher {
                 j++
             }
         }
-        return if (j == q.length) Match(MatchKind.FUZZY, idx) else null
+        return if (j == q.length) Match(MatchKind.FUZZY, idx.map { from[it] }.distinct()) else null
+    }
+
+    /** [label] folded, and for each folded character the index of the label character it came from. */
+    private fun foldMapped(label: String): Pair<String, IntArray> {
+        val out = StringBuilder(label.length)
+        val from = ArrayList<Int>(label.length)
+        var i = 0
+        while (i < label.length) {
+            val n = Character.charCount(label.codePointAt(i))
+            val f = fold(label.substring(i, i + n))
+            out.append(f)
+            repeat(f.length) { from += i }
+            i += n
+        }
+        return out.toString() to from.toIntArray()
     }
 
     /**
