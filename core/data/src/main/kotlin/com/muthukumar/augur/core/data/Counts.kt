@@ -68,8 +68,11 @@ class RebuildCountsUseCase @Inject constructor(
         val lastInSession = HashMap<Long, String>()
         val clips = log.allClips().map { com.muthukumar.augur.engine.ClipMark(it.ts, it.clipTs, it.kind) }
         for (launch in log.allLaunches()) {
-            val ctx = contexts.getValue(screenOns.getValue(launch.screenOnId).contextId)
-            updater.apply(counts, launch, ctx, lastInSession[launch.screenOnId], com.muthukumar.augur.engine.ClipFeature.at(launch.ts, clips))
+            // Retention prunes each table by its own time: a session that began just before the
+            // cutoff is gone while its later launches stay. Those launches can't be counted in a
+            // context (as when they were logged without one), but the next launch's prev still is.
+            val ctx = screenOns[launch.screenOnId]?.let { contexts[it.contextId] }
+            if (ctx != null) updater.apply(counts, launch, ctx, lastInSession[launch.screenOnId], com.muthukumar.augur.engine.ClipFeature.at(launch.ts, clips))
             lastInSession[launch.screenOnId] = launch.pkg
         }
     }

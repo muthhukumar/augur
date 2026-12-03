@@ -215,7 +215,7 @@ class TileController @Inject constructor(
      */
     suspend fun use(tile: Tile, source: TileSource): TileOutcome {
         val state = read(tile)
-        state.need?.let { need -> grant(need)?.let { return TileOutcome.Grant(need, it) } }
+        blocked(state, ::grant)?.let { return it }
         record(tile, source)
         val out = runCatching { act(tile, state) }.getOrElse {
             Log.w(TAG, "use $tile", it)
@@ -477,4 +477,14 @@ class AugurLockService : AccessibilityService() {
         val running: Boolean get() = instance != null
         fun lock(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
     }
+}
+
+/**
+ * What stops [state]'s tile from running: its grant screen, or, when there's nothing to grant (no
+ * flashlight), the reason. Null: it can run. A tile that can't run is never recorded as used; the
+ * flashlight on a phone without one used to be recorded, then fail with "Flashlight didn't work".
+ */
+internal fun blocked(state: TileState, grant: (TileNeed) -> Intent?): TileOutcome? {
+    val need = state.need ?: return null
+    return grant(need)?.let { TileOutcome.Grant(need, it) } ?: TileOutcome.Failed(need.title)
 }

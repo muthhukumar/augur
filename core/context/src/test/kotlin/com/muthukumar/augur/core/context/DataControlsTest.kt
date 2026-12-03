@@ -129,4 +129,22 @@ class DataControlsTest {
         assertEquals(0L, s.lastReplayTs)
         assertEquals(1, s.focusDaysCount)
     }
+
+    @Test fun `rebuilding counts after a prune keeps working when a session straddles the cutoff`() = runBlocking {
+        // A screen session that began just before the cutoff, with a launch just after it: the
+        // session row is pruned, the launch is kept. A rebuild (on a half-life change) used to throw.
+        val cut = now - 90 * day
+        val log = db.logDao()
+        val ctx = log.insertContext(ContextSnapshot(0, cut - 60_000, 0, false, null, Motion.STILL, false, false, 2, null, null))
+        val so = log.insertScreenOn(ScreenOn(0, cut - 60_000, cut - 60_000, cut - 60_000, ctx, null))
+        log.insertLaunch(Launch(0, cut + 60_000, "maps", null, LaunchSource.PREDICTION_ROW, 1, so, true))
+        sessionAt(now - day) // a whole session well inside the window
+        LogRetention(db, settings, clock).set(90)
+
+        com.muthukumar.augur.core.data.RebuildCountsUseCase(db, com.muthukumar.augur.core.data.CountUpdater(ZoneOffset.UTC))()
+
+        // The kept session still counts; the orphaned launch is skipped, not fatal.
+        val maps = db.countDao().allAppCounts().filter { it.pkg == "maps" && !it.seeded }
+        assertTrue("the whole session wasn't counted", maps.isNotEmpty())
+    }
 }
