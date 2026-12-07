@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +86,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 private val WIDGET_RADIUS = 20.dp
+/** The shortest a grid row is drawn to make everything fit; past that the grid scrolls. */
+private const val MIN_CELL_H = 48f
+/** A widget is told its new size once the size has stopped changing (zones animating in and out). */
+private const val SIZE_SETTLE_MS = 150L
 /** Half of [WidgetGrid.CELL_PAD]: the space around a widget inside its cells. */
 private val CELL_INSET = 4.dp
 
@@ -139,7 +144,8 @@ private class GridEdit {
  * upward into the free space above home's zones. A stack swipes between its widgets; on each
  * return home ([visit]) it shows its best widget for the moment. In edit mode ([editing], the
  * widgets zone selected) the grid shows every row that fits; groups move by drag, resize by their
- * handles, and become a stack when held over another group.
+ * handles, and become a stack when held over another group. Given less height than its rows need
+ * (home's other zones took it), the rows draw shorter, so no widget is pushed off the screen.
  */
 @Composable
 fun WidgetGridZone(
@@ -160,18 +166,22 @@ fun WidgetGridZone(
         LaunchedEffect(widthDp, conf.screenWidthDp, conf.screenHeightDp) {
             vm.gridMeasured(widthDp, conf.screenWidthDp.toFloat(), conf.screenHeightDp.toFloat())
         }
-        val g = spec ?: return@BoxWithConstraints
+        val nominal = spec ?: return@BoxWithConstraints
         val dropping = drop.item != null
         if (groups.isEmpty() && !editing && !dropping) {
             Box(Modifier.padding(horizontal = CELL_INSET)) { EmptyGrid(onAdd) }
             return@BoxWithConstraints
         }
-        val cw = with(density) { g.cellW.dp.toPx() }
-        val ch = with(density) { g.cellH.dp.toPx() }
         val used = WidgetGrid.rowsUsed(groups.map { com.muthukumar.augur.core.data.GridItem(it.key, it.cell) })
         // Edit mode and a drop show every row that fits above home's zones (they grow the grid
         // upward; nothing below moves), so any free row, the top one included, takes a widget.
-        val rows = if (editing || dropping) maxOf(g.maxRows, used, 1) else maxOf(used, 1)
+        val rows = if (editing || dropping) maxOf(nominal.maxRows, used, 1) else maxOf(used, 1)
+        val room = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
+        val shortest = minOf(nominal.cellH, if (editing || dropping) 40f else MIN_CELL_H)
+        val g = nominal.copy(cellH = (room / rows).coerceIn(shortest, nominal.cellH))
+        val scrolls = g.cellH * rows > room + 0.5f
+        val cw = with(density) { g.cellW.dp.toPx() }
+        val ch = with(density) { g.cellH.dp.toPx() }
         val edit = remember { GridEdit() }
         val haptics = rememberAugurHaptics()
         var origin by remember { mutableStateOf(Offset.Zero) }
@@ -200,9 +210,12 @@ fun WidgetGridZone(
             if (edit.hover == h) { edit.stackOn = h; haptics.longPress() }
         }
 
+        // Rows count up from the bottom, so a grid that still doesn't fit starts scrolled to the bottom.
+        val scroll = androidx.compose.foundation.rememberScrollState()
         Box(
             Modifier
                 .fillMaxWidth()
+                .then(if (scrolls) Modifier.height(room.dp).verticalScroll(scroll, reverseScrolling = true) else Modifier)
                 .height((g.cellH * rows).dp)
                 .onGloballyPositioned { origin = it.boundsInWindow().topLeft; drop.gridBounds = it.boundsInWindow() }
                 .testTag("widgetGrid"),
@@ -460,7 +473,10 @@ private fun HostedWidget(w: StackWidget, vm: HomeViewModel, sizeDp: Pair<Float, 
     // One view per widget id, created with the activity context (widgets inflate with its theme).
     val view = remember(w.id) { vm.widgetHost.createView(activity, w.id, info) }
     // The widget's real size on the grid (spec: updateAppWidgetSize with real size options).
-    LaunchedEffect(view, sizeDp) { view.fitTo(sizeDp.first, sizeDp.second) }
+    LaunchedEffect(view, sizeDp) {
+        delay(SIZE_SETTLE_MS)
+        view.fitTo(sizeDp.first, sizeDp.second)
+    }
     AndroidView(
         factory = { view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
         update = {

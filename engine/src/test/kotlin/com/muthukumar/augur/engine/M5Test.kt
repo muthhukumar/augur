@@ -197,7 +197,7 @@ class RowSizeTest {
     private val ranked = (1..20).map { Ranked(Cand("app%02d".format(it)), 0.5 / it, null) }
 
     @Test fun `six slots fill six and the second page has the next six`() {
-        val row = RowRanker(RowConfig(slots = 6, tau = 0.0)).rank(ranked, Filters())
+        val row = RowRanker(RowConfig(slots = 6)).rank(ranked, Filters())
         assertEquals((1..6).map { "app%02d".format(it) }, row.keys)
         assertEquals((7..12).map { "app%02d".format(it) }, row.more.map { it.cand.key })
         assertEquals((7..12).toList(), row.more.map { it.slot })
@@ -205,7 +205,7 @@ class RowSizeTest {
 
     @Test fun `a one-slot row never explores and a row of zero still logs shown`() {
         var asked = false
-        val one = RowRanker(RowConfig(slots = 1, tau = 0.0)).rank(ranked, Filters(), explore = { asked = true; it.last() })
+        val one = RowRanker(RowConfig(slots = 1)).rank(ranked, Filters(), explore = { asked = true; it.last() })
         assertEquals(listOf("app01"), one.keys)
         assertNull(one.explored)
         assertFalse(asked)
@@ -219,7 +219,7 @@ class RowSizeTest {
     @Test fun `exploration takes the last slot from the ranks below it`() {
         assertEquals(4..12, Thompson.pool(4))
         assertEquals(6..14, Thompson.pool(6))
-        val row = RowRanker(RowConfig(slots = 6, tau = 0.0)).rank(ranked, Filters(), explore = { pool ->
+        val row = RowRanker(RowConfig(slots = 6)).rank(ranked, Filters(), explore = { pool ->
             assertEquals((6..14).map { "app%02d".format(it) }, pool.map { it.cand.key })
             pool.last()
         })

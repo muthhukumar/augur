@@ -80,6 +80,7 @@ object AugurGlyphs {
     val dock by lazy { glyph("dock", "M6 3.0h12.0a3 3 0 0 1 3 3.0v12.0a3 3 0 0 1 -3 3.0h-12.0a3 3 0 0 1 -3 -3.0v-12.0a3 3 0 0 1 3 -3.0z M3 15h18M8 18h.01M12 18h.01M16 18h.01") }
     val appInfo by lazy { glyph("app-info", "M7 3.0h10.0a4 4 0 0 1 4 4.0v10.0a4 4 0 0 1 -4 4.0h-10.0a4 4 0 0 1 -4 -4.0v-10.0a4 4 0 0 1 4 -4.0z M12 16v-5M12 8h.01") }
     val plus by lazy { glyph("plus", "M12 5v14M5 12h14") }
+    val grid by lazy { glyph("grid", "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z") }
     val trash by lazy { glyph("trash", "M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6") }
     val focus by lazy { glyph("focus", "M9 12.0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2") }
     val wifi by lazy { glyph("wifi", "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 20h.01") }

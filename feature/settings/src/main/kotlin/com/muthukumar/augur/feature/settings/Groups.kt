@@ -182,9 +182,28 @@ internal fun HomeGroup(vm: SettingsViewModel, onBack: () -> Unit, onWallpaper: (
         Overline("Actions", Modifier.padding(top = AugurSpace.space4))
         Info(vm.stripStatus(tiles))
         Group {
-            SwitchLine("Suggested actions", !tiles.stripOff) { vm.setStrip(it) }
+            SwitchLine("Quick actions on home", !tiles.stripOff) { vm.setStrip(it) }
             Divider()
             SwitchLine("Double-tap to lock", !tiles.doubleTapOff) { vm.setDoubleTap(it) }
+            Divider()
+            LayoutLine("Lock with") {
+                Segmented(listOf("Accessibility", "Device admin"), tiles.lockMethod, enabled = true, label = "Lock with") { i ->
+                    vm.setLockMethod(i)?.let { runCatching { context.startActivity(it) } }
+                }
+            }
+            val lockNote = remember(tiles.lockMethod) { vm.lockNote(tiles.lockMethod) }
+            Row(
+                Modifier.fillMaxWidth().let { m ->
+                    vm.lockGrant(tiles.lockMethod)?.let { grant -> m.pressable(pressedScale = 0.99f) { runCatching { context.startActivity(grant) } } } ?: m
+                }.padding(bottom = 12.dp),
+            ) {
+                Column {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(lockNote, style = Augur.type.footnote, color = Augur.colors.textSecondary)
+                    }
+                    if (vm.lockGrant(tiles.lockMethod) != null) Text("Not set up yet. Tap to turn it on.", style = Augur.type.footnote, color = Augur.colors.accent)
+                }
+            }
             Divider()
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).pressable(pressedScale = 0.99f) { capturing = true }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -590,7 +609,7 @@ internal fun PermissionsGroup(vm: SettingsViewModel, onBack: () -> Unit) {
                             ),
                         )
                         PERM_HOME -> role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
-                        PERM_LOCK -> context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        PERM_LOCK -> context.startActivity(vm.lockGrant(vm.tiles.value.lockMethod) ?: Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         PERM_DND -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                         PERM_WRITE_SETTINGS -> context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).setData(Uri.parse("package:${context.packageName}")))
                         PERM_CALENDAR -> runtime.launch(arrayOf(android.Manifest.permission.READ_CALENDAR))

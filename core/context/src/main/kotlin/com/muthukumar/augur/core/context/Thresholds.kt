@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 /**
- * Settings → Intelligence → Advanced. τ and the stickiness margin apply from the next ranking. A
+ * Settings → Intelligence → Advanced. The stickiness margin applies from the next ranking. A
  * new half-life changes what every stored L0 count means, so the counts are rebuilt from the raw
  * log with it (replay and the CLI need the same value: `--half-life`).
  */
@@ -21,7 +21,7 @@ class ThresholdsUpdater @Inject constructor(
         val before = Tuning.of(settings.data.first())
         settings.updateData {
             it.toBuilder().setThresholds(
-                Thresholds.newBuilder().setTau(t.tau).setStickiness(t.stickiness).setHalfLifeDays(t.halfLifeDays),
+                Thresholds.newBuilder().setStickiness(t.stickiness).setHalfLifeDays(t.halfLifeDays),
             ).build()
         }
         if (t.halfLifeDays != before.halfLifeDays) {

@@ -17,6 +17,7 @@ import com.muthukumar.augur.engine.Ranked
 import com.muthukumar.augur.engine.Rung
 import com.muthukumar.augur.engine.Thompson
 import com.muthukumar.augur.engine.Weights
+import com.muthukumar.augur.engine.blendedP
 import java.time.ZoneId
 import kotlin.random.Random
 
@@ -221,7 +222,9 @@ class ReplayHarness(
             val rungs = config.rungs.filter { it != Rung.L3 }
             val lps = rungs.map { p.logProbs.getValue(it) }
             val w = DoubleArray(rungs.size) { config.weights[rungs[it]] }
-            val f: (Int) -> Double = { i -> var s = 0.0; for (r in lps.indices) s += w[r] * lps[r][i]; s }
+            val score = DoubleArray(p.keys.size) { i -> var s = 0.0; for (r in lps.indices) s += w[r] * lps[r][i]; s }
+            val mixed = blendedP(score, if (Rung.L0 in rungs) p.logProbs.getValue(Rung.L0) else null) // as Engine.rank
+            val f: (Int) -> Double = { i -> mixed[i] }
             f
         }
         Config.Recent -> { i -> p.lastTs[i].toDouble() }

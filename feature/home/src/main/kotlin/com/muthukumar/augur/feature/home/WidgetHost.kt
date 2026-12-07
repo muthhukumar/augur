@@ -91,20 +91,41 @@ class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
         return longPressed
     }
 
+    /**
+     * Claims every touch, on the blank parts of a widget too (where only this view is hit). Without
+     * the rest of the gesture the long-press timer was never cancelled, so a tap there opened the
+     * widget menu half a second later, and two such taps reached home's double-tap lock.
+     */
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         track(ev)
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> if (dragging) gestures?.onDrag(ev.rawX - downRawX)
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                if (abs(dx) > slop || abs(dy) > slop) {
+                    moved = true
+                    removeCallbacks(longPress)
+                }
+                if (swipes && !dragging && !longPressed && abs(dx) > slop && abs(dx) > abs(dy) * 1.2f) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (dragging) gestures?.onDrag(dx)
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
                 if (dragging) {
                     velocity?.computeCurrentVelocity(1000)
                     gestures?.onDragEnd(velocity?.xVelocity ?: 0f)
+                } else if (ev.actionMasked == MotionEvent.ACTION_UP && !moved && !longPressed) {
+                    gestures?.onTap(appWidgetId)
                 }
                 dragging = false
                 recycleVelocity()
             }
         }
-        return dragging || longPressed || super.onTouchEvent(ev)
+        super.onTouchEvent(ev)
+        return true
     }
 
     /** Velocity in screen coordinates too. */

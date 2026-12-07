@@ -123,12 +123,15 @@ class AppCatalog @Inject constructor(
     fun find(pkg: String): AppEntry? = _apps.value.firstOrNull { it.pkg == pkg }
 
     /** Badged icon (work-profile badge included), cached. Call off the main thread. */
-    suspend fun icon(app: AppEntry, sizePx: Int): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun icon(app: AppEntry, sizePx: Int): Bitmap? {
         val key = "${app.key}@$sizePx"
-        icons.get(key) ?: runCatching {
-            val info = launcherApps.resolveActivity(android.content.Intent().setComponent(app.component), app.user)
-            info.getBadgedIcon(0).toBitmap(sizePx, sizePx)
-        }.getOrNull()?.also { icons.put(key, it) }
+        icons.get(key)?.let { return it } // no thread hop for one already drawn
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val info = launcherApps.resolveActivity(android.content.Intent().setComponent(app.component), app.user)
+                info.getBadgedIcon(0).toBitmap(sizePx, sizePx)
+            }.getOrNull()?.also { icons.put(key, it) }
+        }
     }
 
     /** Whether Augur may read shortcuts: only the default home app can. */
@@ -183,6 +186,11 @@ class AppCatalog @Inject constructor(
             launcherApps.getShortcutBadgedIconDrawable(s.info, context.resources.displayMetrics.densityDpi)?.toBitmap(sizePx, sizePx)
         }.getOrNull()?.also { icons.put(key, it) }
     }
+
+    /** False for apps in the system image: Android won't uninstall those. */
+    fun canUninstall(app: AppEntry): Boolean = runCatching {
+        launcherApps.getApplicationInfo(app.pkg, 0, app.user).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
+    }.getOrDefault(false)
 
     internal fun startApp(app: AppEntry, bounds: Rect?, opts: Bundle?) =
         launcherApps.startMainActivity(app.component, app.user, bounds, opts)

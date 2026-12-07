@@ -147,6 +147,7 @@ data class EditState(
 )
 
 private const val PEOPLE_LINE = 4
+private const val DOUBLE_LAUNCH_MS = 800L
 private val RowControllerVersion = com.muthukumar.augur.core.context.RowController.MODEL_VERSION
 
 data class ContextInfo(
@@ -184,6 +185,7 @@ class HomeViewModel @Inject constructor(
     val tiles: com.muthukumar.augur.core.context.TileController,
     private val clips: com.muthukumar.augur.core.context.ClipWatcher,
     private val ongoingStore: com.muthukumar.augur.core.context.OngoingStore,
+    private val screenLock: com.muthukumar.augur.core.context.ScreenLock,
     private val people: com.muthukumar.augur.core.context.PeopleSource,
     private val clock: Clock,
     private val zone: ZoneId,
@@ -354,11 +356,12 @@ class HomeViewModel @Inject constructor(
     val visit: StateFlow<Int> = _visit.asStateFlow()
 
     fun onResume() {
+        starting = null
         _visit.value++
         _permissions.value = permissionsReader.read()
         _now.value = clock.millis()
         transient.value = null
-        viewModelScope.launch { runCatching { tiles.refresh() } }
+        viewModelScope.launch { runCatching { screenLock.tidy(); tiles.refresh() } }
         resumedAt = clock.millis()
         rows.onShown()
         visitStart = clock.millis()
@@ -439,7 +442,19 @@ class HomeViewModel @Inject constructor(
     // ---------------------------------------------------------------- launching
 
     /** Returns false if the app couldn't start; home then shows why. */
+    /** What was just started and when, until home is next shown. */
+    private var starting: Pair<String, Long>? = null
+
+    /** A double-tap on an icon: the second tap lands before the app does and must not start it again. */
+    private fun alreadyStarting(key: String): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (starting?.let { it.first == key && now - it.second < DOUBLE_LAUNCH_MS } == true) return true
+        starting = key to now
+        return false
+    }
+
     suspend fun launch(app: AppEntry, source: LaunchSource, slot: Int?, bounds: Rect?, opts: Bundle? = null): Boolean {
+        if (alreadyStarting(app.key)) return true
         launchedThisVisit = true
         val ok = launcher.launch(app, source, slot, bounds, opts)
         if (!ok) transient.value = HomeCard.Message("${app.label} isn't installed anymore.")
@@ -447,6 +462,7 @@ class HomeViewModel @Inject constructor(
     }
 
     suspend fun launch(s: ShortcutEntry, bounds: Rect?, opts: Bundle? = null, source: LaunchSource = LaunchSource.SEARCH, slot: Int? = null): Boolean {
+        if (alreadyStarting("${s.pkg}/${s.id}")) return true
         launchedThisVisit = true
         val ok = launcher.launch(s, source, slot, bounds, opts)
         if (!ok) transient.value = HomeCard.Message("${s.label} isn't available anymore.")
@@ -498,7 +514,9 @@ class HomeViewModel @Inject constructor(
     fun neverHere(e: RowEntry) = correct(e) { corrections.neverHere(e.key, it.snapshot) }
 
     /** Pins the app (a shortcut's app) to the first free dock slot, or asks which dock app to replace. */
-    fun pinToDock(e: RowEntry) {
+    fun pinToDock(e: RowEntry) = pinFirstFree(e.app)
+
+    fun pinFirstFree(app: AppEntry) {
         if (dock.value.isEmpty()) {
             _overlay.value = Overlay.None
             transient.value = HomeCard.Message("The dock is off. Turn it on in Edit home.")
@@ -506,11 +524,19 @@ class HomeViewModel @Inject constructor(
         }
         val free = dock.value.indexOfFirst { it == null }
         if (free < 0) {
-            _overlay.value = Overlay.DockReplace(e.app)
+            _overlay.value = Overlay.DockReplace(app)
             return
         }
-        pinPredicted(e.app, free)
+        pinPredicted(app, free)
     }
+
+    /** Whether [app] can be uninstalled (not part of the system image). */
+    fun canUninstall(app: AppEntry): Boolean = catalog.canUninstall(app)
+
+    /** Android's own "Do you want to uninstall this app?" screen. */
+    fun uninstallIntent(app: AppEntry): android.content.Intent =
+        android.content.Intent(android.content.Intent.ACTION_DELETE, android.net.Uri.fromParts("package", app.pkg, null))
+            .putExtra(android.content.Intent.EXTRA_USER, app.user)
 
     /** Pin from the row: the PIN feedback row, then the dock slot. The app leaves the row (docked apps aren't candidates). */
     fun pinPredicted(app: AppEntry, slot: Int) = viewModelScope.launch {
@@ -607,7 +633,9 @@ class HomeViewModel @Inject constructor(
             .filter { it.provider.packageName == pkg }
 
     fun startPeek(p: Peek) {
-        _overlay.value = Overlay.None
+        // From search the peek sits over search, which must stay composed: the finger that is holding
+        // may still start a drag, and that gesture lives in search's list.
+        if (!p.fromSearch) _overlay.value = Overlay.None
         providerCache = null
         peekOpened = false
         peekWidgetShown = peekWidgets.value[p.app.pkg]?.appWidgetId?.takeIf { widgetHost.info(it) != null }
@@ -697,11 +725,11 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Double-tap on empty space: lock, when the option is on and the lock service is running. */
+    /** Double-tap on empty space: lock, when the option is on and a way to lock is set up. */
     fun doubleTapLock() = viewModelScope.launch {
         if (tileSettings.value.doubleTapOff) return@launch
-        if (!com.muthukumar.augur.core.context.AugurLockService.running) {
-            transient.value = HomeCard.Message("To lock with a double-tap, turn on Augur screen lock in Accessibility settings.")
+        if (!screenLock.ready(screenLock.method())) {
+            transient.value = HomeCard.Message("To lock with a double-tap, set it up in Settings → Home → Lock with.")
             return@launch
         }
         tiles.use(com.muthukumar.augur.core.context.Tile.LOCK, com.muthukumar.augur.core.data.TileSource.DOUBLE_TAP)
@@ -813,6 +841,7 @@ class HomeViewModel @Inject constructor(
     /** The Home button: leaves edit mode keeping what you changed, and closes everything else. */
     fun homePressed() {
         if (_edit.value != null) saveEdit()
+        endPeek()
         closeOverlays()
     }
 

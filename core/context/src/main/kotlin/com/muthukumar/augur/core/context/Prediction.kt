@@ -144,7 +144,7 @@ class Predictor @Inject constructor(
             android.os.Trace.beginSection("Augur.rank")
             try {
                 val ranked = e.rank(ctx, cands, f.enabled, f.weights)
-                ranked to RowRanker(config).rank(ranked, filters, previous, followOn(e, f, ctx, cands), explore)
+                ranked to RowRanker(config).rank(ranked, filters, previous, followOn(e, f, ctx, cands), explore, justUsed = ctx.prevPkg)
             } finally {
                 android.os.Trace.endSection()
             }
@@ -193,8 +193,8 @@ class RungOverrides @Inject constructor(private val settings: SettingsStore, pri
 
 /**
  * One-tap corrections and the filters they produce (spec: `RowRanker` step 1). NOT_NOW hides an
- * app in this context bucket for 2 hours, and so does a BOUNCE (step 5); NEVER_HERE hides it at
- * this place for good.
+ * app in this context bucket for 2 hours; two BOUNCEs in a row (step 5) for half an hour;
+ * NEVER_HERE hides it at this place for good.
  */
 class Corrections @Inject constructor(
     private val db: AugurDatabase,
@@ -218,7 +218,7 @@ class Corrections @Inject constructor(
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.PIN, pkg, null, id))
     }
 
-    /** Step 5 idea 2: [key] was tapped in [slot] and left at once. A strong NOT_NOW, with its slot. */
+    /** Step 5 idea 2: [key] was tapped in [slot] and left at once. Twice in a row hides it ([Bounce.hidden]). */
     suspend fun bounce(key: String, slot: Int, ctx: ContextSnapshot) {
         val id = db.logDao().insertContext(ctx.copy(id = 0))
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.BOUNCE, key, null, id, slot = slot))
@@ -238,10 +238,12 @@ class Corrections @Inject constructor(
         val log = db.logDao()
         val meta = db.homeDao().appMetaList()
         val bucket = ContextBucket.of(ctx.hourOfWeek, ctx.placeId)
-        val notNow = log.feedbackSince(ctx.ts - Filters.NOT_NOW_MS)
+        val recent = log.feedbackSince(ctx.ts - Filters.NOT_NOW_MS)
             .filter { (it.kind == FeedbackKind.NOT_NOW || it.kind == FeedbackKind.BOUNCE) && it.pkg != null }
             .filter { f -> log.context(f.contextId)?.let { ContextBucket.of(HourOfWeek.of(f.ts, zone), it.placeId) } == bucket }
-            .mapNotNull { it.pkg }.toSet()
+        val bounced = recent.filter { it.kind == FeedbackKind.BOUNCE }.map { it.pkg!! to it.ts }
+        val notNow = recent.filter { it.kind == FeedbackKind.NOT_NOW }.mapNotNull { it.pkg }.toSet() +
+            com.muthukumar.augur.engine.Bounce.hidden(bounced, ctx.ts)
         return Filters(
             focusActive = focusActive(settings.data.first(), ctx.ts),
             focusTagged = meta.filter { it.focusTagged }.map { it.pkg }.toSet(),

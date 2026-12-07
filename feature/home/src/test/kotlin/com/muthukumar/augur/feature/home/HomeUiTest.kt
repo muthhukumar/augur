@@ -220,7 +220,7 @@ class HomeUiTest {
     }
 
     @Test
-    fun `a bounce writes a BOUNCE with its slot and hides the app here for a while`() {
+    fun `a bounce is written with its slot, and only a second one hides the app for a while`() {
         val settings = DataStoreFactory.create(AugurSettingsSerializer, scope = scope) { File(dir, "settings.pb") }
         val corrections = Corrections(db, settings, Clock.fixed(Instant.ofEpochMilli(t0), zone), zone)
         runBlocking {
@@ -228,7 +228,13 @@ class HomeUiTest {
             val f = db.logDao().feedbackSince(0).single()
             assertEquals(FeedbackKind.BOUNCE, f.kind)
             assertEquals(1, f.slot)
+            // One quick glance is ordinary use: the app stays.
+            assertTrue("mail" !in corrections.filters(snapshot.toCtx()).notNow)
+            corrections.bounce("mail", 1, snapshot)
             assertTrue("mail" in corrections.filters(snapshot.toCtx()).notNow)
+            // …and it comes back after half an hour.
+            val later = snapshot.copy(ts = t0 + com.muthukumar.augur.engine.Bounce.REPEAT_MS + 1)
+            assertTrue("mail" !in corrections.filters(later.toCtx()).notNow)
         }
     }
 

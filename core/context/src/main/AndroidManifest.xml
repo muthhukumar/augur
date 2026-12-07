@@ -38,7 +38,26 @@
         </intent>
     </queries>
 
+    <!-- Optional, granted only over adb: lets the lock service be on just while it locks, so apps
+         that refuse to run beside an accessibility service never see one. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <application>
+        <!-- "Lock with: Device admin": no accessibility service; Android asks for the PIN next unlock. -->
+        <receiver
+            android:name=".AugurAdminReceiver"
+            android:exported="true"
+            android:label="@string/lock_service_label"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
         <!-- Lock screen tile and double-tap to lock. Off until the user turns it on in Accessibility. -->
         <service
             android:name=".AugurLockService"

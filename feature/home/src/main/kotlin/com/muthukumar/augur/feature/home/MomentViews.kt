@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -238,6 +240,8 @@ interface PeekActions {
     fun appInfo(app: AppEntry)
     fun removeFromDock(app: AppEntry)
     fun replaceInDock(slot: Int)
+    fun pinApp(app: AppEntry)
+    fun uninstall(app: AppEntry)
     fun bind(pkg: String, info: AppWidgetProviderInfo)
 }
 
@@ -264,6 +268,8 @@ fun PeekLayer(
     val gap = with(density) { 12.dp.roundToPx() }
     val margin = with(density) { 24.dp.roundToPx() }
     val anchor = peek.anchor?.translate(-rootOffset.x, -rootOffset.y)
+    // A peek from search sits over the keyboard: the card stays above it.
+    val keyboard = WindowInsets.ime.getBottom(density)
     Box(
         Modifier.fillMaxSize().background(c.scrim.copy(alpha = 0.35f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
@@ -274,13 +280,14 @@ fun PeekLayer(
             PeekCard(vm, peek, placeName, placeKnown, actions, rowActions, haptics)
         }) { measurables, constraints ->
             val w = constraints.maxWidth
-            val card = measurables.first().measure(Constraints(maxWidth = w - 2 * with(density) { AugurSize.gutter.roundToPx() }, maxHeight = constraints.maxHeight - 2 * margin))
+            val bottom = constraints.maxHeight - keyboard
+            val card = measurables.first().measure(Constraints(maxWidth = w - 2 * with(density) { AugurSize.gutter.roundToPx() }, maxHeight = (bottom - 2 * margin).coerceAtLeast(0)))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val x = (w - card.width) / 2
                 val y = when {
-                    anchor == null -> (constraints.maxHeight - card.height) / 2
-                    anchor.top - gap - card.height >= margin -> (anchor.top - gap - card.height).toInt()
-                    else -> (anchor.bottom + gap).toInt().coerceAtMost(constraints.maxHeight - card.height - margin)
+                    anchor == null -> (bottom - card.height) / 2
+                    anchor.top - gap - card.height >= margin -> (anchor.top - gap - card.height).toInt().coerceAtMost(bottom - card.height - margin)
+                    else -> (anchor.bottom + gap).toInt().coerceAtMost(bottom - card.height - margin)
                 }
                 card.place(x, y.coerceAtLeast(margin))
             }
@@ -355,8 +362,10 @@ private fun PeekCard(
                     PeekButton(AugurGlyphs.x, "Remove") { haptics.correction(); actions.removeFromDock(p.app) }
                     PeekButton(AugurGlyphs.dock, "Replace") { actions.replaceInDock(p.dockSlot) }
                 }
+                else -> PeekButton(AugurGlyphs.dock, "Pin") { haptics.correction(); actions.pinApp(p.app) }
             }
             PeekButton(AugurGlyphs.appInfo, "App info") { actions.appInfo(p.app) }
+            if (e == null && remember(p.app.key) { vm.canUninstall(p.app) }) PeekButton(AugurGlyphs.trash, "Uninstall") { actions.uninstall(p.app) }
             if (bound != null) PeekButton(AugurGlyphs.gear, "Widget") { vm.resetPeek(p.app.pkg) }
         }
     }

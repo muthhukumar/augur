@@ -1,0 +1,4 @@
+# Compile Augur's own code ahead of time. Without it the first search, edit mode or sheet after an
+# update runs interpreted and drops frames. Libraries (Compose included) bring their own profiles.
+HSPLcom/muthukumar/augur/**->**(**)**
+Lcom/muthukumar/augur/**;

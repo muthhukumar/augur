@@ -111,10 +111,29 @@ class EngineTest {
     }
 
     @Test
-    fun `confidence threshold leaves slots empty`() {
-        val row = RowRanker().rank(listOf(r("a", 0.6), r("b", 0.06), r("c", 0.049), r("d", 0.01)), Filters())
-        assertEquals(listOf("a", "b", null, null), row.slots.map { it?.cand?.key })
-        assertEquals(listOf(1, 2, 5, 6), row.shown.map { it.second.slot })
+    fun `every slot is filled, however unsure the ranking is`() {
+        // With many apps the probabilities are tiny: a threshold left one app in the row.
+        val row = RowRanker().rank(listOf(r("a", 0.6), r("b", 0.04), r("c", 0.004), r("d", 0.001), r("e", 0.0005)), Filters())
+        assertEquals(listOf("a", "b", "c", "d"), row.slots.map { it?.cand?.key })
+        assertEquals(listOf("e"), row.more.map { it.cand.key })
+        assertEquals(listOf(1, 2, 3, 4, 5), row.shown.map { it.second.slot })
+    }
+
+    @Test
+    fun `a daily app stays near the top where context alone would drop it`() {
+        // "x" is opened far more than anything, but never in this context.
+        val engine = Engine()
+        val many = (0 until 40).map { Cand("n$it") } + Cand("x") + Cand("y")
+        for (day in 0..13) {
+            repeat(4) { engine.onLaunch(ctx(at(day, 20, it), prev = "n1"), Cand("x")) }
+            engine.onLaunch(ctx(at(day, 9)), Cand("y"))
+            for (i in 0 until 5) engine.onLaunch(ctx(at(day, 9, i + 1)), Cand("n$i"))
+        }
+        val ranked = engine.rank(ctx(at(14, 9)), many, setOf(Rung.L0, Rung.L1, Rung.L2))
+        assertEquals(1.0, ranked.sumOf { it.p }, 1e-9)
+        val x = ranked.indexOfFirst { it.cand.key == "x" }
+        assertTrue(x < 8) { "x fell to rank ${x + 1}" }
+        assertTrue(ranked[x].p >= HABIT_SHARE * exp(engine.logProbs(Rung.L0, ctx(at(14, 9)), many)[many.indexOf(Cand("x"))]) - 1e-12)
     }
 
     @Test
@@ -160,8 +179,8 @@ class EngineTest {
     fun `row second page holds ranks 5-8 the row doesn't show, and Shown carries ranks`() {
         val ranked = listOf(r("a", 0.3), r("b", 0.2), r("c", 0.1), r("d", 0.08), r("e", 0.04), r("f", 0.03), r("g", 0.02), r("h", 0.01), r("i", 0.005))
         val row = RowRanker().rank(ranked, Filters(notNow = setOf("b")))
-        assertEquals(listOf("a", "c", "d", null), row.slots.map { it?.cand?.key }) // e is under τ
-        assertEquals(listOf("e", "f", "g", "h"), row.more.map { it.cand.key }) // asked for: no confidence rule
+        assertEquals(listOf("a", "c", "d", "e"), row.slots.map { it?.cand?.key })
+        assertEquals(listOf("f", "g", "h", "i"), row.more.map { it.cand.key })
         assertEquals(listOf(5, 6, 7, 8), row.more.map { it.slot })
         // Ranks are among the eligible (b filtered out), every slot and page-2 entry is logged.
         assertEquals(listOf(1 to "a", 2 to "c", 3 to "d", 4 to "e"), row.shown.take(4).map { it.first to it.second.cand.key })

@@ -59,11 +59,26 @@ fun homeTextStyle(base: TextStyle): TextStyle {
     )
 }
 
-/** An app or shortcut icon loaded off the main thread; a soft placeholder until it arrives. */
+/** Icons already loaded once, so they are there on the first frame (search opening, a list scrolling back). */
+object IconMemo {
+    private val cache = object : android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
+    fun get(key: Any, px: Int): Bitmap? = cache.get("$key@$px")
+    fun put(key: Any, px: Int, icon: Bitmap) { cache.put("$key@$px", icon) }
+}
+
+/**
+ * An app or shortcut icon loaded off the main thread; a soft placeholder until it arrives. A
+ * remembered one shows at once and is still reloaded, so an updated icon replaces it.
+ */
 @Composable
 fun AppIcon(key: Any, size: Dp, contentDescription: String?, modifier: Modifier = Modifier, load: suspend (sizePx: Int) -> Bitmap?) {
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val bitmap by produceState<Bitmap?>(null, key, px) { value = load(px) }
+    val bitmap by produceState<Bitmap?>(IconMemo.get(key, px), key, px) {
+        value = load(px)?.also { IconMemo.put(key, px, it) }
+    }
     val m = modifier.size(size).let { if (contentDescription != null) it.semantics { this.contentDescription = contentDescription } else it }
     val b = bitmap
     if (b != null) {

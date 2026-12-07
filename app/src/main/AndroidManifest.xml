@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- Settings → Wallpaper sets a gallery image on home, lock or both (WallpaperManager.setBitmap). -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Uninstall in the long-press menu opens Android's own confirm screen. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
         <intent>

@@ -87,9 +87,10 @@ fun tileDetail(s: TileState?, showOff: Boolean = true): String? = when {
 }
 
 /**
- * The actions strip (launcher step 4): up to 2 predicted tiles above the row, as glass chips. It is
- * ranked with the row and changes only on return home; a tile's on/off state updates live. Tap
- * runs the tile; hold opens Why / Not now / Hide.
+ * The quick actions above the row, as glass chips plus "All actions": used when search is hidden, or
+ * at the top with room to spare (otherwise they sit inside the search bar, [QuickActions]). Ranked with the row and changed
+ * only on return home; a tile's on/off state updates live. Tap runs the tile; hold opens Why / Not
+ * now / Hide.
  */
 @Composable
 fun TileStrip(
@@ -97,12 +98,14 @@ fun TileStrip(
     states: Map<Tile, TileState>,
     onUse: (Tile) -> Unit,
     onMenu: (TileSuggestion) -> Unit,
+    onAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberAugurHaptics()
     Row(
         modifier.fillMaxWidth().padding(horizontal = AugurSize.gutter).testTag("tileStrip"),
         horizontalArrangement = Arrangement.spacedBy(AugurSpace.space2),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for (t in tiles) {
             val state = states[t.tile]
@@ -116,7 +119,7 @@ fun TileStrip(
                     .homeGlass(RoundedCornerShape(AugurRadius.radiusFull))
                     .let { if (on) it.border(1.5.dp, Augur.colors.accent, RoundedCornerShape(AugurRadius.radiusFull)) else it }
                     .pressable(onLongClick = { haptics.longPress(); onMenu(t) }) { onUse(t.tile) }
-                    .semantics { contentDescription = "${t.tile.label}${detail?.let { ", $it" } ?: ""}, suggested action. Hold for options." }
+                    .semantics { contentDescription = "${t.tile.label}${detail?.let { ", $it" } ?: ""}, quick action. Hold for options." }
                     .testTag("tile:${t.tile.id}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -135,10 +138,61 @@ fun TileStrip(
                 }
             }
         }
+        ActionButton(AugurGlyphs.grid, false, "All actions", Modifier.homeGlass(CircleShape).testTag("allActions"), TILE_CHIP) { onAll() }
     }
 }
 
 private val TILE_CHIP = 44.dp
+
+/**
+ * The quick actions inside the search bar: up to three round buttons and "All actions", costing no
+ * height. Tap runs one; hold says why it is there and takes a correction.
+ */
+@Composable
+fun QuickActions(
+    tiles: List<TileSuggestion>,
+    states: Map<Tile, TileState>,
+    onUse: (Tile) -> Unit,
+    onMenu: (TileSuggestion) -> Unit,
+    onAll: () -> Unit,
+) {
+    val haptics = rememberAugurHaptics()
+    Row(Modifier.testTag("quickActions"), verticalAlignment = Alignment.CenterVertically) {
+        for (t in tiles) {
+            val state = states[t.tile]
+            val detail = tileDetail(state, showOff = false)
+            ActionButton(
+                tileGlyph(t.tile), state?.on == true,
+                "${t.tile.label}${detail?.let { ", $it" } ?: ""}, quick action. Hold for options.",
+                Modifier.testTag("tile:${t.tile.id}"),
+                onLongClick = { haptics.longPress(); onMenu(t) },
+            ) { onUse(t.tile) }
+        }
+        ActionButton(AugurGlyphs.grid, false, "All actions", Modifier.testTag("allActions")) { onAll() }
+    }
+}
+
+/** A round action: a [size] wide touch target around a 34 dp circle, accent while what it controls is on. */
+@Composable
+private fun ActionButton(
+    glyph: ImageVector,
+    on: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier.size(size).clip(CircleShape).pressable(onLongClick = onLongClick, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(if (on) Augur.colors.accent else Augur.colors.homeText.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) { Glyph(glyph, AugurSize.iconMd, if (on) Augur.colors.onAccent else Augur.colors.homeText) }
+    }
+}
 
 /**
  * Every tile, from the home menu ("Actions") or a chip's menu: a 3-column grid of round buttons.
@@ -177,7 +231,7 @@ fun TilesSheet(states: Map<Tile, TileState>, hidden: Set<String>, onUse: (Tile) 
             }
         }
         VSpace(AugurSpace.space3)
-        CenteredCaption("Actions you use often show up above the row, like apps do.")
+        CenteredCaption("The ones you use move into your quick actions on home.")
     }
 }
 
@@ -195,7 +249,7 @@ fun TileMenuSheet(s: TileSuggestion, onNotNow: () -> Unit, onHide: () -> Unit, o
         VSpace(AugurSpace.space3)
         SheetRow(AugurGlyphs.clock, "Not now", "Hidden here for 2 hours", onClick = onNotNow)
         SheetRow(AugurGlyphs.eyeOff, "Never suggest this action", "Still in Actions and search; Settings → Home brings it back", onClick = onHide)
-        SheetRow(AugurGlyphs.bars, "All actions", onClick = onAll) { Glyph(AugurGlyphs.chevR, 18.dp) }
+        SheetRow(AugurGlyphs.grid, "All actions", onClick = onAll) { Glyph(AugurGlyphs.chevR, 18.dp) }
     }
 }
 

@@ -297,10 +297,8 @@ class WeeklyLearning @Inject constructor(
 }
 
 /**
- * The strip's gate (launcher step 4): replays the strip over the held-out week ([TileReplay]) and
- * stores the decision. Until 5 held-out tile uses exist the strip stays on (τ keeps it empty
- * without history); after that it is on only while it offers enough of your tile uses and enough
- * of its shows are used.
+ * Measures the quick actions (launcher step 4): replays them over the held-out week ([TileReplay])
+ * and stores the numbers Settings shows. It no longer hides them: that is the user's switch.
  */
 class TileReplayJob @Inject constructor(
     private val db: AugurDatabase,
@@ -308,22 +306,19 @@ class TileReplayJob @Inject constructor(
     private val clock: java.time.Clock,
     private val zone: java.time.ZoneId,
 ) {
-    suspend fun run(data: ReplayData): com.muthukumar.augur.eval.TileDecision = withContext(Dispatchers.Default) {
+    suspend fun run(data: ReplayData): com.muthukumar.augur.eval.TileReport = withContext(Dispatchers.Default) {
         val s = settings.data.first()
         val tuning = com.muthukumar.augur.core.data.Tuning.of(s)
         val uses = db.logDao().tileUsesAfter(0).map { com.muthukumar.augur.eval.RTile(it.id, it.ts, it.tile, it.screenOnId) }
         val now = clock.millis()
         val catalog = Tile.entries.map { it.id }.filter { it !in s.tiles.hiddenList }
         val report = com.muthukumar.augur.eval.TileReplay(zone, tuning.halfLifeMs)
-            .run(data, uses, catalog, com.muthukumar.augur.eval.Window.endingAt(now, ReplayRunner.HOLDOUT_MS), tuning.tau)
-        val d = com.muthukumar.augur.eval.TileReplay.decide(report)
+            .run(data, uses, catalog, com.muthukumar.augur.eval.Window.endingAt(now, ReplayRunner.HOLDOUT_MS), TileRanker.max(s))
+        val summary = com.muthukumar.augur.eval.TileReplay.summary(report)
         settings.updateData { st ->
-            st.toBuilder().setTiles(
-                st.tiles.toBuilder().setJudged(d.judged).setGateOn(d.on).setReason(d.reason)
-                    .setHitRate(report.hitRate).setPrecision(report.precision).setUses(report.uses).setReplayTs(now),
-            ).build()
+            st.toBuilder().setTiles(st.tiles.toBuilder().setReason(summary).setHitRate(report.hitRate).setUses(report.uses).setReplayTs(now)).build()
         }
-        Log.i("AugurTiles", "tile replay: $report → ${d.reason}")
-        d
+        Log.i("AugurTiles", "tile replay: $report → $summary")
+        report
     }
 }

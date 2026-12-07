@@ -3,6 +3,20 @@ package com.muthukumar.augur.engine
 import kotlin.math.exp
 import kotlin.math.ln
 
+/**
+ * How much of a blended probability is plain habit (L0: how often and how lately you open it). The
+ * rungs multiply, so one that is sure an app is wrong *here* could push a daily app off the row.
+ * With this share left to habit it slides down instead of vanishing.
+ */
+const val HABIT_SHARE = 0.25
+
+/** `p = (1 − [HABIT_SHARE]) · softmax(score) + [HABIT_SHARE] · exp(l0)`; plain softmax without L0. */
+fun blendedP(score: DoubleArray, l0: DoubleArray?): DoubleArray {
+    val p = softmax(score)
+    if (l0 == null) return p
+    return DoubleArray(p.size) { (1 - HABIT_SHARE) * p[it] + HABIT_SHARE * exp(l0[it]) }
+}
+
 /** Blend weights per rung. Defaults from the spec; the replay grid search tunes them. */
 data class Weights(val w: Map<Rung, Double>) {
     operator fun get(r: Rung): Double = w[r] ?: 0.0
@@ -48,9 +62,9 @@ class Engine(
     }
 
     /**
-     * Ranks [cands] by `score = Σ w_r · logProb_r` over the [enabled] rungs; `p` is the softmax of
-     * the score. Ties go to the smaller key, so a ranking is deterministic. Reasons are worked out
-     * for the first [explainTop] only.
+     * Ranks [cands] over the [enabled] rungs: `score = Σ w_r · logProb_r`, then `p` is [blendedP]
+     * of it. Ties go to the smaller key, so a ranking is deterministic. Reasons are worked out for
+     * the first [explainTop] only.
      */
     fun rank(ctx: Ctx, cands: List<Cand>, enabled: Set<Rung>, weights: Weights = Weights.DEFAULT, explainTop: Int = 12): List<Ranked> {
         if (cands.isEmpty()) return emptyList()
@@ -58,8 +72,8 @@ class Engine(
         val all = logProbs(rungs, ctx, cands)
         val lps = rungs.map { all.getValue(it) }
         val score = DoubleArray(cands.size) { i -> rungs.indices.sumOf { r -> weights[rungs[r]] * lps[r][i] } }
-        val p = softmax(score)
-        val order = cands.indices.sortedWith(compareByDescending<Int> { score[it] }.thenBy { cands[it].key })
+        val p = blendedP(score, all[Rung.L0]?.takeIf { Rung.L0 in rungs })
+        val order = cands.indices.sortedWith(compareByDescending<Int> { p[it] }.thenBy { cands[it].key })
         val uniform = ln(1.0 / cands.size)
         return order.mapIndexed { pos, i ->
             val reason = if (pos >= explainTop) null else {
