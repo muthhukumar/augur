@@ -1,8 +1,6 @@
 package com.muthukumar.augur.engine
 
 data class RowConfig(
-    /** Confidence τ: a slot is filled only by a candidate with p ≥ τ. */
-    val tau: Double = 0.05,
     /** A challenger replaces an app that keeps its slot only if its p is more than this multiple. */
     val stickiness: Double = 1.15,
     /** L1's best candidate takes slot 1 when its L1 probability is at least this. */
@@ -19,7 +17,8 @@ data class RowConfig(
  * [focusTagged], which holds packages: a tagged app's shortcuts are hidden with it.
  * - [focusTagged] only applies while [focusActive];
  * - [neverHere]: `NEVER_HERE` at the current place;
- * - [notNow]: `NOT_NOW` in this context bucket within the last 2 hours.
+ * - [notNow]: `NOT_NOW` in this context bucket within the last 2 hours, or opened and left at once
+ *   twice in a row ([Bounce.hidden]).
  */
 data class Filters(
     val focusActive: Boolean = false,
@@ -35,7 +34,7 @@ data class Filters(
 }
 
 /**
- * [slots]: what the row shows, null for an empty slot. [more]: ranks 5–8 for the row's second
+ * [slots]: what the row shows, null only when there aren't enough candidates. [more]: ranks 5–8 for the row's second
  * page (slots 5–8). [shown]: everything to log as `Shown`, with its 1-based rank among the eligible.
  */
 data class Row(
@@ -51,6 +50,9 @@ data class Row(
 /**
  * Builds the prediction row ([RowConfig.slots], 4 by default; 0–6 from the home layout) from a blended ranking (spec: `RowRanker`). Run on screen-on
  * and on return home only, never while the row is visible.
+ *
+ * Every slot is filled. A confidence threshold used to leave slots below it empty, which with many
+ * apps left one app in the row while the second page had the rest.
  */
 class RowRanker(private val config: RowConfig = RowConfig()) {
 
@@ -58,8 +60,11 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
      * @param ranked the blended ranking, best first ([Engine.rank]).
      * @param previous the keys the row showed last time, by slot (null = empty).
      * @param followOn L1's best candidate and its L1 probability, if L1 is on and prev is set.
+     * @param justUsed the package opened last in this screen session. If the row showed it, it stays:
+     *   the blend asks what comes *after* it, which says nothing about going back to it, and an app
+     *   vanishing from the row because you just used it reads as the row losing it.
      * @param explore L3, when it is on: picks slot 4 from the candidates ranked 4–12 that slots 1–3
-     *   don't show ([Thompson.pick]). Slot 4 then isn't kept by stickiness or held to τ.
+     *   don't show ([Thompson.pick]). Slot 4 then isn't kept by stickiness.
      */
     fun rank(
         ranked: List<Ranked>,
@@ -67,6 +72,7 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
         previous: List<String?> = emptyList(),
         followOn: Ranked? = null,
         explore: ((List<Ranked>) -> Ranked?)? = null,
+        justUsed: String? = null,
     ): Row {
         // A row of 0 or 1 slots has no slot to spare for exploration.
         val explorer = explore?.takeIf { config.slots >= 2 }
@@ -82,21 +88,31 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
             byKey[followOn.cand.key]?.let { slots[0] = it; placed += it.cand.key }
         }
 
-        // 4. Stickiness: an app still in the top 8 (and still confident) is reserved for its old slot.
+        // The app just left keeps its slot. If the follow-on took that one, the two trade places.
+        previous.forEachIndexed { i, key ->
+            if (key == null || key in placed || key.substringBefore('/') != justUsed) return@forEachIndexed
+            val r = byKey[key] ?: return@forEachIndexed
+            val free = { j: Int -> j in slots.indices && slots[j] == null }
+            val at = listOf(i, previous.indexOf(slots.getOrNull(0)?.cand?.key)).firstOrNull(free)
+                ?: slots.indices.firstOrNull(free) ?: return@forEachIndexed
+            slots[at] = r
+            placed += key
+        }
+
+        // 4. Stickiness: an app still in the top 8 is reserved for its old slot.
         val chosen = if (explorer == null) config.slots else config.slots - 1 // slots ranked by blend
         val reserved = HashMap<Int, Ranked>()
         previous.forEachIndexed { i, key ->
             // A slot the follow-on already took can't be held: its old app competes for the others.
             if (i >= chosen || slots[i] != null || key == null || key in placed || key !in topKeys) return@forEachIndexed
-            val r = byKey.getValue(key)
-            if (r.p >= config.tau) reserved[i] = r
+            reserved[i] = byKey.getValue(key)
         }
 
-        // 3 + 5. Fill each slot with the best confident candidate, unless the reserved app holds it.
+        // 3 + 5. Fill each slot with the best candidate, unless the reserved app holds it.
         for (i in 0 until chosen) {
             if (slots[i] != null) continue
             val reservedKeys = reserved.values.mapTo(HashSet()) { it.cand.key }
-            val challenger = eligible.firstOrNull { it.p >= config.tau && it.cand.key !in placed && it.cand.key !in reservedKeys }
+            val challenger = eligible.firstOrNull { it.cand.key !in placed && it.cand.key !in reservedKeys }
             val keeper = reserved.remove(i)
             val pick = when {
                 keeper == null -> challenger
@@ -117,8 +133,7 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
             }
         }
 
-        // Ranks 5–8, behind a horizontal swipe: the best four the row doesn't show. Asked for, so
-        // the confidence rule doesn't apply.
+        // Ranks 5–8, behind a horizontal swipe: the best four the row doesn't show.
         val more = eligible.filter { it.cand.key !in placed }.take(config.slots)
             .mapIndexed { i, r -> r.copy(slot = config.slots + i + 1) }
 

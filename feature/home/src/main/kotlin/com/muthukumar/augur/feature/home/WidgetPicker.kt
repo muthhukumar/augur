@@ -167,7 +167,7 @@ fun WidgetPicker(
 }
 
 @Composable
-private fun PickerSearch(query: String, onChange: (String) -> Unit) {
+internal fun PickerSearch(query: String, hint: String = "Search widgets", tag: String = "widgetSearch", onChange: (String) -> Unit) {
     val c = Augur.colors
     val shape = RoundedCornerShape(AugurRadius.radiusFull)
     Row(
@@ -184,14 +184,14 @@ private fun PickerSearch(query: String, onChange: (String) -> Unit) {
     ) {
         Glyph(AugurGlyphs.search, 18.dp)
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search widgets", style = Augur.type.body, color = c.textTertiary)
+            if (query.isEmpty()) Text(hint, style = Augur.type.body, color = c.textTertiary)
             BasicTextField(
                 value = query,
                 onValueChange = onChange,
                 singleLine = true,
                 textStyle = Augur.type.body.copy(color = c.text),
                 cursorBrush = SolidColor(c.focusRing),
-                modifier = Modifier.fillMaxWidth().testTag("widgetSearch"),
+                modifier = Modifier.fillMaxWidth().testTag(tag),
             )
         }
         if (query.isNotEmpty()) Box(Modifier.size(40.dp).pressable { onChange("") }, contentAlignment = Alignment.Center) { Glyph(AugurGlyphs.x, 16.dp) }

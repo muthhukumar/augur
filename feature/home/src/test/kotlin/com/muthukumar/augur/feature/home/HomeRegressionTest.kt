@@ -15,6 +15,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -180,5 +181,63 @@ class HomeRegressionTest {
         compose.onNodeWithTag("home").performTouchInput { doubleClick() }
         compose.waitForIdle()
         assertEquals("double-tap still locked after it was turned off", 1, locks)
+    }
+
+    // ---------------------------------------------------------------- a drag whose source goes away
+
+    @Test fun `a drag is cancelled, not left in the air, when its source leaves the screen`() {
+        // Search closed (Home, uninstall) mid-drag: the icon stayed on home and search could never be seen again.
+        var shown by mutableStateOf(true)
+        var started = 0; var dropped = 0; var cancelled = 0
+        compose.setContent {
+            AugurTheme {
+                Box(Modifier.size(300.dp).testTag("stage")) {
+                    if (shown) {
+                        Box(
+                            Modifier.size(100.dp).testTag("source").holdToDrag(
+                                onTap = {}, onHold = {}, onHoldStart = {},
+                                onDragStart = { started++ }, onDrop = { dropped++ }, onCancel = { cancelled++ },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("source").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(androidx.compose.ui.geometry.Offset(80f, 80f))
+        }
+        compose.runOnIdle { assertEquals(1, started) }
+        shown = false
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, dropped)
+            assertEquals(1, cancelled)
+        }
+    }
+
+    // ---------------------------------------------------------------- cards close
+
+    @Test fun `the weekly card closes with its button or a swipe, and a short swipe leaves it in place`() {
+        var dismissed = 0
+        compose.setContent {
+            AugurTheme {
+                Box(Modifier.size(360.dp).testTag("zone")) {
+                    HomeCardView(HomeCard.Message("This week in numbers"), onClick = {}, onDismiss = { dismissed++ }, onName = {})
+                }
+            }
+        }
+        val card = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+        val left = card.fetchSemanticsNode().boundsInRoot.left
+        card.performTouchInput { down(center); repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(-12f, 0f), 100) }; up() }
+        compose.waitForIdle()
+        assertEquals(0, dismissed)
+        assertEquals(left, card.fetchSemanticsNode().boundsInRoot.left, 1f)
+        compose.onNodeWithTag("cardClose").performClick()
+        assertEquals(1, dismissed)
+        card.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(2, dismissed)
     }
 }

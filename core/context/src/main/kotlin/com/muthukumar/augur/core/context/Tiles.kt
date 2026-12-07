@@ -1,7 +1,6 @@
 package com.muthukumar.augur.core.context
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -22,8 +21,9 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.util.Log
-import android.view.accessibility.AccessibilityEvent
 import com.muthukumar.augur.core.data.AugurDatabase
+import com.muthukumar.augur.core.data.HomeLayouts
+import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.TileUse
@@ -83,6 +83,7 @@ enum class Tile(val id: String, val label: String, val keywords: String) {
 /** What a tile needs before it can act. Tapping a tile that needs one opens its grant screen. */
 enum class TileNeed(val title: String) {
     ACCESSIBILITY("Turn on Augur's lock service"),
+    DEVICE_ADMIN("Turn on Augur's screen lock admin"),
     DND_ACCESS("Allow Do Not Disturb access"),
     WRITE_SETTINGS("Allow changing system settings"),
     CALENDAR("Allow calendar access"),
@@ -125,8 +126,11 @@ class TileController @Inject constructor(
     private val permissions: Permissions,
     private val clock: Clock,
     private val zone: ZoneId,
+    private val screenLock: ScreenLock,
 ) {
     private val _states = MutableStateFlow(Tile.entries.associateWith { TileState(it) })
+    /** How the Lock screen tile locks, read on each [refresh]. */
+    @Volatile private var lockMethod = LockMethod.ACCESSIBILITY
     val states: StateFlow<Map<Tile, TileState>> = _states.asStateFlow()
 
     private val camera = context.getSystemService(CameraManager::class.java)
@@ -154,6 +158,7 @@ class TileController @Inject constructor(
     /** Reads every tile's state. Cheap (no I/O but the calendar query); call on return home. */
     suspend fun refresh() {
         loadCapture()
+        lockMethod = screenLock.method()
         val s = withContext(Dispatchers.IO) { Tile.entries.associateWith { read(it) } }
         _states.value = s
     }
@@ -165,7 +170,14 @@ class TileController @Inject constructor(
 
     private fun readOrThrow(t: Tile): TileState = when (t) {
         Tile.FLASHLIGHT -> if (torchId == null) TileState(t, need = TileNeed.NO_FLASH, candidate = false) else TileState(t, on = torchOn)
-        Tile.LOCK -> TileState(t, need = if (AugurLockService.running) null else TileNeed.ACCESSIBILITY)
+        Tile.LOCK -> TileState(
+            t,
+            need = when {
+                screenLock.ready(lockMethod) -> null
+                lockMethod == LockMethod.DEVICE_ADMIN -> TileNeed.DEVICE_ADMIN
+                else -> TileNeed.ACCESSIBILITY
+            },
+        )
         Tile.DND -> {
             val nm = context.getSystemService(NotificationManager::class.java)
             TileState(
@@ -232,7 +244,7 @@ class TileController @Inject constructor(
 
     private suspend fun act(t: Tile, s: TileState): TileOutcome = when (t) {
         Tile.FLASHLIGHT -> { camera.setTorchMode(torchId!!, !(s.on ?: false)); TileOutcome.Done }
-        Tile.LOCK -> if (AugurLockService.lock()) TileOutcome.Done else TileOutcome.Failed("The lock service isn't running")
+        Tile.LOCK -> if (screenLock.lock()) TileOutcome.Done else TileOutcome.Failed("Couldn't lock the screen")
         Tile.DND -> {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.setInterruptionFilter(if (s.on == true) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
@@ -270,8 +282,8 @@ class TileController @Inject constructor(
 
     /** The grant screen for [need], or null when there is nothing to grant (no flashlight). */
     fun grant(need: TileNeed): Intent? = when (need) {
-        // The per-service details page is a system-only action; the list is the closest public one.
-        TileNeed.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        TileNeed.ACCESSIBILITY -> screenLock.grantIntent(LockMethod.ACCESSIBILITY)
+        TileNeed.DEVICE_ADMIN -> screenLock.grantIntent(LockMethod.DEVICE_ADMIN)
         TileNeed.DND_ACCESS -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         TileNeed.WRITE_SETTINGS -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
         TileNeed.CALENDAR -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
@@ -403,19 +415,18 @@ class TileRanker @Inject constructor(
     private val contexts = HashMap<Long, RContext>()
 
     /**
-     * What the strip shows for [ctx] (its prev is the session's last app, as for the row): up to 2 candidate tiles with
-     * p ≥ τ that the filters (Not now) and the hidden list don't remove. Empty while the strip is
-     * off (Settings, or replay said so).
+     * The quick actions for [ctx] (its prev is the session's last app, as for the row): [TileModel.quick]
+     * over the candidate tiles that the filters (Not now) and the hidden list don't remove. Empty only
+     * while the user has them switched off.
      */
     suspend fun strip(ctx: Ctx, states: Map<Tile, TileState>, filters: Filters): List<Ranked> {
         val s = settings.data.first()
-        if (!stripOn(s)) return emptyList()
+        if (s.tiles.stripOff) return emptyList()
         val hidden = s.tiles.hiddenList.toSet()
         val cands = Tile.entries.filter { states[it]?.candidate != false && it.id !in hidden && it.key !in filters.notNow }.map { it.id }
-        val tau = Tuning.of(s).rowConfig.tau
         return mutex.withLock {
             val st = current(s)
-            withContext(Dispatchers.Default) { st.model.strip(ctx.copy(boosted = emptyMap()), cands, tau) }
+            withContext(Dispatchers.Default) { st.model.quick(ctx.copy(boosted = emptyMap()), cands, max(s)) }
         }
     }
 
@@ -455,27 +466,9 @@ class TileRanker @Inject constructor(
     }
 
     companion object {
-        /** The user's switch and replay's gate. */
-        fun stripOn(s: AugurSettings): Boolean = !s.tiles.stripOff && (!s.tiles.judged || s.tiles.gateOn)
-    }
-}
-
-/**
- * Locks the screen with `GLOBAL_ACTION_LOCK_SCREEN`, so biometric unlock keeps working (device
- * admin `lockNow` forces the PIN). It reads no events and no window content; the user turns it on
- * in Accessibility settings.
- */
-class AugurLockService : AccessibilityService() {
-    override fun onServiceConnected() { instance = this }
-    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
-    override fun onDestroy() { instance = null; super.onDestroy() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
-
-    companion object {
-        @Volatile private var instance: AugurLockService? = null
-        val running: Boolean get() = instance != null
-        fun lock(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
+        /** How many quick actions home has room for: icons in a search bar, labelled chips without one. */
+        fun max(s: AugurSettings): Int =
+            if (HomeLayouts.of(s).search == SearchPosition.HIDDEN) TileModel.CHIP_MAX else TileModel.QUICK_MAX
     }
 }
 

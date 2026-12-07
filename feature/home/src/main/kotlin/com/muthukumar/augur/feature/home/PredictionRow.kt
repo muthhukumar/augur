@@ -188,6 +188,7 @@ private fun RowSlot(e: RowEntry, actions: RowActions, icon: Dp, labels: Boolean,
                 onDragStart = drag?.let { d -> { at -> actions.cancelPeek(); d.start(DragItem(e.app, e, fromSearch = false), at) } },
                 onDrag = { drag?.move(it) },
                 onDrop = { actions.drop() },
+                onCancel = { drag?.cancel() },
             )
             .semantics { contentDescription = "${e.label}, suggested, slot ${e.slot} of $n" }
             .testTag("slot:${e.key}"),

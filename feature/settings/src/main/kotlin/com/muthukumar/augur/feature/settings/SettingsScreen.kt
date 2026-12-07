@@ -472,7 +472,7 @@ internal fun Segmented(options: List<String>, selected: Int, enabled: Boolean, l
     }
 }
 
-/** τ, stickiness margin and half-life, folded (M0 "Advanced"). */
+/** Stickiness margin and half-life, folded (M0 "Advanced"). */
 @Composable
 private fun Advanced(t: Tuning, rebuilding: Boolean, onChange: (Tuning) -> Unit) {
     val c = Augur.colors
@@ -482,7 +482,7 @@ private fun Advanced(t: Tuning, rebuilding: Boolean, onChange: (Tuning) -> Unit)
             Column(Modifier.weight(1f)) {
                 Text("Advanced", style = Augur.type.bodyStrong, color = c.text)
                 Text(
-                    "τ %.2f · stickiness %.2f× · half-life %d d".format(t.tau, t.stickiness, t.halfLifeDays),
+                    "stickiness %.2f× · half-life %d d".format(t.stickiness, t.halfLifeDays),
                     style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily), color = c.textSecondary,
                 )
             }
@@ -490,9 +490,6 @@ private fun Advanced(t: Tuning, rebuilding: Boolean, onChange: (Tuning) -> Unit)
         }
         AnimatedVisibility(open, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Stepper("Confidence τ", "A slot shows an app only if p ≥ τ", "%.2f".format(t.tau),
-                    onMinus = { onChange(t.copy(tau = ((t.tau - 0.01) * 100).roundToInt() / 100.0).coerceTau()) },
-                    onPlus = { onChange(t.copy(tau = ((t.tau + 0.01) * 100).roundToInt() / 100.0).coerceTau()) })
                 Stepper("Stickiness", "A new app takes a slot only above this × the old one's p", "%.2f×".format(t.stickiness),
                     onMinus = { onChange(t.copy(stickiness = ((t.stickiness - 0.05) * 100).roundToInt() / 100.0).coerceSticky()) },
                     onPlus = { onChange(t.copy(stickiness = ((t.stickiness + 0.05) * 100).roundToInt() / 100.0).coerceSticky()) })
@@ -505,7 +502,6 @@ private fun Advanced(t: Tuning, rebuilding: Boolean, onChange: (Tuning) -> Unit)
     }
 }
 
-private fun Tuning.coerceTau() = copy(tau = tau.coerceIn(0.0, 0.5))
 private fun Tuning.coerceSticky() = copy(stickiness = stickiness.coerceIn(1.0, 3.0))
 
 @Composable

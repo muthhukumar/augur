@@ -44,7 +44,9 @@ class Permissions @Inject constructor(@ApplicationContext private val context: C
             preciseLocation = has(Manifest.permission.ACCESS_FINE_LOCATION),
             notificationAccess = nm.isNotificationListenerAccessGranted(listener),
             defaultHome = roles.isRoleAvailable(RoleManager.ROLE_HOME) && roles.isRoleHeld(RoleManager.ROLE_HOME),
-            lockService = AugurLockService.running,
+            lockService = AugurLockService.running || has(Manifest.permission.WRITE_SECURE_SETTINGS) ||
+                context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+                    .isAdminActive(ComponentName(context, AugurAdminReceiver::class.java)),
             dndAccess = nm.isNotificationPolicyAccessGranted,
             writeSettings = android.provider.Settings.System.canWrite(context),
             calendar = has(Manifest.permission.READ_CALENDAR),

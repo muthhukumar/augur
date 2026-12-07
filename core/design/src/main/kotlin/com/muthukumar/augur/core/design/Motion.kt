@@ -45,6 +45,13 @@ object AugurTransitions {
         return fadeIn(Augur.motion.enter()) + slideInVertically(Augur.motion.gentle()) { rise }
     }
 
+    /** Search: on screen almost at once, because typing is what comes next. */
+    @Composable
+    fun searchEnter(): EnterTransition {
+        val rise = with(LocalDensity.current) { 12.dp.roundToPx() }
+        return fadeIn(androidx.compose.animation.core.tween(if (Augur.motion.reduced) 0 else 90)) + slideInVertically(Augur.motion.snappy()) { rise }
+    }
+
     @Composable
     fun screenExit(): ExitTransition {
         val drop = with(LocalDensity.current) { 24.dp.roundToPx() }

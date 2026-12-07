@@ -115,6 +115,7 @@ class SettingsViewModel @Inject constructor(
     private val retention: com.muthukumar.augur.core.context.LogRetention,
     private val eraser: com.muthukumar.augur.core.context.LearningEraser,
     private val permissionsReader: com.muthukumar.augur.core.context.Permissions,
+    private val screenLock: com.muthukumar.augur.core.context.ScreenLock,
     private val dockStore: com.muthukumar.augur.core.context.DockStore,
     private val tileController: com.muthukumar.augur.core.context.TileController,
     private val clock: Clock,
@@ -128,11 +129,11 @@ class SettingsViewModel @Inject constructor(
     val tiles: StateFlow<com.muthukumar.augur.core.data.settings.TileSettings> =
         settings.data.map { it.tiles }.stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.settings.TileSettings.getDefaultInstance())
 
-    /** The strip's status line: the user's switch, then replay's verdict. */
-    fun stripStatus(t: com.muthukumar.augur.core.data.settings.TileSettings): String = when {
-        t.stripOff -> "Off. Actions stay in the home menu and search."
-        t.replayTs == 0L -> "Up to 2 actions above the row, once you use them often enough. Replay judges the strip weekly."
-        else -> "Replay ${day.format(Instant.ofEpochMilli(t.replayTs))}: ${t.reason}"
+    /** The quick actions' status line: the user's switch, then replay's numbers. */
+    fun stripStatus(t: com.muthukumar.augur.core.data.settings.TileSettings): String {
+        if (t.stripOff) return "Off. Actions stay in the home menu and search."
+        val how = "The actions you use, topped up with the usual ones for the time of day. Shown in the search bar, or as chips above the row."
+        return if (t.replayTs == 0L) how else "$how ${t.reason}"
     }
 
     private fun updateTiles(f: (com.muthukumar.augur.core.data.settings.TileSettings.Builder) -> Unit) = viewModelScope.launch {
@@ -236,6 +237,30 @@ class SettingsViewModel @Inject constructor(
     fun setOngoingPill(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setOngoingPillOff(!on).build() } }
     fun setStickySlots(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setStickySlots(on).build() } }
     fun setDoubleTap(on: Boolean) = updateTiles { it.setDoubleTapOff(!on) }
+
+    /** Switches how the screen is locked and returns the system screen to turn it on, if it isn't. */
+    fun setLockMethod(i: Int): android.content.Intent? {
+        val m = com.muthukumar.augur.core.context.LockMethod.of(i)
+        viewModelScope.launch { screenLock.use(m) }
+        return lockGrant(i)
+    }
+
+    fun lockGrant(i: Int): android.content.Intent? {
+        val m = com.muthukumar.augur.core.context.LockMethod.of(i)
+        return if (screenLock.ready(m)) null else screenLock.grantIntent(m)
+    }
+
+    /** What the chosen way to lock costs, in a sentence or two. */
+    fun lockNote(i: Int): String = when (com.muthukumar.augur.core.context.LockMethod.of(i)) {
+        com.muthukumar.augur.core.context.LockMethod.DEVICE_ADMIN ->
+            "No accessibility service, so banking and payment apps don't object. Android asks for your PIN at the next unlock instead of your fingerprint."
+        else -> if (screenLock.onDemand) {
+            "On demand: the service is switched on only while it locks, so other apps don't see it. Fingerprint keeps working."
+        } else {
+            "Fingerprint keeps working, but some banking and payment apps refuse to open while an accessibility service is on. " +
+                "To keep both, run once from a computer: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+        }
+    }
     fun showTile(id: String) = updateTiles { b -> val keep = b.hiddenList.filter { it != id }; b.clearHidden().addAllHidden(keep) }
     fun captureTargets(): List<com.muthukumar.augur.core.context.CaptureTarget> = tileController.captureTargets()
     fun setCapture(pkg: String?) = viewModelScope.launch { tileController.setCapture(pkg) }
@@ -478,7 +503,7 @@ internal fun permissionRows(p: com.muthukumar.augur.core.context.PermissionState
     PermissionRow(PERM_LOCATION, "Precise location", p.preciseLocation, "Places: Wi-Fi networks and location fixes.", required = true),
     PermissionRow(PERM_NOTIFICATIONS, "Notification access", p.notificationAccess, "The notification boost and notification launch attribution.", required = false),
     PermissionRow(PERM_HOME, "Default home app", p.defaultHome, "Augur sees home launches only while it's the home app.", required = true),
-    PermissionRow(PERM_LOCK, "Screen lock service", p.lockService, "Lock screen action and double-tap to lock. Reads nothing on screen.", required = false),
+    PermissionRow(PERM_LOCK, "Screen lock", p.lockService, "Lock screen action and double-tap to lock (Home → Lock with). Reads nothing on screen.", required = false),
     PermissionRow(PERM_DND, "Do Not Disturb access", p.dndAccess, "The Do Not Disturb action.", required = false),
     PermissionRow(PERM_WRITE_SETTINGS, "Change system settings", p.writeSettings, "The Auto-rotate and Brightness actions.", required = false),
     PermissionRow(PERM_CALENDAR, "Calendar", p.calendar, "The Next event action. Event titles are shown, never stored.", required = false),

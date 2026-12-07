@@ -56,62 +56,40 @@ class TileStream(private val zone: ZoneId, halfLifeMs: Long = Counts.DEFAULT_HAL
 }
 
 /**
- * The strip's replay numbers over the held-out window. A "home action" is a home app launch or a
- * tile use; before each one, the strip is worked out as it would have been shown.
- * - [uses]: tile uses in the window; [hits]: those the strip offered just before.
- * - [actions]: home actions in the window; [shows]: those the strip was non-empty for.
+ * The quick actions' replay numbers over the held-out window. A "home action" is a home app launch or
+ * a tile use; before each one, the quick actions are worked out as they would have been shown.
+ * - [uses]: tile uses in the window; [hits]: those that were among the quick actions just before.
+ * - [actions]: home actions in the window.
  */
-data class TileReport(val uses: Int, val hits: Int, val actions: Int, val shows: Int) {
-    /** Share of tile uses the strip offered (recall). */
+data class TileReport(val uses: Int, val hits: Int, val actions: Int) {
+    /** Share of tile uses that were one tap away. */
     val hitRate: Double get() = if (uses == 0) 0.0 else hits.toDouble() / uses
-    /** Share of strip shows that were followed by a use of a shown tile. */
-    val precision: Double get() = if (shows == 0) 0.0 else hits.toDouble() / shows
 }
-
-/** The strip's gate: whether predicted tiles are shown, and why. [judged] = replay had enough data to decide. */
-data class TileDecision(val on: Boolean, val judged: Boolean, val reason: String)
 
 /**
  * Replays home app launches and tile uses through a fresh [TileModel], the same way
- * [ReplayHarness] replays app launches: each strip reads only earlier events, then the event is
- * applied. Leakage-free by construction.
+ * [ReplayHarness] replays app launches: each set of quick actions reads only earlier events, then
+ * the event is applied. Leakage-free by construction.
  */
 class TileReplay(private val zone: ZoneId, private val halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
 
-    fun run(data: ReplayData, tiles: List<RTile>, catalog: List<String>, window: Window, tau: Double): TileReport {
+    fun run(data: ReplayData, tiles: List<RTile>, catalog: List<String>, window: Window, max: Int = TileModel.QUICK_MAX): TileReport {
         val stream = TileStream(zone, halfLifeMs)
-        var uses = 0; var hits = 0; var actions = 0; var shows = 0
+        var uses = 0; var hits = 0; var actions = 0
         stream.feed(data.launches, tiles, data.contexts) { ctx, ts, tile ->
             if (ts !in window) return@feed
-            val strip = stream.model.strip(ctx, catalog, tau).map { TileModel.tileOf(it.cand.key) }
             actions++
-            if (strip.isNotEmpty()) shows++
-            if (tile != null) {
-                uses++
-                if (tile in strip) hits++
-            }
+            if (tile == null) return@feed
+            uses++
+            if (stream.model.quick(ctx, catalog, max).any { TileModel.tileOf(it.cand.key) == tile }) hits++
         }
-        return TileReport(uses, hits, actions, shows)
+        return TileReport(uses, hits, actions)
     }
 
     companion object {
-        /** Held-out tile uses needed before replay judges the strip; below it the strip stays on (τ keeps it quiet). */
-        const val MIN_USES = 5
-        /** The strip must offer at least this share of tile uses … */
-        const val MIN_HIT_RATE = 0.25
-        /** … and at least this share of its shows must be used. */
-        const val MIN_PRECISION = 0.10
-
-        fun decide(r: TileReport): TileDecision {
-            val numbers = "offered ${pct(r.hitRate)} of ${r.uses} tile uses; ${pct(r.precision)} of ${r.shows} shows were used"
-            return when {
-                r.uses < MIN_USES -> TileDecision(true, false, "Learning: ${r.uses} tile uses in the last week (replay judges at $MIN_USES)")
-                r.hitRate < MIN_HIT_RATE -> TileDecision(false, true, "Off: $numbers (needs ${pct(MIN_HIT_RATE)} offered)")
-                r.precision < MIN_PRECISION -> TileDecision(false, true, "Off: $numbers (needs ${pct(MIN_PRECISION)} used)")
-                else -> TileDecision(true, true, "On: $numbers")
-            }
-        }
-
-        private fun pct(x: Double) = "${Math.round(x * 100)} %"
+        /** The line Settings shows. */
+        fun summary(r: TileReport): String =
+            if (r.uses == 0) "No actions used last week."
+            else "Last week ${r.hits} of ${r.uses} action uses were already among them."
     }
 }

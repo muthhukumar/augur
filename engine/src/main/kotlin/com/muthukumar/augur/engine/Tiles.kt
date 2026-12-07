@@ -1,14 +1,13 @@
 package com.muthukumar.augur.engine
 
 /**
- * Tile prediction (launcher step 4): which built-in action (flashlight, lock, DND, …) to offer in
- * the actions strip above the row.
+ * Tile prediction (launcher step 4): which built-in actions (flashlight, lock, DND, …) home offers
+ * as quick actions.
  *
  * The candidates are the tiles plus one [APP] candidate that stands for "opens an app from home".
  * Every home app launch counts for [APP] and every tile use for its tile, through the same L0–L2
  * machinery as apps. So a tile's `p` reads as "the chance the next thing you do from home is this
- * tile", and τ means the same for the strip as for the row. With no tile uses a tile's p stays near
- * 0 and the strip stays empty.
+ * tile".
  *
  * Its counts are its own: tile uses never enter the app count tables, L1's prev, replay or the
  * hit-rate metrics, so the app row ranks exactly as before.
@@ -28,14 +27,42 @@ class TileModel(halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
         return engine.rank(ctx, cands, RUNGS, POOLED).filter { it.cand.key != APP }
     }
 
-    /** What the strip shows: the best [max] tiles whose p clears [tau], best first. */
-    fun strip(ctx: Ctx, tiles: List<String>, tau: Double, max: Int = STRIP_MAX): List<Ranked> =
-        rank(ctx, tiles).filter { it.p >= tau }.take(max)
+    /**
+     * The quick actions home offers: the tiles you have used lately, the best for this moment first,
+     * topped up with the [usual] ones for the time of day. There is always something to tap: an
+     * action that only shows up after you've used it often is never used often enough to show up.
+     */
+    fun quick(ctx: Ctx, tiles: List<String>, max: Int = QUICK_MAX): List<Ranked> {
+        val ranked = rank(ctx, tiles)
+        val used = ranked.filter { engine.counts.decayedAt(it.cand.key, ctx.ts) >= USED_MIN }
+        val byKey = ranked.associateBy { it.cand.key }
+        val topUp = usual(ctx).mapNotNull { byKey[key(it)] }
+            .filter { r -> used.none { it.cand.key == r.cand.key } }
+            .map { it.copy(reason = null) } // not there because of anything you did
+        return (used + topUp).take(max)
+    }
 
     companion object {
         const val APP = "__app__"
         const val PKG = "tile"
-        const val STRIP_MAX = 2
+        /** Quick actions shown as icons inside the search bar. */
+        const val QUICK_MAX = 3
+        /** …and as labelled chips above the row, when the search bar isn't holding them. */
+        const val CHIP_MAX = 2
+        /** Decayed uses a tile needs to count as one of yours: one use in the last two half-lives. */
+        const val USED_MIN = 0.25
+
+        /** The actions worth having at hand at [ctx]'s time of day before there is anything to learn from. */
+        fun usual(ctx: Ctx): List<String> {
+            val hour = ctx.hourOfWeek % 24
+            val byTime = when {
+                hour >= 21 || hour < 6 -> listOf("flashlight", "alarm", "dnd")
+                hour < 11 -> listOf("calendar", "timer", "dnd")
+                else -> listOf("timer", "dnd", "calendar")
+            }
+            val first = if (ctx.headphones) listOf("now_playing") else emptyList()
+            return (first + byTime + listOf("flashlight", "timer", "dnd", "alarm")).distinct()
+        }
         /** L0–L2; L3, L4 and the boost are app-row policies. */
         val RUNGS = setOf(Rung.L0, Rung.L1, Rung.L2)
 

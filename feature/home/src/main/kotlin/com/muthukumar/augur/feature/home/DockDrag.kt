@@ -47,6 +47,8 @@ class DockDrag {
 
     fun start(i: DragItem, at: Offset) { item = i; pointer = at }
     fun move(at: Offset) { pointer = at }
+    /** The drag ended without a release: nothing is dropped. */
+    fun cancel() { item = null }
     fun end(): Pair<DragItem, Int?>? {
         val i = item ?: return null
         val slot = hover()
@@ -70,6 +72,10 @@ fun Modifier.dockTarget(drag: DockDrag?, slot: Int): Modifier =
  * that moves past the touch slop calls [onDragStart] and then [onDrag]/[onDrop] with window
  * positions. [onHoldStart] fires when the hold is recognised (the haptic). Before the hold, a
  * scroll (a pager or list taking the movement) cancels it, so rows and lists still scroll.
+ *
+ * A drag always ends in [onDrop] or [onCancel]: the system can take the gesture away, and the thing
+ * being held can leave the screen mid-drag. Without [onCancel] the dragged icon stayed on home for
+ * good, and search stayed invisible on top of it.
  */
 @Composable
 fun Modifier.holdToDrag(
@@ -79,6 +85,7 @@ fun Modifier.holdToDrag(
     onDragStart: ((Offset) -> Unit)?,
     onDrag: (Offset) -> Unit = {},
     onDrop: () -> Unit = {},
+    onCancel: () -> Unit = {},
     pressedScale: Float = 0.94f,
     tapLabel: String? = null,
 ): Modifier {
@@ -90,6 +97,7 @@ fun Modifier.holdToDrag(
     val start by rememberUpdatedState(onDragStart)
     val drag by rememberUpdatedState(onDrag)
     val drop by rememberUpdatedState(onDrop)
+    val cancelled by rememberUpdatedState(onCancel)
     return this
         .onGloballyPositioned { coords = it }
         .pressScale(source, pressedScale)
@@ -125,24 +133,32 @@ fun Modifier.holdToDrag(
                 }
                 holdStart()
                 var dragging = false
-                while (true) {
-                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    val window = coords?.localToWindow(c.position) ?: c.position
-                    if (c.changedToUp()) {
-                        c.consume()
-                        source.tryEmit(PressInteraction.Release(press))
-                        if (dragging) drop() else hold()
-                        return@awaitEachGesture
+                var dropped = false
+                try {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        val window = coords?.takeIf { it.isAttached }?.localToWindow(c.position) ?: c.position
+                        if (!c.pressed) {
+                            // A release someone else consumed is a cancel (Compose's synthetic one).
+                            if (c.isConsumed) break
+                            c.consume()
+                            source.tryEmit(PressInteraction.Release(press))
+                            dropped = true
+                            if (dragging) drop() else hold()
+                            return@awaitEachGesture
+                        }
+                        if (!dragging && start != null && (c.position - down.position).getDistance() > slop) {
+                            dragging = true
+                            source.tryEmit(PressInteraction.Cancel(press))
+                            start?.invoke(window)
+                        }
+                        if (dragging) { c.consume(); drag(window) }
                     }
-                    if (!dragging && start != null && (c.position - down.position).getDistance() > slop) {
-                        dragging = true
-                        source.tryEmit(PressInteraction.Cancel(press))
-                        start?.invoke(window)
-                    }
-                    if (dragging) { c.consume(); drag(window) }
+                    source.tryEmit(PressInteraction.Cancel(press))
+                } finally {
+                    // Also runs when this coroutine is cancelled because the composable left.
+                    if (dragging && !dropped) cancelled()
                 }
-                source.tryEmit(PressInteraction.Cancel(press))
-                if (dragging) drop()
             }
         }
 }

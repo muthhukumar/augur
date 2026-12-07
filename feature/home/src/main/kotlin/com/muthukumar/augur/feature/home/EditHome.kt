@@ -3,6 +3,8 @@ package com.muthukumar.augur.feature.home
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -245,8 +248,9 @@ internal fun EditCardPlaceholder() {
 }
 
 /**
- * The top of the screen in edit mode: Cancel · Edit home · Done, then the options for the
- * selected zone (or, with none selected, icon size and the hidden zones to bring back).
+ * The top of the screen in edit mode: Cancel · Edit home · Done, a chip per part (tap one to pick it,
+ * hidden ones come back), then the options for the picked part (or, with none, icon size and the
+ * search bar). Arrows beside its name move it.
  */
 @Composable
 internal fun EditPanel(
@@ -276,34 +280,53 @@ internal fun EditPanel(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CardButton("Cancel", primary = false) { haptics.correction(); vm.cancelEdit() }
+            // Where the picked part sits in the stack, if it is in it.
+            val stack = layout.visible
+            val picked = edit.selected
+            val at = picked?.let(stack::indexOf) ?: -1
+            if (at >= 0) MoveButton(up = true, enabled = at > 0) {
+                haptics.detent(); vm.editLayout { it.movedNextTo(picked!!, stack[at - 1], after = false) }
+            }
             Text(
-                edit.selected?.title ?: "Edit home",
+                picked?.let(::short) ?: "Edit home",
                 style = Augur.type.bodyStrong,
                 color = c.text,
-                modifier = Modifier.weight(1f).padding(horizontal = AugurSpace.space2),
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(horizontal = AugurSpace.space1),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            if (at >= 0) MoveButton(up = false, enabled = at < stack.lastIndex) {
+                haptics.detent(); vm.editLayout { it.movedNextTo(picked!!, stack[at + 1], after = true) }
+            }
             CardButton("Done", primary = true) { haptics.correction(); vm.saveEdit() }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (z in layout.order) {
+                val hidden = layout.isHidden(z)
+                PartChip(if (hidden) "+ ${short(z)}" else short(z), on = edit.selected == z) {
+                    if (hidden) {
+                        haptics.toggleOn()
+                        vm.editLayout { it.withHidden(z, false) }
+                        vm.select(z)
+                    } else {
+                        haptics.detent()
+                        vm.select(if (edit.selected == z) null else z)
+                    }
+                }
+            }
         }
         val sel = edit.selected
         when (sel) {
             null -> {
-                Hint("Tap a part to change it. Drag its tab to move it.")
+                Hint("Pick a part here or on the screen. Move it with the arrows, or drag its tab.")
                 OptionLine("Icon size") {
                     Segments(IconSize.entries.map { it.label }, layout.iconSize.ordinal) { i -> vm.editLayout { it.copy(iconSize = IconSize.entries[i]) } }
                 }
                 // The bar may sit at the top under this panel, so its position is always here too.
                 OptionLine("Search bar") { SearchSegments(layout, vm) }
-                val hidden = HomeZone.entries.filter { layout.isHidden(it) && it != HomeZone.SEARCH }
-                if (hidden.isNotEmpty()) {
-                    OptionLine("Hidden") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            hidden.forEach { z ->
-                                CardButton("+ ${short(z)}", primary = false) { haptics.toggleOn(); vm.editLayout { it.withHidden(z, false) } }
-                            }
-                        }
-                    }
-                }
             }
             HomeZone.WIDGETS -> {
                 if (widget == null) {
@@ -324,7 +347,7 @@ internal fun EditPanel(
                     }
                 }
             }
-            HomeZone.CARD -> Hint("One card at a time: missing permissions, gaps, places to name, the weekly scorecard. Cards can't be hidden, so warnings always reach you.")
+            HomeZone.CARD -> Hint("One card at a time: missing permissions, gaps, places to name, the weekly scorecard. With no room for it, it floats over the widgets. Cards can't be hidden, so warnings always reach you.")
             HomeZone.ROW -> {
                 ShowLine(sel, layout, vm)
                 OptionLine("Slots") {
@@ -340,7 +363,7 @@ internal fun EditPanel(
                 ShowLine(sel, layout, vm)
                 OptionLine("Slots") { Stepper(layout.dockSlots, 1..HomeLayout.MAX_DOCK) { n -> vm.editLayout { it.copy(dockSlots = n) } } }
                 ToggleLine("Labels", layout.dockLabels) { on -> vm.editLayout { it.copy(dockLabels = on) } }
-                Hint("Drag an icon sideways to reorder it. Tap an empty slot to add an app.")
+                Hint("Drag an icon to reorder it. Tap one to change it, ✕ to remove it.")
                 edit.modeDock?.let { Hint("This is your main dock. $it uses its own dock right now; change that one under Settings → Places and modes.") }
             }
             HomeZone.SEARCH -> {
@@ -348,6 +371,32 @@ internal fun EditPanel(
                 Hint("Swipe up anywhere opens search wherever the bar is.")
             }
         }
+    }
+}
+
+@Composable
+private fun PartChip(text: String, on: Boolean, onClick: () -> Unit) {
+    val c = Augur.colors
+    val shape = RoundedCornerShape(AugurRadius.radiusFull)
+    Box(
+        Modifier.heightIn(min = 36.dp).clip(shape).background(if (on) c.accent else Color.Transparent)
+            .border(1.dp, if (on) c.accent else c.line, shape)
+            .pressable(pressedScale = 0.96f, onClick = onClick)
+            .semantics { this.selected = on }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, style = Augur.type.caption.copy(fontWeight = FontWeight(600)), color = if (on) c.onAccent else c.text) }
+}
+
+@Composable
+private fun MoveButton(up: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape)
+            .let { if (enabled) it.pressable(onClick = onClick) else it }
+            .semantics { contentDescription = if (up) "Move up" else "Move down" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(AugurGlyphs.chevD, 20.dp, if (enabled) Augur.colors.text else Augur.colors.textDisabled, Modifier.rotate(if (up) 180f else 0f))
     }
 }
 

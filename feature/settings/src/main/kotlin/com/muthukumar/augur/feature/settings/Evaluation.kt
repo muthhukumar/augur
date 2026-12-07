@@ -116,7 +116,7 @@ internal fun scorecardState(
         ScoreRow("Search share", percent(thisWeek.searchShare), percent(lastWeek.searchShare), "Home launches through search or the A–Z list"),
         ScoreRow("Slot churn", churn(thisWeek), churn(lastWeek), "Changed slots per screen-on (aim: under 1)"),
         ScoreRow("Corrections", corr(thisWeek), corr(lastWeek), "Not now and Never here, and per home visit"),
-        ScoreRow("Bounce rate", bounceLine(moments?.first), bounceLine(moments?.second), "Row apps opened and left within 3 s, per slot. High on slot 1: τ is too low"),
+        ScoreRow("Bounce rate", bounceLine(moments?.first), bounceLine(moments?.second), "Row apps opened and left within 3 s, per slot. Twice in a row hides the app for a while"),
         ScoreRow("Ongoing returns", "${thisWeek.ongoingLaunches}", "${lastWeek.ongoingLaunches}", "Back to a task in progress from the pill (not counted in the hit rate)"),
         ScoreRow("Clipboard opens", "${thisWeek.clipLaunches}", "${lastWeek.clipLaunches}", "A copied address, number or link opened from the chip"),
         ScoreRow("Saved launches", "${moments?.first?.peeksSaved ?: 0}", "${moments?.second?.peeksSaved ?: 0}", "Peeks at a widget that didn't need the app"),

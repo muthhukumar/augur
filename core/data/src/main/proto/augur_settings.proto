@@ -46,7 +46,7 @@ message AugurSettings {
 
   // M5. Every manual rung override, in order (spec: "the override is logged").
   repeated OverrideEntry override_log = 17;
-  // Settings → Intelligence → Advanced. 0 = the default (τ 0.05, stickiness 1.15, half-life 7 d).
+  // Settings → Intelligence → Advanced. 0 = the default (stickiness 1.15, half-life 7 d).
   Thresholds thresholds = 18;
   // Per-install salt for hashing notification senders (base64, made on first use).
   string sender_salt = 19;
@@ -101,7 +101,8 @@ message TileSettings {
   bool strip_off = 1;          // Settings → Home: "Suggested actions" turned off
   bool double_tap_off = 2;     // double-tap empty space to lock (on by default)
   string capture_pkg = 3;      // the app Capture sends to; empty = ask
-  // TileReplay's latest decision (weekly). judged = false: not enough tile uses yet, strip on.
+  // TileReplay's latest numbers (weekly). judged, gate_on and precision are unused since
+  // 2026-12-07: replay measures the quick actions but no longer hides them.
   bool judged = 4;
   bool gate_on = 5;
   string reason = 6;
@@ -111,6 +112,7 @@ message TileSettings {
   int64 replay_ts = 10;
   // Tiles hidden from the strip and search ("Hide this action").
   repeated string hidden = 11;
+  int32 lock_method = 12;      // 0 accessibility service, 1 device admin
 }
 
 // Home's zones and their options. Every field is written whenever the message is set.
@@ -141,7 +143,7 @@ message OverrideEntry {
 }
 
 message Thresholds {
-  double tau = 1;
+  double tau = 1;  // unused since 2026-12-07: every row slot is filled
   double stickiness = 2;
   int32 half_life_days = 3;
 }

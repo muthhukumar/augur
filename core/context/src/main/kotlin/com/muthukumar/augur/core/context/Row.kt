@@ -123,7 +123,7 @@ class RowGate(
     }
 
     /**
-     * [bounced] (step 5 idea 2): the key of a row app that was tapped and left at once. On this
+     * [bounced] (step 5 idea 2): the key of a row app that was tapped and left at once, again. On this
      * return its slot goes to the next candidate the row doesn't show, before the first frame.
      */
     fun onShown(bounced: String? = null) {
@@ -233,6 +233,8 @@ class RowController @Inject constructor(
     /** The row app launched last from the row (step 5 idea 2: a quick return is a bounce). */
     private data class RowLaunch(val key: String, val slot: Int, val ts: Long)
     @Volatile private var lastRowLaunch: RowLaunch? = null
+    /** The latest bounce (key, ts): only a second one in a row moves the app out of its slot. */
+    @Volatile private var lastBounce: Pair<String, Long>? = null
     @Volatile private var bounceWrite: Job? = null
     /** Slots that keep their place: each key's usual slot, and the hour it was read. */
     @Volatile private var usual: Pair<Long, Map<String, Int>>? = null
@@ -275,11 +277,13 @@ class RowController @Inject constructor(
             lastRowLaunch = null
             val ctx = gate.latest?.snapshot
             if (b != null && ctx != null) {
-                // Written before the refinement reads the filters, so the bounced app stays out of it.
+                // Written before the refinement reads the filters, so a repeat bounce is already counted.
                 bounceWrite = scope.launch { runCatching { corrections.bounce(b.key, b.slot, ctx) } }
                 android.util.Log.i("AugurBounce", "bounce ${b.key} slot ${b.slot} after ${now - b.ts} ms")
             }
-            gate.onShown(bounced = b?.key)
+            val again = b != null && lastBounce?.let { (key, ts) -> key == b.key && now - ts <= com.muthukumar.augur.engine.Bounce.REPEAT_MS } == true
+            if (b != null) lastBounce = b.key to now
+            gate.onShown(bounced = b?.key?.takeIf { again })
         } finally {
             Trace.endSection()
         }
@@ -417,8 +421,8 @@ class RowController @Inject constructor(
     }
 
     companion object {
-        /** Bumped when the scoring changes in a way that makes old `Shown` scores incomparable. */
-        const val MODEL_VERSION = 1
+        /** Bumped when the scoring changes in a way that makes old `Shown` scores incomparable. 2: [com.muthukumar.augur.engine.HABIT_SHARE]. */
+        const val MODEL_VERSION = 2
         const val INGEST_WAIT_MS = 250L
         const val PLACE_WAIT_MS = 200L
         const val CATALOG_WAIT_MS = 2_000L

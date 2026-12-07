@@ -414,6 +414,9 @@ private fun ResultRow(r: SearchResult, top: Boolean, icons: SearchIcons, modifie
     }
 }
 
+/** The A–Z list's icon size (home loads these ahead of time). */
+internal val AZ_ICON = 36.dp
+
 @Composable
 private fun AzRow(app: AppEntry, icons: SearchIcons, onClick: (androidx.compose.ui.geometry.Rect?) -> Unit) {
     val bounds = rememberBounds()
@@ -427,7 +430,7 @@ private fun AzRow(app: AppEntry, icons: SearchIcons, onClick: (androidx.compose.
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        AppIcon(app.key, 36.dp, null) { icons.app(app, it) }
+        AppIcon(app.key, AZ_ICON, null) { icons.app(app, it) }
         Text(app.label, style = Augur.type.body, color = Augur.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -490,6 +493,7 @@ private fun Modifier.dragToDock(app: AppEntry, entry: RowEntry?, pressedScale: F
         onDragStart = { at -> peek?.cancel(); drag.start(DragItem(app, entry, fromSearch = true), at) },
         onDrag = { drag.move(it) },
         onDrop = { drag.onDrop() },
+        onCancel = { drag.cancel() },
         pressedScale = pressedScale,
     )
 }
