@@ -1196,7 +1196,7 @@ private fun DockPicker(vm: HomeViewModel, apps: List<AppEntry>, onPick: (AppEntr
     val c = Augur.colors
     val haptics = rememberAugurHaptics()
     var query by remember { mutableStateOf("") }
-    val shown = remember(apps, query) { query.trim().let { q -> if (q.isEmpty()) apps else apps.filter { it.label.contains(q, ignoreCase = true) } } }
+    val shown = remember(apps, query) { if (query.isBlank()) apps else SearchMatcher.rank(apps, query, { it.label }).map { it.first } }
     val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     Box(Modifier.fillMaxSize()) {

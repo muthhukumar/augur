@@ -584,13 +584,13 @@ class HomeViewModel @Inject constructor(
     fun ongoingApp(o: com.muthukumar.augur.core.context.Ongoing): AppEntry? = catalog.find(o.pkg)
 
     /**
-     * The People line in zero-query search (idea 3): up to 4 people, by the engine's p, then who
-     * messaged last, then the conversation that changed last.
+     * The People line in zero-query search (idea 3): up to 4 people used in the last 14 days, by the
+     * engine's p, then who messaged last, then the conversation that changed last.
      */
     suspend fun people(): List<ShortcutEntry> {
-        val all = runCatching { people.all() }.getOrDefault(emptyList())
-        if (all.isEmpty()) return emptyList()
         val heard = runCatching { people.lastHeard() }.getOrDefault(emptyMap())
+        val all = runCatching { people.recent(people.all(), heard = heard) }.getOrDefault(emptyList())
+        if (all.isEmpty()) return emptyList()
         val p = rows.latest()?.p.orEmpty()
         return all.sortedWith(
             compareByDescending<com.muthukumar.augur.core.context.Person> { p[it.key] ?: 0.0 }

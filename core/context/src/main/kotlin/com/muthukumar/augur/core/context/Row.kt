@@ -396,13 +396,14 @@ class RowController @Inject constructor(
     }
 
     /**
-     * People (idea 3) who are row candidates: opened through Augur at least once (their counts then
-     * say when), or boosted right now by a fresh message.
+     * People (idea 3) who are row candidates: opened through Augur at least once and used in the last
+     * 14 days (their counts then say when), or boosted right now by a fresh message.
      */
     private suspend fun personCandidates(persons: List<Person>, boosted: Set<String>): Map<String, ShortcutEntry> {
         if (persons.isEmpty()) return emptyMap()
         val opened = db.logDao().frequentShortcuts(PERSON_MIN_LAUNCHES).map { "${it.pkg}/${it.shortcutId}" }.toSet()
-        return persons.filter { it.key in opened || it.key in boosted }.associate { it.key to it.shortcut }
+        val recent = people.recent(persons.filter { it.key in opened }).map { it.key }.toSet()
+        return persons.filter { it.key in recent || it.key in boosted }.associate { it.key to it.shortcut }
     }
 
     /** Each key's usual 0-based slot over the last 8 weeks of displayed rows, read at most hourly. */

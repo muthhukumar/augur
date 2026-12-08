@@ -107,12 +107,14 @@ fun WidgetPicker(
     }
     var query by remember { mutableStateOf("") }
     val shown = remember(groups, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) groups
+        // Fuzzy like home search: an app's name matches all its widgets, else its matching widgets do.
+        // Best match kind first (prefix > word start > fuzzy), then A–Z.
+        if (query.isBlank()) groups
         else groups.mapNotNull { g ->
-            if (g.appLabel.lowercase().contains(q)) g
-            else g.providers.filter { it.label.lowercase().contains(q) }.takeIf { it.isNotEmpty() }?.let { g.copy(providers = it) }
-        }
+            SearchMatcher.match(g.appLabel, query)?.let { return@mapNotNull g to it.kind }
+            val hits = g.providers.mapNotNull { pr -> SearchMatcher.match(pr.label, query)?.let { pr to it.kind } }
+            if (hits.isEmpty()) null else g.copy(providers = hits.map { it.first }) to hits.minOf { it.second }
+        }.sortedBy { it.second.ordinal }.map { it.first }
     }
     val dragging = drop.item != null
     val alpha by animateFloatAsState(if (dragging) 0f else 1f, Augur.motion.snappy(), label = "picker")
