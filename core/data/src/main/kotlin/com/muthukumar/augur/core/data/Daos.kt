@@ -205,6 +205,10 @@ interface LogDao {
     @Query("SELECT pkg, shortcutId FROM Launch WHERE homeOriginated = 1 AND shortcutId IS NOT NULL AND pkg = :pkg GROUP BY shortcutId HAVING COUNT(*) >= :min")
     suspend fun launchedShortcuts(pkg: String, min: Int): List<ShortcutKey>
 
+    /** The newest launch through Augur of each shortcut since [fromTs] (people not used lately are hidden). */
+    @Query("SELECT pkg, shortcutId, MAX(ts) AS ts FROM Launch WHERE shortcutId IS NOT NULL AND ts >= :fromTs GROUP BY pkg, shortcutId")
+    suspend fun latestShortcutLaunches(fromTs: Long): List<ShortcutTs>
+
     /** The newest notification per sender hash since [fromTs] (the People line's order after p). */
     @Query("SELECT senderKey AS sender, MAX(ts) AS ts FROM NotificationEvent WHERE senderKey IS NOT NULL AND ts >= :fromTs GROUP BY senderKey")
     suspend fun latestBySender(fromTs: Long): List<SenderTs>
@@ -284,6 +288,9 @@ data class SlotCount(val pkg: String, val shortcutId: String?, val slot: Int, va
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }
 data class SenderTs(val sender: String, val ts: Long)
+data class ShortcutTs(val pkg: String, val shortcutId: String, val ts: Long) {
+    val key: String get() = "$pkg/$shortcutId"
+}
 
 data class PkgTs(val pkg: String, val ts: Long)
 
