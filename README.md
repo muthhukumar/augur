@@ -50,7 +50,7 @@ Android app ──► encrypted Room database (events, context, predictions)
 
 | | Required | Notes |
 |---|---|---|
-| JDK | 17 | Bundled with Android Studio |
+| JDK | 25 | Bundled with Android Studio (JBR 25) |
 | Android Studio | Latest stable | Or the command-line SDK |
 | Android device | API 37+ (`minSdk` 37) | `targetSdk` 37 — a recent Android release is required |
 | Gradle | 9.9.1 | Wrapper included |
@@ -116,7 +116,7 @@ Change them if you distribute your build, so people do not confuse it with mine.
 | Predictions stay empty | Usage access not granted | Settings → Apps → Augur → Permissions |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Same app ID, different signing key | Uninstall the old app or change `applicationId` |
 | `minSdk` error at install | Device below API 37 | Use a newer device or lower `minSdk` at your own risk |
-| Gradle sync fails | Wrong JDK selected | Android Studio → Settings → Build Tools → Gradle → Gradle JDK → 17 |
+| Gradle sync fails | Wrong JDK selected | Android Studio → Settings → Build Tools → Gradle → Gradle JDK → 25 |
 
 ## License
 

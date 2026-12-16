@@ -71,8 +71,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_25
+        targetCompatibility = JavaVersion.VERSION_25
     }
 
     buildFeatures {
@@ -105,3 +105,19 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
 }
+
+// Launcher icon guard: a new app must ship its own mark, never the template's placeholder circle.
+// scripts/check-launcher-icon.sh fails this build (make install / apk / release) and the CI release
+// until res/drawable/ic_launcher_foreground.xml is the app's own. The template repo itself is exempt
+// while applicationId is still com.example.app; rename a copy and the guard switches on.
+val checkLauncherIcon = tasks.register<Exec>("checkLauncherIcon") {
+    group = "verification"
+    description = "Fails if the launcher icon is still the template's placeholder."
+    workingDir = rootProject.projectDir
+    commandLine(
+        "bash", rootProject.file("scripts/check-launcher-icon.sh").absolutePath,
+        "--res", file("src/main/res").absolutePath,
+        "--manifest", file("src/main/AndroidManifest.xml").absolutePath,
+    )
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(checkLauncherIcon) }
