@@ -1,13 +1,13 @@
-# Robolectric on SDK 37 needs Java 21+: prefer Android Studio's JBR (Java 25), then the shell's JAVA_HOME.
+# JDK 25: prefer Android Studio's bundled JBR 25 when present; otherwise use the shell's JAVA_HOME.
 JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
-JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else echo "$${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"; fi)
+JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else printf '%s' "$${JAVA_HOME}"; fi)
 export JAVA_HOME
 
 .PHONY: check emu install apk release publish releases test androidtest replay benchmark battery
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "JAVA_HOME=$(JAVA_HOME)"
-	@"$(JAVA_HOME)/bin/java" -version 2>&1 | head -2
+	@$(if $(JAVA_HOME),"$(JAVA_HOME)/bin/java",java) -version 2>&1 | head -2
 	@./gradlew --version | sed -n '1,12p'
 	@echo "SDK: $$ANDROID_HOME $$ANDROID_SDK_ROOT"
 

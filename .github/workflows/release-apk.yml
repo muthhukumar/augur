@@ -49,7 +49,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -105,9 +105,9 @@ jobs:
       - name: Neutralize local Gradle JDK path
         working-directory: ${{ env.ANDROID_DIR }}
         run: |
-          # Some repos pin org.gradle.java.home to a local Mac path in gradle.properties;
-          # CI must use its own JDK (from setup-java). Strip the line for this build only.
-          [ -f gradle.properties ] && sed -i '/^org\.gradle\.java\.home=/d' gradle.properties || true
+          # Local Macs point Gradle at Android Studio's JBR 25; CI has its own JDK 25 from setup-java.
+          # Strip those machine-specific lines for this build only.
+          [ -f gradle.properties ] && sed -i -e '/^org\.gradle\.java\.home=/d' -e '/^org\.gradle\.java\.installations\.paths=/d' gradle.properties || true
 
       - name: Build
         working-directory: ${{ env.ANDROID_DIR }}
