@@ -106,15 +106,21 @@ fun WidgetPicker(
         }
     }
     var query by remember { mutableStateOf("") }
-    val shown = remember(groups, query) {
+    val prepared = remember(groups) {
+        groups.map { g -> Triple(g, SearchMatcher.prepare(g.appLabel), g.providers.map { it to SearchMatcher.prepare(it.label) }) }
+    }
+    val shown = remember(prepared, query) {
         // Fuzzy like home search: an app's name matches all its widgets, else its matching widgets do.
         // Best match kind first (prefix > word start > fuzzy), then A–Z.
         if (query.isBlank()) groups
-        else groups.mapNotNull { g ->
-            SearchMatcher.match(g.appLabel, query)?.let { return@mapNotNull g to it.kind }
-            val hits = g.providers.mapNotNull { pr -> SearchMatcher.match(pr.label, query)?.let { pr to it.kind } }
-            if (hits.isEmpty()) null else g.copy(providers = hits.map { it.first }) to hits.minOf { it.second }
-        }.sortedBy { it.second.ordinal }.map { it.first }
+        else {
+            val q = SearchMatcher.foldQuery(query)
+            prepared.mapNotNull { (g, appLabel, providers) ->
+                SearchMatcher.matchPrepared(appLabel, q)?.let { return@mapNotNull g to it.kind }
+                val hits = providers.mapNotNull { (pr, label) -> SearchMatcher.matchPrepared(label, q)?.let { pr to it.kind } }
+                if (hits.isEmpty()) null else g.copy(providers = hits.map { it.first }) to hits.minOf { it.second }
+            }.sortedBy { it.second.ordinal }.map { it.first }
+        }
     }
     val dragging = drop.item != null
     val alpha by animateFloatAsState(if (dragging) 0f else 1f, Augur.motion.snappy(), label = "picker")
