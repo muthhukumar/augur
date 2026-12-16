@@ -2,6 +2,7 @@ package com.muthukumar.augur.feature.home
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Looper
 import android.os.Process
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +54,7 @@ import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createTempDirectory
 
 /** Spec: Testing → UI (Compose UI test), run on the JVM under Robolectric. */
@@ -319,10 +321,28 @@ class HomeUiTest {
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("ma")
-        compose.waitForIdle()
-        val tags = compose.onAllNodes(SemanticsMatcher("result row") { SemanticsProperties.TestTag in it.config && it.config[SemanticsProperties.TestTag].startsWith("result:") })
-            .fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag].removePrefix("result:") }
+        // The search runs off the main thread, so wait for its results to land.
+        val resultRows = SemanticsMatcher("result row") { SemanticsProperties.TestTag in it.config && it.config[SemanticsProperties.TestTag].startsWith("result:") }
+        compose.waitUntil(timeoutMillis = 5_000) { compose.onAllNodes(resultRows).fetchSemanticsNodes().size == 4 }
+        val tags = compose.onAllNodes(resultRows).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag].removePrefix("result:") }
         // Prefix (Maps before Mail: higher p), then word-start (Team Mail), then fuzzy (Gamma). Calendar has no "m".
         assertEquals(listOf("Maps", "Mail", "Team Mail", "Gamma"), tags)
+    }
+
+    @Test
+    fun `search runs off the main thread`() {
+        val apps = listOf("maps" to "Maps", "mail" to "Mail", "calendar" to "Calendar").map { (pkg, label) -> app(pkg, label) }
+        val threads = CopyOnWriteArrayList<Thread>()
+        compose.setContent {
+            AugurTheme {
+                SearchContent(apps, emptyList(), emptyList(), { key -> threads += Thread.currentThread(); 0.0 }, noIcons, noLaunch, onClose = {})
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("ma")
+        val resultRows = SemanticsMatcher("result row") { SemanticsProperties.TestTag in it.config && it.config[SemanticsProperties.TestTag].startsWith("result:") }
+        compose.waitUntil(timeoutMillis = 5_000) { compose.onAllNodes(resultRows).fetchSemanticsNodes().size == 2 }
+        assertTrue("the search never scored matches", threads.isNotEmpty())
+        val main = Looper.getMainLooper().thread
+        assertTrue("search scored matches on the main thread: $threads", threads.none { it == main })
     }
 }

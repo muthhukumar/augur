@@ -29,4 +29,32 @@ class SearchMatcherRegressionTest {
         assertEquals(MatchKind.PREFIX, SearchMatcher.match("Café", "cafe")!!.kind)
         assertEquals(MatchKind.PREFIX, SearchMatcher.match("Cafe", "café")!!.kind)
     }
+
+    @Test fun `folded labels match the same as one-off labels`() {
+        val labels = listOf("Café Maps", "✏️ Notes", "TeamChat", "İstanbul", "1Password", "Podcasts", "Café Maps")
+        val queries = listOf("cafe", "maps", "notes", "chat", "istanbul", "pass", "pdcs", "écl", " ", "", "MA")
+        for (label in labels) for (query in queries) {
+            assertEquals(
+                "label=$label query=$query",
+                SearchMatcher.match(label, query),
+                SearchMatcher.matchPrepared(SearchMatcher.prepare(label), SearchMatcher.foldQuery(query)),
+            )
+        }
+        val prepared = SearchMatcher.prepareAll(labels) { it }
+        for (query in queries) {
+            assertEquals(SearchMatcher.rank(labels, query, { it }), SearchMatcher.rankPrepared(prepared, query))
+        }
+    }
+
+    @Test fun `prepared actions match the same as one-off actions`() {
+        val keywords = "torch light lamp"
+        val prepared = SearchMatcher.prepareAction("Flashlight", keywords)
+        for (query in listOf("fla", "tor", "fsh", "t", " ", "", "LIGHT")) {
+            assertEquals(
+                "query=$query",
+                SearchMatcher.matchAction("Flashlight", keywords, query),
+                SearchMatcher.matchAction(prepared, SearchMatcher.foldQuery(query)),
+            )
+        }
+    }
 }

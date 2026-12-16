@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,7 +77,9 @@ import com.muthukumar.augur.core.design.Glyph
 import com.muthukumar.augur.core.design.Overline
 import com.muthukumar.augur.core.design.pressable
 import com.muthukumar.augur.core.design.rememberAugurHaptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface SearchResult {
     val key: String
@@ -113,14 +116,17 @@ fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchO
     val shortcuts by produceState(emptyList<ShortcutEntry>()) { value = vm.shortcuts() }
     val suggested = remember { vm.suggested() } // read once: the grid doesn't change while search is open
     val people by produceState(emptyList<ShortcutEntry>()) { value = vm.people().also(vm::peopleShown) }
-    val hidden = vm.tileSettings.collectAsState().value.hiddenList.toSet()
+    val hiddenList = vm.tileSettings.collectAsState().value.hiddenList
+    // Stable lists: a new instance would make SearchContent rebuild its folded search index.
+    val hidden = remember(hiddenList) { hiddenList.toSet() }
+    val tiles = remember(hidden) { com.muthukumar.augur.core.context.Tile.entries.filter { it.id !in hidden } }
     LaunchedEffect(Unit) { vm.zeroQueryShown() }
     SearchContent(
         apps = apps,
         shortcuts = shortcuts,
         suggested = suggested,
         people = people,
-        tiles = com.muthukumar.augur.core.context.Tile.entries.filter { it.id !in hidden },
+        tiles = tiles,
         p = { vm.p(it) },
         icons = object : SearchIcons {
             override suspend fun app(a: AppEntry, px: Int) = vm.icon(a, px)
@@ -139,6 +145,9 @@ fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchO
     )
 }
 
+/** A finished search and the query it was for. */
+private data class SearchFound(val query: String, val results: List<SearchResult>)
+
 interface SearchIcons {
     suspend fun app(a: AppEntry, px: Int): android.graphics.Bitmap?
     suspend fun shortcut(s: ShortcutEntry, px: Int): android.graphics.Bitmap?
@@ -152,6 +161,38 @@ interface SearchLauncher {
     fun tile(t: com.muthukumar.augur.core.context.Tile) = Unit
 }
 
+/**
+ * Search inputs with their labels and action keywords folded once, so each query only runs the
+ * match and sort. Pure CPU over immutable inputs: build and query it off the main thread.
+ */
+internal class SearchIndex(
+    apps: List<AppEntry>,
+    shortcuts: List<ShortcutEntry>,
+    tiles: List<com.muthukumar.augur.core.context.Tile> = emptyList(),
+) {
+    private val apps = SearchMatcher.prepareAll(apps) { it.label }
+    private val shortcuts = SearchMatcher.prepareAll(shortcuts) { it.label }
+    private val tiles = tiles.map { it to SearchMatcher.prepareAction(it.label, it.keywords) }
+
+    /** Typed-query order (spec): match kind, then blended p, then label A–Z. */
+    fun results(query: String, p: (String) -> Double): List<SearchResult> {
+        val q = SearchMatcher.foldQuery(query)
+        if (q.isEmpty()) return emptyList()
+        val a = apps.mapNotNull { (app, prepared) ->
+            SearchMatcher.matchPrepared(prepared, q)?.let { SearchResult.App(app, it, p(app.pkg)) }
+        }
+        val s = shortcuts.mapNotNull { (shortcut, prepared) ->
+            SearchMatcher.matchPrepared(prepared, q)?.let { SearchResult.Shortcut(shortcut, it, p("${shortcut.pkg}/${shortcut.id}")) }
+        }
+        val t = tiles.mapNotNull { (tile, prepared) ->
+            SearchMatcher.matchAction(prepared, q)?.let { SearchResult.Action(tile, it) }
+        }
+        return (a + s + t).sortedWith(
+            compareBy<SearchResult> { it.match.kind.ordinal }.thenByDescending { it.p }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
+        )
+    }
+}
+
 /** Typed-query order (spec): match kind, then blended p, then label A–Z. */
 internal fun searchResults(
     query: String,
@@ -159,15 +200,7 @@ internal fun searchResults(
     shortcuts: List<ShortcutEntry>,
     p: (String) -> Double,
     tiles: List<com.muthukumar.augur.core.context.Tile> = emptyList(),
-): List<SearchResult> {
-    if (query.isBlank()) return emptyList()
-    val a = SearchMatcher.rank(apps, query, { it.label }).map { SearchResult.App(it.first, it.second, p(it.first.pkg)) }
-    val s = SearchMatcher.rank(shortcuts, query, { it.label }).map { SearchResult.Shortcut(it.first, it.second, p("${it.first.pkg}/${it.first.id}")) }
-    val t = tiles.mapNotNull { tile -> SearchMatcher.matchAction(tile.label, tile.keywords, query)?.let { SearchResult.Action(tile, it) } }
-    return (a + s + t).sortedWith(
-        compareBy<SearchResult> { it.match.kind.ordinal }.thenByDescending { it.p }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
-    )
-}
+): List<SearchResult> = SearchIndex(apps, shortcuts, tiles).results(query, p)
 
 /** The search screen's content, free of the view model so UI tests can drive it. */
 @Composable
@@ -186,9 +219,28 @@ fun SearchContent(
     val haptics = rememberAugurHaptics()
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    val results = remember(query, apps, shortcuts, tiles) { searchResults(query, apps, shortcuts, p, tiles) }
+    val pNow by rememberUpdatedState(p)
+    // Fold labels and keywords once for this set of inputs, off the main thread.
+    val index by produceState<SearchIndex?>(null, apps, shortcuts, tiles) {
+        value = withContext(Dispatchers.Default) { SearchIndex(apps, shortcuts, tiles) }
+    }
+    // The last finished search. A keystroke only changes [query]; the background search fills
+    // this in, and its previous run is cancelled if the query changed again.
+    var found by remember { mutableStateOf(SearchFound("", emptyList())) }
+    LaunchedEffect(query, index) {
+        val idx = index ?: return@LaunchedEffect
+        if (query.isBlank()) return@LaunchedEffect
+        val q = query
+        val pCurrent = pNow
+        val out = withContext(Dispatchers.Default) { idx.results(q, pCurrent) }
+        found = SearchFound(q, out)
+    }
+    val settled = found.query == query
+    // While the background search for the new query is in flight the previous results stay up
+    // (a frame at most) rather than flashing the list empty.
+    val results = found.results
 
-    fun launch(r: SearchResult, bounds: androidx.compose.ui.geometry.Rect?) {
+    fun openResult(r: SearchResult, bounds: androidx.compose.ui.geometry.Rect?) {
         // An action may open its own sheet (timer, brightness): the launcher closes search and runs it.
         if (r is SearchResult.Action) {
             launcher.tile(r.tile)
@@ -202,6 +254,23 @@ fun SearchContent(
             }
             if (!ok) haptics.reject()
             onClose()
+        }
+    }
+
+    // Enter launches the top result for the query as it is now, not a stale one still on screen
+    // while the background search catches up.
+    fun go() {
+        val q = query
+        if (q.isBlank()) return
+        if (found.query == q) {
+            found.results.firstOrNull()?.let { openResult(it, null) }
+            return
+        }
+        val idx = index ?: return
+        val pCurrent = pNow
+        scope.launch {
+            val top = withContext(Dispatchers.Default) { idx.results(q, pCurrent).firstOrNull() }
+            if (top != null) openResult(top, null)
         }
     }
 
@@ -262,18 +331,20 @@ fun SearchContent(
             contentPadding = PaddingValues(horizontal = AugurSize.gutter, vertical = AugurSpace.space2),
         ) {
             if (query.isNotBlank()) {
-                if (results.isEmpty()) {
-                    item(key = "none") {
+                when {
+                    results.isNotEmpty() -> items(results, key = { it.key }) { r ->
+                        ResultRow(r, top = r === results.first(), icons = icons, modifier = Modifier.animateItem(), onClick = { b -> openResult(r, b) })
+                    }
+                    // The background search for this query hasn't finished yet: don't claim
+                    // "Nothing matches" for a query that hasn't been searched.
+                    !settled -> Unit
+                    else -> item(key = "none") {
                         Text(
                             "Nothing matches “${query.trim()}”.",
                             style = Augur.type.footnote,
                             color = c.textTertiary,
                             modifier = Modifier.padding(12.dp),
                         )
-                    }
-                } else {
-                    items(results, key = { it.key }) { r ->
-                        ResultRow(r, top = r === results.first(), icons = icons, modifier = Modifier.animateItem(), onClick = { b -> launch(r, b) })
                     }
                 }
             }
@@ -301,7 +372,7 @@ fun SearchContent(
                     }
                 }
             }
-            if (query.isBlank() || results.isEmpty()) {
+            if (query.isBlank() || (settled && results.isEmpty())) {
                 item(key = "az-title") { Overline("All apps · A–Z", Modifier.padding(vertical = AugurSpace.space2)) }
                 // One header per letter. The collator puts "Éclair" between "Earth" and "Email", so
                 // accents fold into their letter, and a letter that comes back never repeats its
@@ -320,7 +391,7 @@ fun SearchContent(
                 }
             }
         }
-        SearchField(query, onChange = { query = it }, onGo = { results.firstOrNull()?.let { launch(it, null) } })
+        SearchField(query, onChange = { query = it }, onGo = { go() })
     }
 }
 
