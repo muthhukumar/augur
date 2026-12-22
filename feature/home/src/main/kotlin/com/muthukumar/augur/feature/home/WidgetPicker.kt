@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -153,7 +155,9 @@ fun WidgetPicker(
             }
             Text("Pick a size and tap Add, or hold a preview and drag it where you want it.", style = Augur.type.footnote, color = c.textSecondary)
             PickerSearch(query) { query = it }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val list = rememberLazyListState()
+            LaunchedEffect(query) { list.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (shown.isEmpty() && groups.isNotEmpty()) item { Text("No widgets match \"$query\".", style = Augur.type.footnote, color = c.textTertiary, modifier = Modifier.padding(vertical = 16.dp)) }
                 for (g in shown) {
                     item(key = "h:" + g.pkg) {

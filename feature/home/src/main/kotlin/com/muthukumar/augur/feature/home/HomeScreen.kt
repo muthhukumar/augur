@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -1228,7 +1229,9 @@ private fun DockPicker(vm: HomeViewModel, apps: List<AppEntry>, onPick: (AppEntr
                 ) { Glyph(AugurGlyphs.x, 18.dp) }
             }
             PickerSearch(query, hint = "Search apps", tag = "dockSearch") { query = it }
-            LazyColumn(Modifier.weight(1f)) {
+            val list = rememberLazyListState()
+            LaunchedEffect(query) { list.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f), state = list) {
                 items(shown, key = { it.key }) { app ->
                     Row(
                         Modifier

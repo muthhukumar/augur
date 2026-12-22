@@ -16,9 +16,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.AppEntry
@@ -141,6 +144,150 @@ class HomeRegressionTest {
         assertEquals('M', azLetter("  Maps"))
         assertEquals('#', azLetter("1Password"))
         assertEquals('#', azLetter(""))
+    }
+
+    // ---------------------------------------------------------------- search scroll
+
+    private val noSearchIcons = object : SearchIcons {
+        override suspend fun app(a: AppEntry, px: Int) = null
+        override suspend fun shortcut(s: ShortcutEntry, px: Int) = null
+    }
+
+    private val noSearchLaunch = object : SearchLauncher {
+        override suspend fun app(a: AppEntry, source: LaunchSource, slot: Int?, bounds: androidx.compose.ui.geometry.Rect?) = true
+        override suspend fun shortcut(s: ShortcutEntry, bounds: androidx.compose.ui.geometry.Rect?) = true
+        override suspend fun suggested(e: RowEntry, rank: Int, bounds: androidx.compose.ui.geometry.Rect?) = true
+    }
+
+    private fun resultRows() = SemanticsMatcher("result row") {
+        androidx.compose.ui.semantics.SemanticsProperties.TestTag in it.config &&
+            it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag].startsWith("result:")
+    }
+
+    private fun assertFirstResultVisible(expectedTop: String) {
+        val nodes = compose.onAllNodes(resultRows()).fetchSemanticsNodes()
+        assertTrue("expected results, got none", nodes.isNotEmpty())
+        val firstTag = nodes.first().config[androidx.compose.ui.semantics.SemanticsProperties.TestTag]
+        assertEquals("expected $expectedTop at the top of the visible results, got $firstTag", "result:$expectedTop", firstTag)
+        val topBounds = nodes.first().boundsInRoot
+        assertTrue("first result $expectedTop is scrolled off screen at $topBounds", topBounds.top >= 0f && topBounds.bottom > topBounds.top)
+    }
+
+    @Test fun `backspacing in search keeps the new first result visible`() {
+        // Typing "cam" leaves Camera at index 0; backspacing to "ca" inserts Calculator and Calendar
+        // above it, with enough results after Camera to fill the viewport. Scrolling only on query
+        // change ran before the async search landed, so LazyColumn stayed anchored to Camera and
+        // scrolled Calculator off the top.
+        val fillers = (1..20).map { "Card %02d".format(it) }
+        val apps = (listOf("Calculator", "Calendar", "Camera") + fillers).map { app(it.lowercase().replace(" ", ""), it) }
+        compose.setContent {
+            AugurTheme { SearchContent(apps, emptyList(), emptyList(), { 0.0 }, noSearchIcons, noSearchLaunch, onClose = {}) }
+        }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("cam")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] } == listOf("result:Camera")
+        }
+        field.performTextReplacement("ca")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] == "result:Card 01" }
+        }
+        compose.waitForIdle()
+        assertFirstResultVisible("Calculator")
+    }
+
+    @Test fun `clearing search and typing a new query shows the first result`() {
+        // Stale results from "cam" must not stay around when the query is cleared, otherwise typing
+        // "a" briefly anchors LazyColumn to Camera and jumps down past Alarm/Amazon/Android.
+        val fillers = (1..20).map { "Case %02d".format(it) }
+        val apps = (listOf("Alarm", "Amazon", "Android", "Apex", "Arcade", "Camera") + fillers).map { app(it.lowercase().replace(" ", ""), it) }
+        compose.setContent {
+            AugurTheme { SearchContent(apps, emptyList(), emptyList(), { 0.0 }, noSearchIcons, noSearchLaunch, onClose = {}) }
+        }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("cam")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] } == listOf("result:Camera")
+        }
+        field.performTextReplacement("")
+        compose.waitForIdle()
+        field.performTextInput("a")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag].startsWith("result:Case") }
+        }
+        compose.waitForIdle()
+        assertFirstResultVisible("Alarm")
+    }
+
+    @Test fun `action match appearing on the second letter stays visible at the top`() {
+        // "t" matches Atom (fuzzy) and skips Flashlight's keyword "torch" (keywords start at 2 letters).
+        // Typing "to" ranks Flashlight (word-start) above Atom (fuzzy), which must not scroll Flashlight off.
+        val fillers = (1..20).map { "Auto %02d".format(it) }
+        val apps = (listOf("Atom") + fillers).map { app(it.lowercase().replace(" ", ""), it) }
+        compose.setContent {
+            AugurTheme {
+                SearchContent(
+                    apps, emptyList(), emptyList(), { 0.0 }, noSearchIcons, noSearchLaunch,
+                    onClose = {}, tiles = listOf(com.muthukumar.augur.core.context.Tile.FLASHLIGHT),
+                )
+            }
+        }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("t")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] == "result:Atom" }
+        }
+        field.performTextInput("o")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag].startsWith("result:Auto") }
+        }
+        compose.waitForIdle()
+        assertFirstResultVisible("Flashlight")
+    }
+
+    @Test fun `new items arriving after a query keep the new top result visible`() {
+        val fillers = (1..20).map { "Card %02d".format(it) }
+        var apps by mutableStateOf((listOf("Calendar", "Camera") + fillers).map { app(it.lowercase().replace(" ", ""), it) })
+        val sawCalculator = java.util.concurrent.atomic.AtomicBoolean(false)
+        compose.setContent {
+            AugurTheme {
+                SearchContent(
+                    apps, emptyList(), emptyList(),
+                    { key ->
+                        if (key == "calculator") {
+                            sawCalculator.set(true)
+                            0.9
+                        } else 0.1
+                    },
+                    noSearchIcons, noSearchLaunch, onClose = {},
+                )
+            }
+        }
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("c")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] == "result:Calendar" }
+        }
+        apps = (listOf("Calculator", "Calendar", "Camera") + fillers).map { app(it.lowercase().replace(" ", ""), it) }
+        compose.waitUntil(5_000) { sawCalculator.get() }
+        compose.waitForIdle()
+        assertFirstResultVisible("Calculator")
+    }
+
+    @Test fun `refining a scrolled result list jumps back to the first result`() {
+        val apps = (1..25).map { "Map %02d".format(it) }.map { app(it.lowercase().replace(" ", ""), it) }
+        compose.setContent {
+            AugurTheme { SearchContent(apps, emptyList(), emptyList(), { 0.0 }, noSearchIcons, noSearchLaunch, onClose = {}) }
+        }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("m")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(resultRows()).fetchSemanticsNodes().any { it.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag] == "result:Map 01" }
+        }
+        compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToIndex(15)
+        compose.waitForIdle()
+        field.performTextInput("a")
+        compose.waitForIdle()
+        assertFirstResultVisible("Map 01")
     }
 
     // ---------------------------------------------------------------- dock

@@ -228,8 +228,11 @@ fun SearchContent(
     // this in, and its previous run is cancelled if the query changed again.
     var found by remember { mutableStateOf(SearchFound("", emptyList())) }
     LaunchedEffect(query, index) {
+        if (query.isBlank()) {
+            found = SearchFound("", emptyList())
+            return@LaunchedEffect
+        }
         val idx = index ?: return@LaunchedEffect
-        if (query.isBlank()) return@LaunchedEffect
         val q = query
         val pCurrent = pNow
         val out = withContext(Dispatchers.Default) { idx.results(q, pCurrent) }
@@ -317,7 +320,10 @@ fun SearchContent(
     }
 
     val list = rememberLazyListState()
-    LaunchedEffect(query) { list.scrollToItem(0) }
+    // Scroll on both query changes and finished results: scrolling only on [query] ran before the
+    // background search landed, so LazyColumn stayed anchored to the previous top item's key and
+    // scrolled newly inserted matches above it out of view.
+    LaunchedEffect(query, found) { list.scrollToItem(0) }
 
     Column(
         Modifier
@@ -391,7 +397,14 @@ fun SearchContent(
                 }
             }
         }
-        SearchField(query, onChange = { query = it }, onGo = { go() })
+        SearchField(
+            query,
+            onChange = {
+                query = it
+                if (it.isBlank()) found = SearchFound("", emptyList())
+            },
+            onGo = { go() },
+        )
     }
 }
 
