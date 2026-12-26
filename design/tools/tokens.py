@@ -1,13 +1,13 @@
 """Augur design tokens: the single source for the Compose theme file and the CSS used by the M0 screens.
 
-Base: Northstar design system, Geist palette (monochrome, no accent colour), Geist + Geist Mono type,
-4-point space scale, radii, motion and haptics, as used by Atlas, Library and Tower.
+Base: Geist palette (monochrome, no accent colour), Geist + Geist Mono type, 4-point space scale,
+radii, motion and haptics.
 Augur adds only launcher roles (glass over wallpaper, home scrim) and home-zone sizes from the spec.
 """
 
 # role: (dark, light, doc). Values are #RRGGBB or #AARRGGBB (Android order).
 COLORS = {
-    # Northstar Geist palette, unchanged (design tokens: GeistDarkColors / GeistLightColors)
+    # Geist palette, unchanged.
     "canvas": ("#0A0A0A", "#FAFAFA", "Ground of every full-screen surface that is not home: search, onboarding, settings."),
     "surface": ("#111111", "#FFFFFF", "Cards, list groups, input wells."),
     "raised": ("#1A1A1A", "#FFFFFF", "Bottom sheets, menus, home cards."),

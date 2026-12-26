@@ -13,8 +13,8 @@
 # template circle, declares no icon, or uses the framework's default icon. An app whose icon was
 # already replaced passes — nothing to configure.
 #
-# The template repo itself is exempt: its applicationId is still com.example.app. Run
-# `scripts/rename.sh` on a copy and the guard switches on.
+# The template repo itself is exempt: its applicationId is still com.example.app. Once the app has
+# its own applicationId and icon, the guard switches on.
 #
 # Usage: scripts/check-launcher-icon.sh [--res DIR] [--manifest FILE] [--application-id ID] [--quiet]
 # Exit: 0 the icon is the app's own, 1 still the template placeholder (or no icon), 2 usage/IO error.
