@@ -1,4 +1,8 @@
+package com.muthukumar.augur.feature.search
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -6,8 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,42 +23,162 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.design.rememberAugurHaptics
+import dev.tint.Icons
+import dev.tint.NoticeHost
+import dev.tint.NoticeState
+import dev.tint.Tint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.time.ZonedDateTime
 
+/** A finished search, and what it was for. */
+private class Found(val query: String, val index: SearchIndex, val results: List<SearchResult>)
 
 /**
+ * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one
+ * always right above the field: it is the closest to the thumb, and it stays put while the rest changes.
+ * Return does that one. With nothing typed: people, the built-in actions, then every app A–Z.
  */
 @Composable
+fun SearchScreen(host: SearchHost, onClose: () -> Unit = host::close) {
+    val apps by host.apps.collectAsStateWithLifecycle()
+    val tiles by host.tileStates.collectAsStateWithLifecycle()
+    val waiting by host.waiting.collectAsStateWithLifecycle()
+    val contactsAllowed by host.contactsAllowed.collectAsStateWithLifecycle()
+    val people by produceState<List<ShortcutEntry>?>(null, host) { value = host.people() }
+    val shortcuts by produceState<List<ShortcutEntry>?>(null, host) { value = host.shortcuts() }
+    val contacts by produceState<List<Contact>?>(null, host, contactsAllowed) {
+        value = null
+        value = if (contactsAllowed) host.contacts() else emptyList()
+    }
+    val index by produceState<SearchIndex?>(null, apps, people, shortcuts, contacts, contactsAllowed) {
+        value = withContext(Dispatchers.Default) {
+            SearchIndex(
+                apps, (people.orEmpty() + shortcuts.orEmpty()).distinctBy { it.key }, contacts.orEmpty(), contactsAllowed,
+                complete = people != null && shortcuts != null && contacts != null,
+            )
         }
+    }
+    val now by produceState(ZonedDateTime.now()) {
+        while (true) {
+            delay(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS)
+            value = ZonedDateTime.now()
         }
     }
 
+    val field = rememberTextFieldState()
+    val query = field.text.toString()
+    val list = rememberLazyListState()
+    var found by remember { mutableStateOf<Found?>(null) }
+    // The last search stays up (a frame at most) while the one for a new letter runs.
+    LaunchedEffect(query, index, now) {
+        val searched = index ?: return@LaunchedEffect
+        if (query.isBlank()) { found = null; return@LaunchedEffect }
+        val results = withContext(Dispatchers.Default) { searched.results(query, now, host::likelihood) }
+        val changed = found?.query != query || found?.index !== searched
+        found = Found(query, searched, results)
+        // The list would hold on to the row that was first; the best one belongs by the field.
+        if (changed) list.requestScrollToItem(0)
+    }
 
+    val context = LocalContext.current
     val haptics = rememberAugurHaptics()
+    val notices = remember { NoticeState() }
     val scope = rememberCoroutineScope()
+    var copied by remember(query) { mutableStateOf<BigDecimal?>(null) }
+    val topIcon = remember { Bounds() }
+
+    fun start(intent: Intent) {
+        if (host.start(intent)) return
+        haptics.reject()
+        notices.show("No app can do this", hue = NO_APP_HUE, icon = Icons.Warn)
     }
 
+    fun act(ask: Ask.Ready) = when (ask) {
+        is Ask.Alarm -> start(ask.intent())
+        is Ask.Timer -> start(ask.intent())
+        is Ask.Number -> start(ask.how.intent(ask.number))
+        is Ask.Sum -> {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Result", ask.value.toPlainString()))
+            copied = ask.value
+            haptics.confirm()
         }
     }
 
+    fun act(result: SearchResult, bounds: Rect?) = when (result) {
+        is SearchResult.App -> host.open(result.app, LaunchSource.SEARCH, bounds)
+        is SearchResult.Shortcut -> host.open(result.shortcut, bounds)
+        is SearchResult.Action -> { haptics.confirm(); host.use(result.tile) }
+        is SearchResult.Page -> start(Intent(result.page.action))
+        is SearchResult.Person -> start(result.how.intent(result.contact.number))
+        is SearchResult.Do -> act(result.ask)
+        is SearchResult.Draft -> Unit
+        is SearchResult.AllowContacts -> host.askForContacts()
+        is SearchResult.Web -> start(result.intent())
+        is SearchResult.Store -> start(result.intent())
+    }
+
+    // Return does the best result for the text as it is now, not for what is still on screen.
     fun go() {
+        val typed = field.text.toString()
+        if (typed.isBlank()) return
+        val shown = found
+        if (shown != null && shown.query == typed && shown.index === index) {
+            shown.results.firstOrNull()?.let { act(it, topIcon.now()) }
             return
         }
         scope.launch {
+            val top = snapshotFlow { index }.filterNotNull().mapNotNull {
+                withContext(Dispatchers.Default) { it.results(typed, ZonedDateTime.now(), host::likelihood).firstOrNull() }
+            }.first()
+            act(top, null)
         }
     }
 
     BackHandler(onBack = onClose)
+    val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
+    val pull = rememberPullToClose(onClose)
+    Box(Modifier.fillMaxSize().background(Tint.colors.bg)) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
+                if (query.isBlank()) {
+                    Browse(
+                        apps, people, tiles, waiting, icons,
+                        onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
+                        onHold = host::hold,
+                        onPerson = host::open,
+                        onTile = { haptics.confirm(); host.use(it) },
+                    )
+                } else found?.let { f ->
+                    Results(
+                        f.query.trim(), f.results, list, tiles, waiting, icons, copied, topIcon,
+                        onAct = ::act,
+                        onReach = { how, number -> start(how.intent(number)) },
+                        onHold = host::hold,
+                    )
                 }
             }
+            SearchField(field, onGo = ::go, onClear = { field.clearText() })
         }
+        NoticeHost(notices)
     }
 }
 
+private const val MINUTE_MS = 60_000L
+private const val NO_APP_HUE = 25f

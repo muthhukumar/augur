@@ -13,6 +13,7 @@ data class Person(val shortcut: ShortcutEntry, val sender: String) {
 }
 
 /**
+ * People, not just apps. A cached conversation shortcut is a `pkg/shortcutId`
  * candidate like any shortcut. The listener logs each conversation notification's sender as a salted
  * hash of (app, shortcut id), so a person's shortcut and their messages match without a name being
  * stored.

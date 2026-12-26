@@ -1,3 +1,4 @@
+package com.muthukumar.augur.feature.search
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -44,6 +45,14 @@ class SearchMatcherTest {
         assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "fsh"))
         // One letter matches the name only, never a keyword.
         assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "t"))
+    }
+
+    @Test fun `an action matches its name without punctuation and bolds those letters`() {
+        val wifi = SearchMatcher.matchAction("Wi-Fi", "wireless network wlan", "wifi")!!
+        assertEquals(MatchKind.PREFIX, wifi.kind)
+        assertEquals(listOf(0, 1, 3, 4), wifi.indices)
+        // The name with punctuation isn't fuzzy-matched, even in its plain form.
+        assertNull(SearchMatcher.matchAction("Wi-Fi", "wireless network wlan", "wf"))
     }
 
     @Test fun actionsAreSearchResults() {

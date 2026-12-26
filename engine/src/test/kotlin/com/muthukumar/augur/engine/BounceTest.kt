@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+class BounceTest {
     @Test
     fun `a quick return is a bounce, a real use isn't`() {
         assertTrue(Bounce.isBounce(1_000, 3_500))

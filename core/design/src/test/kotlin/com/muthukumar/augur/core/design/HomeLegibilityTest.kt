@@ -1,3 +1,4 @@
+package com.muthukumar.augur.core.design
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -10,6 +10,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.random.Random
 
+class TileStreamTest {
     private val zone = ZoneOffset.UTC
     private val day = 24 * 3_600_000L
     private val start = LocalDateTime.of(2026, 10, 5, 0, 0).toInstant(zone).toEpochMilli() // a Monday
@@ -17,7 +18,9 @@ import kotlin.random.Random
 
     /**
      * Four weeks: apps through the day; at 23:00 at home the flashlight after the reader app (most
+     * nights), and Do Not Disturb at 09:00 in the office on weekdays.
      */
+    private fun history(seed: Int = 3): Pair<ReplayData, List<RTile>> {
         val rnd = Random(seed)
         val launches = ArrayList<RLaunch>()
         val tiles = ArrayList<RTile>()
