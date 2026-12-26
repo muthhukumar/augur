@@ -3,7 +3,7 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else printf '%s' "$${JAVA_HOME}"; fi)
 export JAVA_HOME
 
-.PHONY: check emu install apk release publish releases test androidtest replay benchmark battery
+.PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "JAVA_HOME=$(JAVA_HOME)"
@@ -13,6 +13,10 @@ check:            ## Verify the toolchain (JDK, SDK, Gradle)
 
 emu:              ## Boot the shared emulator if it isn't running
 	$(HOME)/workspace/kit/scripts/emu boot
+
+sim:              ## Debug build's home in the simulator with stub apps, and real history: make sim [DB=augur.db]
+	./gradlew :app:assembleDebug -PnoBump -q
+	python3 tools/sim.py $(if $(DB),--db $(DB))
 
 install:          ## Debug build installed on the emulator (no version bump)
 	./gradlew :app:installDebug -PnoBump
@@ -26,8 +30,8 @@ release:          ## Signed release APK (bumps version.properties)
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
 	./gradlew :engine:test :eval:test testDebugUnitTest -PnoBump
 
-replay:           ## Replay CLI on an exported database: make replay DB=augur.db [HOLDOUT=7d] [ZONE=Asia/Kolkata]
-	./gradlew :eval:run -q --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(ZONE), --zone $(ZONE))"
+replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
+	./gradlew :eval:run -q --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
 
 androidtest:      ## Instrumented tests on the emulator (SQLCipher encryption)
 	./gradlew :core:data:connectedDebugAndroidTest -PnoBump

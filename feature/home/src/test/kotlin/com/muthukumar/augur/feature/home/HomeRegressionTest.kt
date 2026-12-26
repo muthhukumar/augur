@@ -62,7 +62,7 @@ class HomeRegressionTest {
         slots = slots.mapIndexed { i, k -> k?.let { entry(it, i + 1) } },
         more = more.mapIndexed { i, k -> entry(k, slots.size + i + 1) },
         top8 = emptyList(), p = emptyMap(), widgets = emptyList(),
-        ctx = snapshot.toCtx(), snapshot = snapshot, contextId = 0, placeName = null, rungMask = 1, shown = emptyList(),
+        ctx = snapshot.toCtx(), snapshot = snapshot, placeName = null,
     )
 
     private val actions = object : RowActions {

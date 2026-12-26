@@ -27,7 +27,6 @@ import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.TileUse
-import com.muthukumar.augur.core.data.Tuning
 import com.muthukumar.augur.core.data.settings.AugurSettings
 import com.muthukumar.augur.engine.Ctx
 import com.muthukumar.augur.engine.Filters
@@ -425,18 +424,18 @@ class TileRanker @Inject constructor(
         val hidden = s.tiles.hiddenList.toSet()
         val cands = Tile.entries.filter { states[it]?.candidate != false && it.id !in hidden && it.key !in filters.notNow }.map { it.id }
         return mutex.withLock {
-            val st = current(s)
-            withContext(Dispatchers.Default) { st.model.quick(ctx.copy(boosted = emptyMap()), cands, max(s)) }
+            val st = current()
+            withContext(Dispatchers.Default) { st.model.quick(ctx, cands, max(s)) }
         }
     }
 
-    private suspend fun current(s: AugurSettings): TileStream = withContext(Dispatchers.IO) {
+    private suspend fun current(): TileStream = withContext(Dispatchers.IO) {
         val log = db.logDao()
         val nLaunch = log.launchCount()
         val nTile = log.tileUseCount()
         val st = stream
         if (st == null || nLaunch < launches || nTile < tiles) {
-            full(Tuning.of(s).halfLifeMs)
+            full()
         } else if (nLaunch != launches || nTile != tiles) {
             val newL = log.launchesAfter(lastLaunch).map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId) }
             val newT = log.tileUsesAfter(lastTile).map { RTile(it.id, it.ts, it.tile, it.screenOnId) }
@@ -452,13 +451,13 @@ class TileRanker @Inject constructor(
         stream!!
     }
 
-    private suspend fun full(halfLifeMs: Long) {
+    private suspend fun full() {
         val log = db.logDao()
         contexts.clear()
         log.sessionContexts().forEach { contexts[it.screenOnId] = RContext(it.placeId, it.motion.name, it.headphones, it.charging) }
         val l = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId) }
         val t = log.tileUsesAfter(0).map { RTile(it.id, it.ts, it.tile, it.screenOnId) }
-        val st = TileStream(zone, halfLifeMs)
+        val st = TileStream(zone)
         st.feed(l, t, contexts)
         stream = st
         lastLaunch = l.maxOfOrNull { it.id } ?: 0L

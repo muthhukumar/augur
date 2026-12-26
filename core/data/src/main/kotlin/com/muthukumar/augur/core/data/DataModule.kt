@@ -8,7 +8,6 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.flow.first
 import java.time.Clock
 import java.time.ZoneId
 import javax.inject.Singleton
@@ -17,11 +16,9 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DataModule {
     @Provides @Singleton
-    fun database(@ApplicationContext context: Context): AugurDatabase =
-        EncryptedDatabase.open(context, DatabaseKey(context).passphrase())
+    fun database(@ApplicationContext context: Context): AugurDatabase = openDatabase(context)
 
     @Provides fun logDao(db: AugurDatabase): LogDao = db.logDao()
-    @Provides fun countDao(db: AugurDatabase): CountDao = db.countDao()
     @Provides fun placeDao(db: AugurDatabase): PlaceDao = db.placeDao()
     @Provides fun homeDao(db: AugurDatabase): HomeDao = db.homeDao()
     @Provides fun evalDao(db: AugurDatabase): EvalDao = db.evalDao()
@@ -34,6 +31,4 @@ object DataModule {
     @Provides fun zone(): ZoneId = ZoneId.systemDefault()
     @Provides fun learnDao(db: AugurDatabase): LearnDao = db.learnDao()
     @Provides fun maintenanceDao(db: AugurDatabase): MaintenanceDao = db.maintenanceDao()
-    @Provides fun countUpdater(zone: ZoneId, settings: SettingsStore): CountUpdater =
-        CountUpdater(zone) { Tuning.of(settings.data.first()).halfLifeMs }
 }

@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.data.Place
-import com.muthukumar.augur.core.data.Tuning
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.Augur
 import com.muthukumar.augur.core.design.AugurGlyphs
@@ -191,8 +190,7 @@ private fun Hub(vm: SettingsViewModel, onBack: () -> Unit, open: (SettingsPage) 
             "${places.size} place${if (places.size == 1) "" else "s"} · ${modes.count { it.mode.confirmed }} mode${if (modes.count { it.mode.confirmed } == 1) "" else "s"}",
             onClick = { open(SettingsPage.PlacesModes) },
         )
-        val on = intel?.rungs?.filter { it.on }?.joinToString(", ") { it.rung.name } ?: "L0"
-        NavRow("Intelligence", "On: $on", onClick = { open(SettingsPage.Intelligence) })
+        NavRow("Intelligence", intel?.let { "The row is ranked by ${it.rankedBy.replaceFirstChar { c -> c.lowercase() }}" } ?: "What ranks the row", onClick = { open(SettingsPage.Intelligence) })
         val xp by vm.experimentState.collectAsStateWithLifecycle()
         NavRow("Experiment", xp?.let { if (it.weeks.isEmpty()) "ABAB over 4 weeks · not running" else "${it.status} · ${it.title}" } ?: "ABAB over 4 weeks", onClick = {
             vm.refresh()
@@ -234,14 +232,14 @@ internal fun ExperimentBody(st: ExperimentState, onStart: () -> Unit, onStop: ()
         if (st.weeks.isNotEmpty()) {
             Overline("Results so far", Modifier.padding(top = AugurSpace.space2))
             Column {
-                WeekLine(listOf("Week", "Arm", "From", "Unlock→app", "Search", "Top-4"), header = true)
+                WeekLine(listOf("Week", "Arm", "From", "Unlock→app", "Search", "On row"), header = true)
                 st.weeks.forEach { w ->
-                    WeekLine(listOf(w.week, w.arm, w.from, w.unlock, w.search, w.top4), current = w.current, armB = w.arm == "B")
+                    WeekLine(listOf(w.week, w.arm, w.from, w.unlock, w.search, w.onRow), current = w.current, armB = w.arm == "B")
                 }
             }
         }
         Text(st.note, style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.padding(vertical = AugurSpace.space1))
-        if (st.canStart) ActionRow(AugurGlyphs.sparkle, "Start experiment", "Weeks 1 and 3 rank with L0 only, weeks 2 and 4 with the rungs that are on") {
+        if (st.canStart) ActionRow(AugurGlyphs.sparkle, "Start experiment", "Weeks 1 and 3 rank by habit alone, weeks 2 and 4 by what Augur learned") {
             haptics.correction()
             onStart()
         }
@@ -375,41 +373,52 @@ internal fun ScorecardBody(st: ScorecardState) {
 @Composable
 private fun Intelligence(vm: SettingsViewModel, onBack: () -> Unit) {
     val s by vm.intelligence.collectAsStateWithLifecycle()
-    val rebuilding by vm.rebuilding.collectAsStateWithLifecycle()
     Frame("Intelligence", onBack) {
         val st = s ?: return@Frame
-        IntelligenceBody(st, rebuilding, onOverride = vm::setOverride, onTuning = vm::setTuning)
+        IntelligenceBody(st, onStickiness = vm::setStickiness)
     }
 }
 
 /** The Intelligence page's content, from plain state (tested on its own). */
 @Composable
-internal fun IntelligenceBody(st: IntelligenceState, rebuilding: Boolean, onOverride: (com.muthukumar.augur.engine.Rung, Int) -> Unit, onTuning: (Tuning) -> Unit) {
+internal fun IntelligenceBody(st: IntelligenceState, onStickiness: (Double) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(AugurSpace.space2)) {
         Info(st.header)
-        st.rungs.forEach { RungCard(it) { v -> onOverride(it.rung, v) } }
+        Group {
+            Text(st.rankedBy, style = Augur.type.bodyStrong, color = Augur.colors.text)
+            Text(st.reason, style = Augur.type.footnote, color = Augur.colors.textSecondary)
+            Text(st.trained, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = Augur.colors.textTertiary)
+        }
+        if (st.checks.isNotEmpty()) Group {
+            CheckLine("Your app was on the row", "All", "Without your favourite", header = true)
+            st.checks.forEach { CheckLine(it.name, it.onRow, it.rest) }
+        }
         Group {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RungId("M")
                 Text("Modes", style = Augur.type.bodyStrong, color = Augur.colors.text, modifier = Modifier.weight(1f))
                 Pill(st.modesOn)
             }
             Text(st.modesDetail, style = Augur.type.footnote, color = Augur.colors.textSecondary)
             Text(st.modes, style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily), color = Augur.colors.textSecondary)
         }
-        Advanced(st.tuning, rebuilding, onTuning)
+        Group {
+            Stepper("Steadiness", "A new app takes a slot only when it is this much more likely", "%.2f×".format(st.stickiness),
+                onMinus = { onStickiness(stepStickiness(st.stickiness, -0.05)) },
+                onPlus = { onStickiness(stepStickiness(st.stickiness, 0.05)) })
+        }
     }
 }
 
 @Composable
-private fun RungId(text: String) {
+private fun CheckLine(name: String, onRow: String, rest: String, header: Boolean = false) {
     val c = Augur.colors
-    Text(
-        text,
-        style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily, fontWeight = FontWeight(600)),
-        color = c.text,
-        modifier = Modifier.clip(RoundedCornerShape(AugurRadius.radiusXs)).background(c.canvas).padding(horizontal = 6.dp, vertical = 2.dp),
-    )
+    val style = if (header) Augur.type.caption.copy(fontWeight = FontWeight(400)) else Augur.type.footnote
+    val color = if (header) c.textTertiary else c.text
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
+        Text(name, style = style, color = color, modifier = Modifier.weight(2f))
+        Text(onRow, style = style, color = color, modifier = Modifier.weight(0.7f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Text(rest, style = style, color = color, modifier = Modifier.weight(1.3f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
 }
 
 /** The on/off pill: filled with a dot when on, outlined when off. */
@@ -428,25 +437,7 @@ internal fun Pill(on: Boolean, text: String = if (on) "On" else "Off") {
     }
 }
 
-@Composable
-private fun RungCard(r: RungRow, onOverride: (Int) -> Unit) {
-    val c = Augur.colors
-    Group(Modifier.semantics { stateDescription = if (r.on) "On" else "Off" }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            RungId(r.rung.name)
-            Text(r.rung.title, style = Augur.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-            Pill(r.on)
-        }
-        Text(r.reason, style = Augur.type.footnote, color = c.textSecondary)
-        r.detail?.let { Text(it, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(r.numbers, style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily), color = c.textSecondary, modifier = Modifier.weight(1f))
-            Segmented(listOf("Auto", "On", "Off"), r.override, enabled = !r.fixed, label = "${r.rung.name} override", onSelect = onOverride)
-        }
-    }
-}
-
-/** Auto · On · Off (M0 `.seg`). */
+/** A few choices side by side, one of them on (M0 `.seg`). */
 @Composable
 internal fun Segmented(options: List<String>, selected: Int, enabled: Boolean, label: String, onSelect: (Int) -> Unit) {
     val c = Augur.colors
@@ -472,37 +463,8 @@ internal fun Segmented(options: List<String>, selected: Int, enabled: Boolean, l
     }
 }
 
-/** Stickiness margin and half-life, folded (M0 "Advanced"). */
-@Composable
-private fun Advanced(t: Tuning, rebuilding: Boolean, onChange: (Tuning) -> Unit) {
-    val c = Augur.colors
-    var open by rememberSaveable { mutableStateOf(false) }
-    Group {
-        Row(Modifier.fillMaxWidth().pressable(pressedScale = 1f) { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Advanced", style = Augur.type.bodyStrong, color = c.text)
-                Text(
-                    "stickiness %.2f× · half-life %d d".format(t.stickiness, t.halfLifeDays),
-                    style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily), color = c.textSecondary,
-                )
-            }
-            Glyph(AugurGlyphs.chevD, 20.dp, modifier = Modifier.rotate(if (open) 180f else 0f))
-        }
-        AnimatedVisibility(open, enter = AugurTransitions.cardEnter(), exit = AugurTransitions.fadeExit()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Stepper("Stickiness", "A new app takes a slot only above this × the old one's p", "%.2f×".format(t.stickiness),
-                    onMinus = { onChange(t.copy(stickiness = ((t.stickiness - 0.05) * 100).roundToInt() / 100.0).coerceSticky()) },
-                    onPlus = { onChange(t.copy(stickiness = ((t.stickiness + 0.05) * 100).roundToInt() / 100.0).coerceSticky()) })
-                Stepper("Half-life", if (rebuilding) "Rebuilding counts…" else "How fast old opens fade (rebuilds the counts)", "${t.halfLifeDays} d",
-                    enabled = !rebuilding,
-                    onMinus = { onChange(t.copy(halfLifeDays = (t.halfLifeDays - 1).coerceIn(1, 60))) },
-                    onPlus = { onChange(t.copy(halfLifeDays = (t.halfLifeDays + 1).coerceIn(1, 60))) })
-            }
-        }
-    }
-}
-
-private fun Tuning.coerceSticky() = copy(stickiness = stickiness.coerceIn(1.0, 3.0))
+/** [v] moved by [by], in clean hundredths, between "always the best app" and "hardly ever changes". */
+private fun stepStickiness(v: Double, by: Double) = (((v + by) * 100).roundToInt() / 100.0).coerceIn(1.0, 3.0)
 
 @Composable
 internal fun Stepper(title: String, hint: String, value: String, enabled: Boolean = true, onMinus: () -> Unit, onPlus: () -> Unit) {

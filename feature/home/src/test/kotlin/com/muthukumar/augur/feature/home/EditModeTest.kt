@@ -155,7 +155,7 @@ class EditModeTest {
             slots = (1..4).map { RowEntry(Ranked(Cand("a$it"), 0.2, null, it), app("a$it"), null, null) },
             more = (5..8).map { RowEntry(Ranked(Cand("a$it"), 0.1, null, it), app("a$it"), null, null) },
             top8 = emptyList(), p = emptyMap(), widgets = emptyList(), ctx = snapshot.toCtx(), snapshot = snapshot,
-            contextId = 0, placeName = null, rungMask = 1, shown = emptyList(),
+            placeName = null,
         )
         val actions = object : RowActions {
             override suspend fun appIcon(app: AppEntry, px: Int) = null

@@ -1,15 +1,14 @@
 package com.muthukumar.augur.engine
 
 data class RowConfig(
-    /** A challenger replaces an app that keeps its slot only if its p is more than this multiple. */
-    val stickiness: Double = 1.15,
-    /** L1's best candidate takes slot 1 when its L1 probability is at least this. */
-    val followOnP: Double = 0.35,
+    /**
+     * A challenger takes a slot only if its p is more than this multiple of the app holding it. On
+     * five weeks of real use 1.5 kept every hit that 1.15 did and changed 40% fewer slots.
+     */
+    val stickiness: Double = 1.5,
     val slots: Int = 4,
     /** An app keeps its slot only while it stays in this many top ranks. */
     val stickyTop: Int = 8,
-    /** `Shown` rows are written down to this rank (MRR and L4 negatives need them). */
-    val logDepth: Int = 12,
 )
 
 /**
@@ -34,115 +33,58 @@ data class Filters(
 }
 
 /**
- * [slots]: what the row shows, null only when there aren't enough candidates. [more]: ranks 5–8 for the row's second
- * page (slots 5–8). [shown]: everything to log as `Shown`, with its 1-based rank among the eligible.
+ * [slots]: what the row shows, null only when there aren't enough candidates. [more]: the next ranks,
+ * for the row's second page.
  */
-data class Row(
-    val slots: List<Ranked?>,
-    val more: List<Ranked>,
-    val shown: List<Pair<Int, Ranked>>,
-    /** The key L3 put in slot 4 (its reward is decided by what happens next), or null. */
-    val explored: String? = null,
-) {
+data class Row(val slots: List<Ranked?>, val more: List<Ranked>) {
     val keys: List<String?> get() = slots.map { it?.cand?.key }
 }
 
 /**
- * Builds the prediction row ([RowConfig.slots], 4 by default; 0–6 from the home layout) from a blended ranking (spec: `RowRanker`). Run on screen-on
- * and on return home only, never while the row is visible.
- *
- * Every slot is filled. A confidence threshold used to leave slots below it empty, which with many
- * apps left one app in the row while the second page had the rest.
+ * Builds the row ([RowConfig.slots]; 0–6 from the home layout) from a ranking. Run on screen-on and
+ * on return home only, never while the row is being used. Every slot is filled.
  */
 class RowRanker(private val config: RowConfig = RowConfig()) {
 
     /**
-     * @param ranked the blended ranking, best first ([Engine.rank]).
+     * @param ranked the ranking, best first ([Ranker.rank]).
      * @param previous the keys the row showed last time, by slot (null = empty).
-     * @param followOn L1's best candidate and its L1 probability, if L1 is on and prev is set.
      * @param justUsed the package opened last in this screen session. If the row showed it, it stays:
-     *   the blend asks what comes *after* it, which says nothing about going back to it, and an app
+     *   the ranking asks what comes *after* it, which says nothing about going back to it, and an app
      *   vanishing from the row because you just used it reads as the row losing it.
-     * @param explore L3, when it is on: picks slot 4 from the candidates ranked 4–12 that slots 1–3
-     *   don't show ([Thompson.pick]). Slot 4 then isn't kept by stickiness.
      */
-    fun rank(
-        ranked: List<Ranked>,
-        filters: Filters,
-        previous: List<String?> = emptyList(),
-        followOn: Ranked? = null,
-        explore: ((List<Ranked>) -> Ranked?)? = null,
-        justUsed: String? = null,
-    ): Row {
-        // A row of 0 or 1 slots has no slot to spare for exploration.
-        val explorer = explore?.takeIf { config.slots >= 2 }
-        // 1. Filter.
+    fun rank(ranked: List<Ranked>, filters: Filters, previous: List<String?> = emptyList(), justUsed: String? = null): Row {
         val eligible = ranked.filterNot { filters.removes(it.cand) }
         val byKey = eligible.associateBy { it.cand.key }
         val topKeys = eligible.take(config.stickyTop).map { it.cand.key }.toSet()
         val slots = arrayOfNulls<Ranked>(config.slots)
         val placed = HashSet<String>()
 
-        // 2. Follow-on takes slot 1.
-        if (config.slots > 0 && followOn != null && followOn.p >= config.followOnP) {
-            byKey[followOn.cand.key]?.let { slots[0] = it; placed += it.cand.key }
-        }
-
-        // The app just left keeps its slot. If the follow-on took that one, the two trade places.
-        previous.forEachIndexed { i, key ->
-            if (key == null || key in placed || key.substringBefore('/') != justUsed) return@forEachIndexed
-            val r = byKey[key] ?: return@forEachIndexed
-            val free = { j: Int -> j in slots.indices && slots[j] == null }
-            val at = listOf(i, previous.indexOf(slots.getOrNull(0)?.cand?.key)).firstOrNull(free)
-                ?: slots.indices.firstOrNull(free) ?: return@forEachIndexed
-            slots[at] = r
-            placed += key
-        }
-
-        // 4. Stickiness: an app still in the top 8 is reserved for its old slot.
-        val chosen = if (explorer == null) config.slots else config.slots - 1 // slots ranked by blend
+        // The app just left keeps its slot; an app still among the top ranks may.
         val reserved = HashMap<Int, Ranked>()
         previous.forEachIndexed { i, key ->
-            // A slot the follow-on already took can't be held: its old app competes for the others.
-            if (i >= chosen || slots[i] != null || key == null || key in placed || key !in topKeys) return@forEachIndexed
-            reserved[i] = byKey.getValue(key)
+            if (i >= config.slots || key == null) return@forEachIndexed
+            val r = byKey[key] ?: return@forEachIndexed
+            if (justUsed != null && r.cand.pkg == justUsed) { slots[i] = r; placed += key } else if (key in topKeys) reserved[i] = r
         }
 
-        // 3 + 5. Fill each slot with the best candidate, unless the reserved app holds it.
-        for (i in 0 until chosen) {
+        // Every other slot goes to the best app left, unless the one holding it is about as good.
+        for (i in slots.indices) {
             if (slots[i] != null) continue
-            val reservedKeys = reserved.values.mapTo(HashSet()) { it.cand.key }
-            val challenger = eligible.firstOrNull { it.cand.key !in placed && it.cand.key !in reservedKeys }
+            val held = reserved.values.mapTo(HashSet()) { it.cand.key }
+            val challenger = eligible.firstOrNull { it.cand.key !in placed && it.cand.key !in held }
             val keeper = reserved.remove(i)
             val pick = when {
                 keeper == null -> challenger
                 challenger != null && challenger.p > config.stickiness * keeper.p -> challenger
                 else -> keeper
-            }
-            if (pick != null) { slots[i] = pick; placed += pick.cand.key }
+            } ?: continue
+            slots[i] = pick
+            placed += pick.cand.key
         }
 
-        // 5. Exploration: L3 fills slot 4 from ranks 4–12.
-        var explored: String? = null
-        if (explorer != null && slots[config.slots - 1] == null) {
-            val pool = eligible.withIndex().filter { (it.index + 1) in Thompson.pool(config.slots) && it.value.cand.key !in placed }.map { it.value }
-            explorer(pool)?.let { pick ->
-                slots[config.slots - 1] = pick.copy(reason = Reason.Explore(pick.reason))
-                placed += pick.cand.key
-                explored = pick.cand.key
-            }
-        }
-
-        // Ranks 5–8, behind a horizontal swipe: the best four the row doesn't show.
-        val more = eligible.filter { it.cand.key !in placed }.take(config.slots)
-            .mapIndexed { i, r -> r.copy(slot = config.slots + i + 1) }
-
-        // 6. Log every slot and every candidate down to rank 12.
-        val slotOf = slots.withIndex().filter { it.value != null }.associate { it.value!!.cand.key to it.index + 1 } +
-            more.associate { it.cand.key to it.slot }
-        val rankOf = eligible.withIndex().associate { it.value.cand.key to it.index + 1 }
-        val shown = (eligible.take(config.logDepth) + slots.filterNotNull() + more).distinctBy { it.cand.key }
-            .map { rankOf.getValue(it.cand.key) to it.copy(slot = slotOf[it.cand.key] ?: 0) }
-        return Row(slots.map { r -> r?.let { it.copy(slot = slotOf.getValue(it.cand.key)) } }, more, shown, explored)
+        // The second page: the best the row doesn't show.
+        val more = eligible.filter { it.cand.key !in placed }.take(config.slots).mapIndexed { i, r -> r.copy(slot = config.slots + i + 1) }
+        return Row(slots.mapIndexed { i, r -> r?.copy(slot = i + 1) }, more)
     }
 }

@@ -11,14 +11,16 @@ data class MLaunch(
     val homeOriginated: Boolean,
 )
 
-/** A `ScreenOn` row. [arm] is the experiment arm it was stamped with ("A", "B" or null). */
-data class MSession(val id: Long, val ts: Long, val unlockTs: Long?, val homeShownTs: Long?, val arm: String? = null)
+/** A `ScreenOn` row. [arm] is the experiment arm it was stamped with ("A", "B" or null); [rowSize] the slots on the row's first page. */
+data class MSession(val id: Long, val ts: Long, val unlockTs: Long?, val homeShownTs: Long?, val arm: String? = null, val rowSize: Int = ROW_SIZE) {
+    companion object {
+        /** The row's size before sessions were stamped with it. */
+        const val ROW_SIZE = 4
+    }
+}
 
 /** An `ACTIVITY_RESUMED` usage event: the moment an app actually came to the front. */
 data class MResume(val sessionId: Long, val ts: Long, val pkg: String)
-
-/** One `Shown` ROW entry that sat in a visible slot (1–4), in insertion (id) order. */
-data class MShown(val id: Long, val screenOnId: Long, val slot: Int, val key: String)
 
 /** A correction (`Feedback` NOT_NOW or NEVER_HERE). */
 data class MCorrection(val ts: Long)
@@ -27,53 +29,49 @@ class MetricsData(
     launches: List<MLaunch>,
     sessions: List<MSession>,
     resumes: List<MResume>,
-    shown: List<MShown> = emptyList(),
     val corrections: List<MCorrection> = emptyList(),
 ) {
     val launches = launches.sortedWith(compareBy<MLaunch> { it.ts }.thenBy { it.id })
     val sessions = sessions.sortedWith(compareBy<MSession> { it.ts }.thenBy { it.id })
     val resumesBySession: Map<Long, List<MResume>> = resumes.sortedBy { it.ts }.groupBy { it.sessionId }
-    val shown = shown.sortedBy { it.id }
 }
 
 /**
  * The spec's live metrics over a time window (computed from the raw tables):
- * - [top4]: home-originated launches from the prediction row (any rank, including 5–8 behind the
- *   swipe), over all home-originated launches except returns through the ongoing pill (step 5:
- *   those aren't guesses; they are counted on their own as [ongoingLaunches]);
+ * - [onRow]: of the apps you looked for (in the row, its second page, search or the A–Z list), how
+ *   many were on the row's first page. The dock is left out: the row never offers a docked app;
  * - unlock-to-app ([unlockMedianMs], [unlockP75Ms]): `KEYGUARD_HIDDEN` → the target's
  *   `ACTIVITY_RESUMED` in the same session, for sessions whose first launch after unlock was
  *   home-originated;
  * - [searchShare]: home-originated launches from search or the A–Z list, over all of them;
- * - [churn]: changed visible slots per screen-on with a displayed row;
  * - [correctionRate]: corrections per screen-on where home was shown.
  * A ratio is null when its denominator is 0.
  */
 data class LiveStats(
     val homeLaunches: Int,
+    /** From the row's first page, and from its second. */
     val rowLaunches: Int,
+    val moreLaunches: Int,
     val searchLaunches: Int,
     val unlockN: Int,
     val unlockMedianMs: Long?,
     val unlockP75Ms: Long?,
-    val rowSessions: Int,
-    val changedSlots: Int,
     val homeSessions: Int,
     val corrections: Int,
     /** Step 5: returns to a task in progress through the ongoing pill, and launches from the clipboard chip. */
     val ongoingLaunches: Int = 0,
     val clipLaunches: Int = 0,
 ) {
-    val top4: Double? get() = ratio(rowLaunches, homeLaunches)
+    /** Launches you looked for on home. */
+    val wanted: Int get() = rowLaunches + moreLaunches + searchLaunches
+    val onRow: Double? get() = ratio(rowLaunches, wanted)
     val searchShare: Double? get() = ratio(searchLaunches, homeLaunches)
-    val churn: Double? get() = ratio(changedSlots, rowSessions)
     val correctionRate: Double? get() = ratio(corrections, homeSessions)
 
     private fun ratio(a: Int, b: Int) = if (b == 0) null else a.toDouble() / b
 }
 
 object LiveMetrics {
-    const val SLOTS = 4
     private val SEARCH_SOURCES = setOf("SEARCH", "APP_LIST")
 
     /**
@@ -88,7 +86,8 @@ object LiveMetrics {
 
         val fromHome = d.launches.filter { it.homeOriginated && it.screenOnId in ids }
         val home = fromHome.filter { it.source != "ONGOING" }
-        val row = home.count { it.source == "PREDICTION_ROW" }
+        val rowSize = inWindow.associate { it.id to it.rowSize }
+        val (row, more) = home.filter { it.source == "PREDICTION_ROW" }.partition { (it.slot ?: 1) <= rowSize.getValue(it.screenOnId) }
         val search = home.count { it.source in SEARCH_SOURCES }
 
         // Unlock-to-app: the session's first launch after unlock, if home started it.
@@ -103,57 +102,20 @@ object LiveMetrics {
         }
         times.sort()
 
-        // Churn: each displayed row against the one displayed before it (in any earlier session).
-        val displays = displays(d.shown)
-        var changed = 0
-        val rowSessions = HashSet<Long>()
-        var prev: Array<String?>? = null
-        for ((sid, slots) in displays) {
-            if (sid in ids) {
-                rowSessions += sid
-                if (prev != null) changed += (0 until SLOTS).count { prev!![it] != slots[it] }
-            }
-            prev = slots
-        }
-
         val corrections = d.corrections.count { it.ts in start until end }
         return LiveStats(
             homeLaunches = home.size,
-            rowLaunches = row,
+            rowLaunches = row.size,
+            moreLaunches = more.size,
             searchLaunches = search,
             unlockN = times.size,
             unlockMedianMs = percentile(times, 0.5),
             unlockP75Ms = percentile(times, 0.75),
-            rowSessions = rowSessions.size,
-            changedSlots = changed,
             homeSessions = inWindow.count { it.homeShownTs != null },
             corrections = corrections,
             ongoingLaunches = fromHome.count { it.source == "ONGOING" },
             clipLaunches = fromHome.count { it.source == "CLIP" },
         )
-    }
-
-    /**
-     * The displayed rows in order, as (screen session, slots 1–4). One display is one batch of
-     * `Shown` rows; a new one starts when the session changes or a slot repeats.
-     */
-    fun displays(shown: List<MShown>): List<Pair<Long, Array<String?>>> {
-        val out = ArrayList<Pair<Long, Array<String?>>>()
-        var sid = Long.MIN_VALUE
-        var cur: Array<String?>? = null
-        val seen = HashSet<Int>()
-        for (s in shown) {
-            if (s.slot !in 1..SLOTS) continue
-            if (cur == null || s.screenOnId != sid || s.slot in seen) {
-                cur = arrayOfNulls(SLOTS)
-                sid = s.screenOnId
-                seen.clear()
-                out += sid to cur
-            }
-            cur[s.slot - 1] = s.key
-            seen += s.slot
-        }
-        return out
     }
 
     /** Nearest-rank percentile of sorted values; null when empty. */

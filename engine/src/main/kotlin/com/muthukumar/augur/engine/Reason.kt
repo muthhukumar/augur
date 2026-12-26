@@ -2,25 +2,31 @@ package com.muthukumar.augur.engine
 
 import kotlin.math.roundToInt
 
-/** Why a candidate was suggested: one rung's evidence, rendered to one line by [render]. */
+/** Why a candidate was suggested: one signal's evidence, rendered to one line by [render]. */
 sealed interface Reason {
-    /** L0: opened [agoMs] ago. */
+    /** Opened [agoMs] ago. */
     data class Recent(val agoMs: Long) : Reason
 
-    /** L0: [recentOpens] = the decayed count (recent opens, older ones weighted down). */
+    /** [recentOpens] = the decayed count (recent opens, older ones weighted down). */
     data class Frequent(val recentOpens: Double) : Reason
 
-    /** L1: opened after [prev] (a package, or `__UNLOCK__`) [times] of the [total] times something followed it. */
+    /** Opened [times] in the last few hours. */
+    data class Lately(val times: Int) : Reason
+
+    /** First opened [agoMs] ago. */
+    data class New(val agoMs: Long) : Reason
+
+    /** [hits] of its [opens] opens from home came within an hour of [hour] (0–23), on weekends or on weekdays. */
+    data class AtTime(val weekend: Boolean, val hour: Int, val hits: Int, val opens: Int) : Reason
+
+    /** [hits] of its [opens] opens from home were at this place. */
+    data class AtPlace(val placeId: Long, val hits: Int, val opens: Int) : Reason
+
+    /** Opened [times] of its [total] times after [prev] (a package, or [Features.UNLOCK]). */
     data class After(val prev: String, val times: Double, val total: Double) : Reason
 
-    /** L2: the context feature with the largest likelihood ratio; [hits] of the app's [opens] opens had it. */
+    /** Quick actions and widgets: the context feature that stands out most; [hits] of its [opens] uses had it. */
     data class Feature(val family: Family, val value: String, val hits: Double, val opens: Double) : Reason
-
-    /** NB: a new message from someone you often open this app for. */
-    data object Notified : Reason
-
-    /** L3 put this candidate in slot 4 to test it; [base] is its own reason, if it has one. */
-    data class Explore(val base: Reason?) : Reason
 }
 
 private val DAYS = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays")
@@ -39,13 +45,15 @@ fun Reason.render(label: (String) -> String, placeName: (Long) -> String?, widge
             tile -> "One of your most-used actions lately"
             else -> "One of your most-opened apps lately"
         }
+        is Reason.Lately -> "Opened $times times in the last few hours"
+        is Reason.New -> "New: first opened ${ago(agoMs)}"
+        is Reason.AtTime -> "${if (weekend) "Weekends" else "Weekdays"} around %02d:00 · $hits of your $opens opens".format(hour)
+        is Reason.AtPlace -> "${placeName(placeId)?.let { "At $it" } ?: "At this place"} · $hits of your $opens opens"
         is Reason.After -> when {
             prev == Features.UNLOCK -> if (tile) "Often used right after unlocking" else "Often opened right after unlocking"
             else -> "Often ${if (tile) "used" else "opened"} after ${label(prev)}"
         }
         is Reason.Feature -> "${phrase(label, placeName)} · ${hits.roundToInt()} of your ${opens.roundToInt()} ${if (used) "uses" else "opens"}"
-        Reason.Notified -> "New message from someone you often reply to"
-        is Reason.Explore -> base?.let { "${it.render(label, placeName, widget, tile)} · trying it in slot 4" } ?: "Augur is trying this app in slot 4"
     }
 }
 
@@ -63,7 +71,6 @@ private fun Reason.Feature.phrase(label: (String) -> String, placeName: (Long) -
     Family.HEADPHONES -> "With headphones in"
     Family.CHARGING -> "While charging"
     Family.PREV -> if (value == Features.UNLOCK) "Right after unlocking" else "After ${label(value)}"
-    Family.CLIP -> "After copying ${ClipKind.of(value)?.noun ?: "something"}"
 }
 
 private fun ago(ms: Long): String {
@@ -71,6 +78,7 @@ private fun ago(ms: Long): String {
     return when {
         min < 1 -> "just now"
         min < 60 -> "$min min ago"
-        else -> "${min / 60} h ago"
+        min < 48 * 60 -> "${min / 60} h ago"
+        else -> "${min / (24 * 60)} days ago"
     }
 }

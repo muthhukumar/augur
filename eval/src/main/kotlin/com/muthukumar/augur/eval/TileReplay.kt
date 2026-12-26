@@ -1,6 +1,5 @@
 package com.muthukumar.augur.eval
 
-import com.muthukumar.augur.engine.Counts
 import com.muthukumar.augur.engine.Ctx
 import com.muthukumar.augur.engine.HourOfWeek
 import com.muthukumar.augur.engine.TileModel
@@ -17,8 +16,8 @@ data class RTile(val id: Long, val ts: Long, val tile: String, val screenOnId: L
  * - `prev` is the previous app launched in the screen session (any source), as for the app row.
  * - A launch and a tile use with the same ts: the launch goes first.
  */
-class TileStream(private val zone: ZoneId, halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
-    val model = TileModel(halfLifeMs)
+class TileStream(private val zone: ZoneId) {
+    val model = TileModel()
     private val prev = HashMap<Long, String>()
 
     /** [contexts] must cover the sessions in [launches] and [tiles]. [before] sees each home action before it is applied. */
@@ -71,10 +70,10 @@ data class TileReport(val uses: Int, val hits: Int, val actions: Int) {
  * [ReplayHarness] replays app launches: each set of quick actions reads only earlier events, then
  * the event is applied. Leakage-free by construction.
  */
-class TileReplay(private val zone: ZoneId, private val halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
+class TileReplay(private val zone: ZoneId) {
 
     fun run(data: ReplayData, tiles: List<RTile>, catalog: List<String>, window: Window, max: Int = TileModel.QUICK_MAX): TileReport {
-        val stream = TileStream(zone, halfLifeMs)
+        val stream = TileStream(zone)
         var uses = 0; var hits = 0; var actions = 0
         stream.feed(data.launches, tiles, data.contexts) { ctx, ts, tile ->
             if (ts !in window) return@feed

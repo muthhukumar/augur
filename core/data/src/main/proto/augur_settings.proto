@@ -6,6 +6,10 @@ option java_multiple_files = true;
 // Jetpack DataStore (Proto). M1: ingestion and motion state. M2: onboarding, focus hours, home
 // card dismissals. Flags, thresholds and experiment state join it in later milestones.
 message AugurSettings {
+  // The flag ladder the learned ranker replaced: rungs, when replay last decided them, their manual
+  // overrides, and the thresholds that went with them.
+  reserved 11, 12, 17, 18;
+  reserved "rungs", "last_replay_ts", "override_log", "thresholds";
   // Query cursor for UsageStatsManager.queryEvents. Advanced only after the insert commits.
   int64 last_ingested_ts = 1;
   // Latest Activity Recognition transition (never polled). Name of a Motion enum value.
@@ -21,7 +25,7 @@ message AugurSettings {
   repeated FocusDay focus_days = 6;
   // The newest GAP marker the user swiped away; older gaps never show a card again.
   int64 dismissed_gap_ts = 7;
-  // Highest Launch.id of a home-originated launch whose counts ingestion has applied.
+  // Highest Launch.id of a home-originated launch ingestion has matched with its app's own resume.
   int64 last_counted_home_launch_id = 8;
   // Onboarding step 4 (notification access) was answered, granted or skipped.
   bool notification_step_done = 9;
@@ -29,12 +33,7 @@ message AugurSettings {
   // the home role brings HomeActivity to the front mid-onboarding.
   int32 onboarding_step = 10;
 
-  // M3. FlagController's latest decision, one entry per decided rung (L0–L4 and NB),
-  // written by the replay job. Empty until the first replay: then only L0 is on.
-  repeated RungState rungs = 11;
-  // When that replay ran (ReplayResult.runTs).
-  int64 last_replay_ts = 12;
-  // 1 = the one-time repair ran: NonLaunchPackage filled from the existing log, counts rebuilt.
+  // 1 = the one-time repair ran: NonLaunchPackage filled from the existing log.
   int32 launch_repair_version = 13;
 
   // M4. When onboarding finished; the first-run card shows for a week after it.
@@ -44,10 +43,6 @@ message AugurSettings {
   // Places the naming card has asked about (answered or skipped). Asked once per place.
   repeated int64 place_prompted = 16;
 
-  // M5. Every manual rung override, in order (spec: "the override is logged").
-  repeated OverrideEntry override_log = 17;
-  // Settings → Intelligence → Advanced. 0 = the default (stickiness 1.15, half-life 7 d).
-  Thresholds thresholds = 18;
   // Per-install salt for hashing notification senders (base64, made on first use).
   string sender_salt = 19;
   // Mode proposals answered "Not now": asked again after until_ts.
@@ -87,6 +82,17 @@ message AugurSettings {
   // Widget grid rows count up from the bottom (row 0 sits on the zone below the grid). Set once the
   // saved slots, which counted down from the top, were converted.
   bool widget_rows_up = 34;
+
+  // The learned ranker's weekly check.
+  RankerState ranker = 35;
+  // Settings → Intelligence: how much better an app must be to take another's slot. 0 = the default.
+  double row_stickiness = 36;
+}
+
+message RankerState {
+  bool habit_only = 1;   // habit did better than what Augur learned, so habit ranks the row
+  string reason = 2;     // that week's numbers in words
+  int64 checked_ts = 3;  // ReplayResult.runTs of the check
 }
 
 message WallpaperSettings {
@@ -136,36 +142,9 @@ message Experiment {
   string zone = 4;       // the time zone the weeks were laid out in
 }
 
-message OverrideEntry {
-  string rung = 1;
-  int32 override = 2;  // 0 auto, 1 on, 2 off
-  int64 ts = 3;
-}
-
-message Thresholds {
-  double tau = 1;  // unused since 2026-12-07: every row slot is filled
-  double stickiness = 2;
-  int32 half_life_days = 3;
-}
-
 message ModeSnooze {
   string signature = 1;
   int64 until_ts = 2;
-}
-
-message RungState {
-  string rung = 1;        // "L0", "L1", ...
-  bool on = 2;
-  string reason = 3;      // why, shown in Settings → Intelligence
-  double weight = 4;      // live blend weight
-  // Manual override from Settings: 0 = automatic, 1 = forced on, 2 = forced off. Logged on change.
-  int32 override = 5;
-  int64 override_ts = 6;
-  // M5. What the +2-point rule says (an override can differ), and the numbers it compared.
-  bool auto_on = 7;
-  double top4_without = 8;  // -1 when replay didn't compare (fewer than 300 launches)
-  double top4_with = 9;
-  int32 n = 10;             // held-out home launches
 }
 
 message FocusDay {

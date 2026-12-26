@@ -21,14 +21,15 @@ permissions.
 
 ## What's inside
 
-- **Home screen** — a context widget stack, a four-slot prediction row, a pinned dock and search.
+- **Home screen** — a widget grid, a predicted row of up to six apps, a pinned dock and search.
   No app grid; the full A–Z list sits behind search.
 - **On-device context** — event logging and context sampling into an encrypted Room database.
-- **Prediction ladders L0–L4** — each behind a flag controlled by the built-in replay harness, so
-  only models that prove themselves are turned on.
-- **Beyond the basics** — follow-on suggestions, deep-action shortcut predictions, detected routines
-  ("modes"), arrival/departure refresh, focus guardrails, cold-start seeding, a weekly scorecard and
-  an opt-in notification boost.
+- **One learned ranker** — a small model over eleven signals (how often and how recently you use an
+  app, the time, the place, the app you were just in, …). It ships with sensible weights and refits
+  them to your own launches every week, on the phone. Each week it is checked against plain habit
+  on days it hasn't seen; if habit does better, habit ranks the row.
+- **Beyond the basics** — deep-action shortcut predictions, detected routines ("modes"), focus
+  guardrails, cold-start seeding and a weekly scorecard.
 - **Explainable** — "Why this?", one-tap corrections, swipe for ranks 5–8, widget pinning.
 - **Measurement** — replay harness, metrics logging, ABAB experiment mode and data export.
 
@@ -88,13 +89,15 @@ it cannot act as a launcher.
 1. Set Augur as the default home app.
 2. Grant the permissions onboarding asks for. These are what make predictions possible — usage
    access is the important one.
-3. Use the phone normally for a few days. The early rungs are deliberately conservative.
-4. Open **Settings → Experiments** to see the replay harness and turn higher rungs on individually.
+3. Use the phone normally. The row works from the first day and learns your habits weekly.
+4. Open **Settings → Intelligence** to see what ranks the row and how well it did last week.
 
 ## Configuration
 
-There are no keys or server settings. All tuning is in the app's own settings and in the feature
-flags that gate each prediction rung.
+There are no keys or server settings. All tuning is in the app's own settings.
+
+To see how a change to the ranking would have done on your own history, export the database
+(**Settings → Data**) and run `make replay DB=augur.db`.
 
 App name and icon live in `app/src/main/res/values/strings.xml` and `app/src/main/res/mipmap-*`.
 Change them if you distribute your build, so people do not confuse it with mine.

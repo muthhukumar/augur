@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 object UsageEventType {
     const val ACTIVITY_RESUMED = 1
     const val ACTIVITY_PAUSED = 2
+    /** An app shortcut was used, inside its app or from a launcher. `cls` holds the shortcut's id. */
+    const val SHORTCUT_INVOCATION = 8
     const val SCREEN_INTERACTIVE = 15
     const val SCREEN_NON_INTERACTIVE = 16
     const val KEYGUARD_HIDDEN = 18
@@ -28,7 +30,7 @@ object UsageEventType {
     const val NOTIFICATION_CLICK = 1001
     const val FIRST_MARKER = 1000
 
-    val KEPT = setOf(ACTIVITY_RESUMED, ACTIVITY_PAUSED, SCREEN_INTERACTIVE, SCREEN_NON_INTERACTIVE, KEYGUARD_HIDDEN)
+    val KEPT = setOf(ACTIVITY_RESUMED, ACTIVITY_PAUSED, SHORTCUT_INVOCATION, SCREEN_INTERACTIVE, SCREEN_NON_INTERACTIVE, KEYGUARD_HIDDEN)
 }
 
 /**
@@ -108,8 +110,25 @@ data class ContextSnapshot(
     val ringer: Int,
     val prevPkg: String?,
     val modeId: Long?,
+    /** The connected Bluetooth audio device (car, earbuds, watch) as a salted hash, or null (DB v12). */
+    @ColumnInfo(defaultValue = "NULL") val bluetooth: String? = null,
+    /** The end of the calendar event going on, and the start of the next within 12 hours; never a title (DB v12). */
+    @ColumnInfo(defaultValue = "NULL") val busyUntilTs: Long? = null,
+    @ColumnInfo(defaultValue = "NULL") val nextEventTs: Long? = null,
 )
 
+enum class PackageChange { ADDED, UPDATED, REMOVED }
+
+/** An app was installed, updated or removed while Augur was running: a new app is wanted before it has any history. */
+@Entity(indices = [Index("ts")])
+data class PackageEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val pkg: String,
+    val change: PackageChange,
+)
+
+/** What each surface showed, by screen session. Not written since DB v12: the ranker learns from what you opened. Older rows are kept. */
 @Entity(indices = [Index("screenOnId")])
 data class Shown(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -177,9 +196,8 @@ data class NonLaunchPackage(
 
 /**
  * One use of a built-in action ("tile", launcher step 4): flashlight, lock, DND and the rest. Kept
- * out of [Launch] on purpose: `Launch` feeds L1's prev, replay, the hit-rate metrics, the boost and
- * L4's negatives, and a tile in any of those would move the app numbers mid-experiment. Its
- * candidate key is `tile/<tile>`; `TileRanker` learns from these rows plus home app launches.
+ * out of [Launch] on purpose: the ranker, replay and the hit rate read `Launch`, and an action isn't
+ * an app. Its candidate key is `tile/<tile>`; `TileRanker` learns from these rows plus home app launches.
  */
 @Entity(indices = [Index("ts")])
 data class TileUse(
@@ -204,37 +222,17 @@ data class ClipSeen(
     val kind: String,
 )
 
-// ------------------------------------------------------------------ derived (rebuildable from raw)
+// ------------------------------------------------------------------ before the log
 
 /**
- * L0's decayed count per candidate key. A [seeded] row is the onboarding cold-start seed (30 days
- * of usage stats); it sits beside the real row, is never touched by launches or rebuilds, and
- * replay never reads it.
+ * How much an app was used before Augur's log began (onboarding reads 30 days of usage stats). It
+ * ranks the app until the app has a launch of its own; replay never reads it.
  */
-@Entity(primaryKeys = ["pkg", "seeded"])
-data class AppCount(
+@Entity(primaryKeys = ["pkg"])
+data class UsageSeed(
     val pkg: String,
-    val decayedCount: Double,
+    val count: Double,
     val lastTs: Long,
-    @androidx.room.ColumnInfo(defaultValue = "0") val seeded: Boolean = false,
-)
-
-@Entity(primaryKeys = ["prevPkg", "nextPkg"])
-data class TransitionCount(
-    /** A package, or [UNLOCK] at the start of a screen session. */
-    val prevPkg: String,
-    val nextPkg: String,
-    val count: Double,
-) {
-    companion object { const val UNLOCK = "__UNLOCK__" }
-}
-
-/** Fractional counts are allowed (L2 neighbour hours add 0.5; widget feedback weights later). */
-@Entity(primaryKeys = ["featureKey", "pkg"], indices = [Index("pkg")])
-data class FeatureCount(
-    val featureKey: String,
-    val pkg: String,
-    val count: Double,
 )
 
 // ------------------------------------------------------------------ configuration
@@ -294,9 +292,8 @@ data class PeekWidget(
 // ------------------------------------------------------------------ evaluation (M3)
 
 /**
- * One configuration's result from one replay run. [rung] is the configuration's label ("L0+L1",
- * "RECENT", "TUNED L0+L1 (1.00/0.75)"). [scope] is `HOME` (the spec's home-originated launches,
- * which decide the flags) or `ALL` (every launch, informational).
+ * One ranking's result from one weekly check. [rung] is `eval.ReplayRun.LEARNED`, `HABIT` or `SHIPPED`.
+ * [top4] is the share of launches on the row's first page; [rest] the same without the most-opened app.
  */
 @Entity(indices = [Index("runTs")])
 data class ReplayResult(
@@ -310,37 +307,13 @@ data class ReplayResult(
     val nEvents: Int,
     val windowStart: Long,
     val windowEnd: Long,
+    @ColumnInfo(defaultValue = "NULL") val rest: Double? = null,
 )
 
-// ------------------------------------------------------------------ M5: L3, L4, modes
+// ------------------------------------------------------------------ the learned ranker, modes
 
 /**
- * One L3 trial: the candidate L3 put in slot 4 of a displayed row, its context bucket, and
- * whether it was launched from slot 4 within 30 s ([reward]). Raw and append-only (not in the
- * spec's table list, like [PlaceObservation]): `BanditArm` is rebuilt from it.
- */
-@Entity(indices = [Index("ts")])
-data class BanditTrial(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val ts: Long,
-    /** Candidate key (`pkg`, or `pkg/shortcutId`). */
-    val pkg: String,
-    val contextBucket: String,
-    val reward: Boolean,
-)
-
-/** L3's Beta parameters, derived from [BanditTrial]: prior Beta(1, 1) plus hits and misses. */
-@Entity(primaryKeys = ["pkg", "contextBucket"])
-data class BanditArm(
-    val pkg: String,
-    val contextBucket: String,
-    val alpha: Double,
-    val beta: Double,
-)
-
-/**
- * One trained L4 model (spec: `LinearModel`). [weights] is `engine.LinearModel.encode()`.
- * [replayTop4] is the latest replay's home top-4 with L4 on (null until a replay has scored it).
+ * One trained ranker. [weights] is `engine.RankerModel.encode()`. [replayTop4] is how that week's check scored it.
  */
 @Entity(tableName = "LinearModel")
 data class LinearModelRow(
@@ -348,7 +321,7 @@ data class LinearModelRow(
     val weights: ByteArray,
     val trainedTs: Long,
     val replayTop4: Double?,
-    /** Training examples it learned from (positives + negatives, the 8 weeks before [trainedTs]). */
+    /** Launches it learned from (the 8 weeks before [trainedTs]). */
     val examples: Int,
 )
 

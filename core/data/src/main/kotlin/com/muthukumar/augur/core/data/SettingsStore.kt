@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.Serializer
 import com.google.protobuf.InvalidProtocolBufferException
 import com.muthukumar.augur.core.data.settings.AugurSettings
+import com.muthukumar.augur.engine.RowConfig
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -22,3 +23,6 @@ object AugurSettingsSerializer : Serializer<AugurSettings> {
 }
 
 typealias SettingsStore = DataStore<AugurSettings>
+
+/** How much better an app must be to take another's slot in the row (`RowConfig.stickiness`). */
+fun AugurSettings.stickiness(): Double = rowStickiness.takeIf { it > 0 } ?: RowConfig().stickiness

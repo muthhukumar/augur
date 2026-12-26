@@ -1129,16 +1129,7 @@ private fun ContextSheet(vm: HomeViewModel, onDismiss: () -> Unit, onLogger: () 
         KeyValue(AugurGlyphs.clock, "Hour block", i?.hourBlock ?: "…", i?.hourDetail.orEmpty())
         KeyValue(AugurGlyphs.walk, "Motion", i?.motion ?: "…", i?.motionDetail.orEmpty())
         KeyValue(AugurGlyphs.building, "Mode", i?.mode ?: "…", i?.modeDetail.orEmpty())
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Glyph(AugurGlyphs.bars)
-            Text("Rungs on", style = Augur.type.footnote, color = c.textSecondary, modifier = Modifier.width(84.dp))
-            Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("L0", "L1", "L2", "L3", "L4").forEach { RungChip(it, on = i != null && it in i.rungsOn) }
-                }
-                Text(if (i == null || i.rungsOn.size <= 1) "Context rungs switch on once replay shows they help." else "Switched on by the weekly replay.", style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
+        KeyValue(AugurGlyphs.bars, "Ranked by", i?.rankedBy ?: "…", i?.rankedDetail.orEmpty())
         Box(Modifier.padding(top = 12.dp, bottom = 4.dp).fillMaxWidth().height(1.dp).background(c.line))
         SheetRow(AugurGlyphs.gear, "Settings", "Intelligence, experiment, places and modes", onClick = onSettings) {
             Glyph(AugurGlyphs.chevR, 18.dp)
@@ -1169,22 +1160,6 @@ private fun KeyValue(icon: androidx.compose.ui.graphics.vector.ImageVector, key:
             if (detail.isNotEmpty()) Text(detail, style = Augur.type.caption.copy(fontWeight = FontWeight(400)), color = c.textTertiary)
         }
     }
-}
-
-@Composable
-private fun RungChip(name: String, on: Boolean) {
-    val c = Augur.colors
-    val shape = RoundedCornerShape(AugurRadius.radiusXs)
-    Text(
-        name,
-        style = Augur.type.caption.copy(fontFamily = Augur.type.mono.fontFamily),
-        color = if (on) c.onAccent else c.textTertiary,
-        modifier = Modifier
-            .clip(shape)
-            .background(if (on) c.accent else Color.Transparent, shape)
-            .border(1.dp, if (on) c.accent else c.line, shape)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    )
 }
 
 /**

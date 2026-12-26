@@ -12,7 +12,7 @@ class MetricsTest {
     private val zone = ZoneId.of("Asia/Kolkata")
 
     @Test
-    fun `top-4, search share, unlock-to-app and corrections from raw rows`() {
+    fun `on-row rate, search share, unlock-to-app and corrections from raw rows`() {
         val sessions = listOf(
             MSession(1, 1_000, unlockTs = 1_100, homeShownTs = 1_100),
             MSession(2, 5_000, unlockTs = 5_100, homeShownTs = 5_100),
@@ -21,7 +21,7 @@ class MetricsTest {
         )
         val launches = listOf(
             MLaunch(1, 2_000, "maps", "PREDICTION_ROW", 2, 1, true),   // unlock→app 950
-            MLaunch(2, 2_500, "chat", "PREDICTION_ROW", 6, 1, true),   // rank 5–8: still counts (spec: every row launch)
+            MLaunch(2, 2_500, "chat", "PREDICTION_ROW", 6, 1, true),   // the second page: looked for, not on the row
             MLaunch(3, 6_000, "files", "SEARCH", null, 2, true),       // unlock→app 930
             MLaunch(4, 9_500, "mail", "OTHER", null, 3, false),        // first launch not from home: no time
             MLaunch(5, 9_800, "news", "APP_LIST", null, 3, true),
@@ -34,7 +34,9 @@ class MetricsTest {
         )
         val m = LiveMetrics.compute(MetricsData(launches, sessions, resumes, corrections = listOf(MCorrection(3_000), MCorrection(99_000))), 0, 20_000)
         assertEquals(5, m.homeLaunches)
-        assertEquals(0.4, m.top4!!, 1e-9)
+        // One of the four you looked for was on the first page; the docked camera isn't a guess.
+        assertEquals(1, m.moreLaunches)
+        assertEquals(0.25, m.onRow!!, 1e-9)
         assertEquals(0.4, m.searchShare!!, 1e-9)
         assertEquals(3, m.unlockN)
         assertEquals(930L, m.unlockMedianMs)
@@ -44,32 +46,9 @@ class MetricsTest {
     }
 
     @Test
-    fun `churn counts changed visible slots against the previous display`() {
-        val sessions = (1L..3).map { MSession(it, it * 1_000, null, it * 1_000) }
-        val shown = listOf(
-            // session 1: a, b, c, d
-            MShown(1, 1, 1, "a"), MShown(2, 1, 2, "b"), MShown(3, 1, 3, "c"), MShown(4, 1, 4, "d"),
-            MShown(5, 1, 0, "z"), // a logged rank that wasn't in a slot
-            // session 2: a, b, x, d (1 change), then refined within the session to a, y, x, d (1 more)
-            MShown(6, 2, 1, "a"), MShown(7, 2, 2, "b"), MShown(8, 2, 3, "x"), MShown(9, 2, 4, "d"),
-            MShown(10, 2, 1, "a"), MShown(11, 2, 2, "y"), MShown(12, 2, 3, "x"), MShown(13, 2, 4, "d"),
-            // session 3: a, y (slots 3–4 empty: 2 changes)
-            MShown(14, 3, 1, "a"), MShown(15, 3, 2, "y"),
-        )
-        assertEquals(4, LiveMetrics.displays(shown).size)
-        val all = LiveMetrics.compute(MetricsData(emptyList(), sessions, emptyList(), shown), 0, 10_000)
-        assertEquals(3, all.rowSessions)
-        assertEquals(4, all.changedSlots)
-        // Only session 3 in the window: still compared with session 2's last row.
-        val last = LiveMetrics.compute(MetricsData(emptyList(), sessions, emptyList(), shown), 3_000, 10_000)
-        assertEquals(1, last.rowSessions)
-        assertEquals(2.0, last.churn!!, 1e-9)
-    }
-
-    @Test
     fun `empty window gives null ratios`() {
         val m = LiveMetrics.compute(MetricsData(emptyList(), emptyList(), emptyList()), 0, 1)
-        assertNull(m.top4); assertNull(m.unlockMedianMs); assertNull(m.churn)
+        assertNull(m.onRow); assertNull(m.unlockMedianMs)
     }
 
     // ------------------------------------------------------------------ ABAB

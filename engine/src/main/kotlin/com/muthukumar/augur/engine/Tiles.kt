@@ -12,8 +12,8 @@ package com.muthukumar.augur.engine
  * Its counts are its own: tile uses never enter the app count tables, L1's prev, replay or the
  * hit-rate metrics, so the app row ranks exactly as before.
  */
-class TileModel(halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
-    val engine = Engine(Counts(halfLifeMs))
+class TileModel {
+    val engine = Engine(Counts())
 
     /** A home app launch. [ctx]'s prevPkg is the previous app launched in this screen session. */
     fun onApp(ctx: Ctx) = engine.onLaunch(ctx, APP_CAND)
@@ -63,7 +63,6 @@ class TileModel(halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS) {
             val first = if (ctx.headphones) listOf("now_playing") else emptyList()
             return (first + byTime + listOf("flashlight", "timer", "dnd", "alarm")).distinct()
         }
-        /** L0–L2; L3, L4 and the boost are app-row policies. */
         val RUNGS = setOf(Rung.L0, Rung.L1, Rung.L2)
 
         /**

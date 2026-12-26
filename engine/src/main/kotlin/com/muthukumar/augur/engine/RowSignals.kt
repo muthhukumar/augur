@@ -11,31 +11,9 @@ enum class ClipKind(val noun: String) {
     ADDRESS("an address"), PHONE("a phone number"), URL("a link"), EMAIL("an email address");
 
     companion object {
-        /** A clip counts as fresh, for the chip and for L2's clip feature, this long after it was copied. */
+        /** A clip counts as fresh this long after it was copied. */
         const val FRESH_MS = 10 * 60 * 1000L
 
-        fun of(name: String?): ClipKind? = entries.firstOrNull { it.name == name }
-    }
-}
-
-/** One clip home saw: when ([seenTs]), when it was copied ([clipTs]) and its [kind]. Never its text. */
-data class ClipMark(val seenTs: Long, val clipTs: Long, val kind: String)
-
-object ClipFeature {
-    /**
-     * The clip type a launch at [ts] happened with: the newest clip home had seen by then that was
-     * copied within [ClipKind.FRESH_MS]. [clips] sorted by [ClipMark.seenTs]. The same rule counts
-     * live launches, rebuilds the counts and replays, so they agree.
-     */
-    fun at(ts: Long, clips: List<ClipMark>): String? {
-        var lo = 0
-        var hi = clips.size
-        while (lo < hi) { // first index with seenTs > ts
-            val mid = (lo + hi) ushr 1
-            if (clips[mid].seenTs <= ts) lo = mid + 1 else hi = mid
-        }
-        val c = clips.getOrNull(lo - 1) ?: return null
-        return c.kind.takeIf { ts - c.clipTs in 0..ClipKind.FRESH_MS }
     }
 }
 
@@ -75,9 +53,9 @@ object SlotAssigner {
     private const val FORBIDDEN = 1e6
 
     /**
-     * [keys] are the row's apps in the row's own order (index 0 = rank 1: the follow-on or the best). [positions] are the 0-based slots
-     * they may take (the row's slots, minus any held by exploration). [usual] maps a key to its usual
-     * 0-based slot. Returns, per key in [keys], the position it takes.
+     * [keys] are the row's apps in the row's own order (index 0 = the best). [positions] are the 0-based
+     * slots they may take. [usual] maps a key to its usual 0-based slot. Returns, per key in [keys], the
+     * position it takes.
      */
     fun assign(keys: List<String>, positions: List<Int>, usual: Map<String, Int>): List<Int> {
         require(keys.size <= positions.size) { "more apps than slots" }
@@ -136,25 +114,15 @@ object SlotAssigner {
         return out
     }
 
-    /**
-     * The [row] with its apps moved to their assigned slots. The L3 slot ([Row.explored]) stays where
-     * it is (its reward is measured there); empty slots fill what is left.
-     */
+    /** The [row] with its apps moved to their assigned slots; empty slots fill what is left. */
     fun apply(row: Row, usual: Map<String, Int>): Row {
         val n = row.slots.size
-        val fixed = row.slots.indexOfFirst { it != null && it.cand.key == row.explored }.takeIf { it >= 0 }
-        val movable = row.slots.withIndex().filter { it.value != null && it.index != fixed }.map { it.value!! }
-        if (movable.size < 2 && usual.isEmpty()) return row
-        val positions = (0 until n).filter { it != fixed }
-        val at = assign(movable.map { it.cand.key }, positions, usual)
+        val apps = row.slots.filterNotNull()
+        if (apps.size < 2 && usual.isEmpty()) return row
+        val at = assign(apps.map { it.cand.key }, (0 until n).toList(), usual)
         val slots = arrayOfNulls<Ranked>(n)
-        if (fixed != null) slots[fixed] = row.slots[fixed]
-        movable.forEachIndexed { i, r -> slots[at[i]] = r.copy(slot = at[i] + 1) }
-        val slotOf = slots.withIndex().filter { it.value != null }.associate { it.value!!.cand.key to it.index + 1 }
-        return row.copy(
-            slots = slots.toList(),
-            shown = row.shown.map { (rank, r) -> rank to (slotOf[r.cand.key]?.let { r.copy(slot = it) } ?: r) },
-        )
+        apps.forEachIndexed { i, r -> slots[at[i]] = r.copy(slot = at[i] + 1) }
+        return row.copy(slots = slots.toList())
     }
 
     /** The usual 0-based slot per key from (key, 1-based slot, times shown) rows: the slot shown most, lower on a tie. */

@@ -188,7 +188,7 @@ class RhythmWallpaperService : WallpaperService() {
             val style = RhythmStyle.entries.getOrElse(s.rhythmStyle) { RhythmStyle.RING }
             val stale = force || now - scene.builtTs > STALE_MS
             val week = if (stale) {
-                val launches = db.logDao().launchTimesSince(now - RhythmWeek.WEEKS * RhythmWeek.WEEK_MS).map { it.ts }
+                val launches = db.logDao().launchTimesSince(now - RhythmWeek.WEEKS * RhythmWeek.WEEK_MS)
                 RhythmWeek.of(launches, now, ZoneId.systemDefault())
             } else scene.week
             val modeId = db.logDao().latestModeId()

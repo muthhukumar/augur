@@ -87,8 +87,8 @@ class EngineTest {
         val previous = listOf("b", "a", "c", "d")
         val close = listOf(r("e", 0.28), r("b", 0.28), r("a", 0.27), r("c", 0.26), r("d", 0.25))
         assertEquals(listOf("b", "a", "c", "d"), ranker.rank(close, Filters(), previous).slots.map { it?.cand?.key })
-        // 0.40 > 1.15 × 0.28: e takes slot 1; the others are still within the margin of b and keep theirs.
-        val clear = listOf(r("e", 0.40), r("b", 0.28), r("a", 0.27), r("c", 0.26), r("d", 0.25))
+        // 0.45 > 1.5 × 0.28: e takes slot 1; the others are still within the margin of b and keep theirs.
+        val clear = listOf(r("e", 0.45), r("b", 0.28), r("a", 0.27), r("c", 0.26), r("d", 0.25))
         assertEquals(listOf("e", "a", "c", "d"), ranker.rank(clear, Filters(), previous).slots.map { it?.cand?.key })
         // Apps swapping order among themselves is not a challenge: both keep their own slots.
         val swapped = listOf(r("a", 0.32), r("b", 0.27), r("c", 0.2), r("d", 0.1))
@@ -105,7 +105,7 @@ class EngineTest {
         val focus = Filters(focusActive = true, focusTagged = setOf("a"), neverHere = setOf("b"), notNow = setOf("c"))
         val row = ranker.rank(ranked, focus)
         assertEquals(listOf("d", "e", null, null), row.slots.map { it?.cand?.key })
-        assertTrue(row.shown.none { it.second.cand.key in setOf("a", "b", "c") })
+        assertTrue(row.more.isEmpty())
         // Outside focus hours the focus tag doesn't hide anything.
         assertEquals("a", ranker.rank(ranked, focus.copy(focusActive = false)).slots[0]?.cand?.key)
     }
@@ -116,7 +116,7 @@ class EngineTest {
         val row = RowRanker().rank(listOf(r("a", 0.6), r("b", 0.04), r("c", 0.004), r("d", 0.001), r("e", 0.0005)), Filters())
         assertEquals(listOf("a", "b", "c", "d"), row.slots.map { it?.cand?.key })
         assertEquals(listOf("e"), row.more.map { it.cand.key })
-        assertEquals(listOf(1, 2, 3, 4, 5), row.shown.map { it.second.slot })
+        assertEquals(listOf(1, 2, 3, 4, 5), (row.slots + row.more).map { it!!.slot })
     }
 
     @Test
@@ -134,14 +134,6 @@ class EngineTest {
         val x = ranked.indexOfFirst { it.cand.key == "x" }
         assertTrue(x < 8) { "x fell to rank ${x + 1}" }
         assertTrue(ranked[x].p >= HABIT_SHARE * exp(engine.logProbs(Rung.L0, ctx(at(14, 9)), many)[many.indexOf(Cand("x"))]) - 1e-12)
-    }
-
-    @Test
-    fun `follow-on takes slot 1 when L1 is confident`() {
-        val ranked = listOf(r("a", 0.4), r("b", 0.3), r("c", 0.2), r("d", 0.1))
-        val ranker = RowRanker()
-        assertEquals("c", ranker.rank(ranked, Filters(), followOn = r("c", 0.5)).slots[0]?.cand?.key)
-        assertEquals("a", ranker.rank(ranked, Filters(), followOn = r("c", 0.3)).slots[0]?.cand?.key)
     }
 
     @Test
@@ -176,15 +168,12 @@ class EngineTest {
     // ------------------------------------------------------------------ M4
 
     @Test
-    fun `row second page holds ranks 5-8 the row doesn't show, and Shown carries ranks`() {
+    fun `row second page holds ranks 5-8 the row doesn't show`() {
         val ranked = listOf(r("a", 0.3), r("b", 0.2), r("c", 0.1), r("d", 0.08), r("e", 0.04), r("f", 0.03), r("g", 0.02), r("h", 0.01), r("i", 0.005))
         val row = RowRanker().rank(ranked, Filters(notNow = setOf("b")))
         assertEquals(listOf("a", "c", "d", "e"), row.slots.map { it?.cand?.key })
         assertEquals(listOf("f", "g", "h", "i"), row.more.map { it.cand.key })
         assertEquals(listOf(5, 6, 7, 8), row.more.map { it.slot })
-        // Ranks are among the eligible (b filtered out), every slot and page-2 entry is logged.
-        assertEquals(listOf(1 to "a", 2 to "c", 3 to "d", 4 to "e"), row.shown.take(4).map { it.first to it.second.cand.key })
-        assertTrue(row.shown.none { it.second.cand.key == "b" })
     }
 
     @Test
@@ -216,22 +205,5 @@ class EngineTest {
         assertEquals(0.0, counts.launches("widget:2"))
         val ranked = Engine(counts).rank(ctx(at(7, 9)), listOf(Cand("w", widgetId = 2), Cand("w", widgetId = 1)), setOf(Rung.L0, Rung.L2))
         assertEquals(1, ranked.first().cand.widgetId)
-    }
-
-    @Test
-    fun `seeds add to L0 and decay with its half-life, but never to L1 or L2`() {
-        val counts = Counts()
-        val now = at(7, 9)
-        counts.loadSeed("maps", 10.0, at(0, 9)) // last used a week ago: half left
-        assertEquals(5.0, counts.decayedAt("maps", now), 1e-9)
-        assertEquals(at(0, 9), counts.lastTs("maps"))
-        assertEquals(0.0, counts.launches("maps"))
-        assertEquals(0.0, counts.transition(Features.UNLOCK, "maps"))
-        // A real launch adds on top; the seed keeps decaying on its own.
-        counts.apply("maps", now, ctx(now).toLaunchFeatures())
-        assertEquals(6.0, counts.decayedAt("maps", now), 1e-9)
-        assertEquals(now, counts.lastTs("maps"))
-        val seeded = Engine(counts).rank(ctx(now + 3_600_000L), listOf(Cand("maps"), Cand("x")), setOf(Rung.L0))
-        assertEquals("maps", seeded.first().cand.key)
     }
 }

@@ -9,10 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
-import com.muthukumar.augur.core.context.EngineFlags
 import com.muthukumar.augur.core.context.ModeDetectionJob
-import com.muthukumar.augur.core.context.RungOverrides
-import com.muthukumar.augur.core.context.ThresholdsUpdater
 import com.muthukumar.augur.core.data.EvalDao
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.LearnDao
@@ -22,9 +19,9 @@ import com.muthukumar.augur.core.data.Place
 import com.muthukumar.augur.core.data.PlaceDao
 import com.muthukumar.augur.core.data.ReplayResult
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.Tuning
 import com.muthukumar.augur.core.data.settings.AugurSettings
-import com.muthukumar.augur.engine.Rung
+import com.muthukumar.augur.core.data.stickiness
+import com.muthukumar.augur.eval.ReplayRun
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,30 +42,22 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
-/** One rung's row in Settings → Intelligence. */
-data class RungRow(
-    val rung: Rung,
-    val on: Boolean,
-    /** Why, from the latest replay against the +2-point rule (or "Not replayed yet"). */
-    val reason: String,
-    /** "Top-4 55.8%  +3.4", or "Not run" when replay didn't compare. */
-    val numbers: String,
-    /** 0 Auto, 1 On, 2 Off. */
-    val override: Int,
-    /** L0 is always on: no override. */
-    val fixed: Boolean,
-    /** L4's model line ("Model v3 · trained 23 Nov · 4,203 examples"), if this is L4. */
-    val detail: String? = null,
-)
+/** One ranking in the last weekly check: how often your app was on the row, and the same without your most-opened app. */
+data class CheckRow(val name: String, val onRow: String, val rest: String)
 
 data class IntelligenceState(
     val header: String,
-    val rungs: List<RungRow>,
+    /** What ranks the row now, why, and what it was trained on. */
+    val rankedBy: String,
+    val reason: String,
+    val trained: String,
+    val checks: List<CheckRow>,
     val modes: String,
     val modesDetail: String,
     /** A confirmed mode exists: the chip, dock and widget can follow it. */
     val modesOn: Boolean,
-    val tuning: Tuning,
+    /** How much better an app must be to take another's slot. */
+    val stickiness: Double,
 )
 
 /** A mode as Settings lists it. */
@@ -104,8 +93,6 @@ class SettingsViewModel @Inject constructor(
     private val placeDao: PlaceDao,
     private val homeDao: HomeDao,
     private val catalog: AppCatalog,
-    private val overrides: RungOverrides,
-    private val thresholds: ThresholdsUpdater,
     private val experiment: com.muthukumar.augur.core.context.ExperimentControl,
     private val metrics: com.muthukumar.augur.core.context.MetricsSource,
     private val scorecard: com.muthukumar.augur.core.context.Scorecard,
@@ -298,7 +285,7 @@ class SettingsViewModel @Inject constructor(
         val now = clock.millis()
         val schedule = s.ababSchedule()
         val verdict = schedule?.let { com.muthukumar.augur.eval.Abab.evaluate(it, metrics.load(it.startTs, minOf(now, it.endTs)), now) }
-        experimentState(schedule, verdict, now, EngineFlags.of(s).enabled.sortedBy { it.ordinal }.joinToString(", ") { it.name }, zone)
+        experimentState(schedule, verdict, now, zone)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val scorecardState: StateFlow<ScorecardState?> = refresh.mapLatest {
@@ -321,22 +308,9 @@ class SettingsViewModel @Inject constructor(
     fun startExperiment() = viewModelScope.launch { experiment.start() }
     fun stopExperiment() = viewModelScope.launch { experiment.stop() }
 
-    private val _rebuilding = MutableStateFlow(false)
-    /** True while a half-life change rebuilds the counts. */
-    val rebuilding: StateFlow<Boolean> = _rebuilding.asStateFlow()
-
     // ---------------------------------------------------------------- Intelligence
 
-    fun setOverride(rung: Rung, value: Int) = viewModelScope.launch { overrides.set(rung, value) }
-
-    fun setTuning(t: Tuning) = viewModelScope.launch {
-        _rebuilding.value = true
-        try {
-            thresholds.set(t)
-        } finally {
-            _rebuilding.value = false
-        }
-    }
+    fun setStickiness(v: Double) = viewModelScope.launch { settings.updateData { it.toBuilder().setRowStickiness(v).build() } }
 
     // ---------------------------------------------------------------- Places and modes
 
@@ -520,42 +494,27 @@ const val PERM_LOCATION = "location"
 const val PERM_NOTIFICATIONS = "notifications"
 const val PERM_HOME = "home"
 
-/**
- * Settings → Intelligence from the stored flag decision, the latest replay run, L4's model and the
- * modes: each rung's on/off, its reason against the +2-point rule, and the numbers it compared.
- */
+/** Settings → Intelligence: what ranks the row, the last weekly check, the trained ranker and the modes. */
 internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model: ModelInfo?, modes: List<Mode>, zone: ZoneId): IntelligenceState {
     val day = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm").withZone(zone)
     val date = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
     val header = run.firstOrNull()?.let {
-        "Last replay ${day.format(Instant.ofEpochMilli(it.runTs))} · held-out week ${date.format(Instant.ofEpochMilli(it.windowStart))}–${date.format(Instant.ofEpochMilli(it.windowEnd))}"
-    } ?: "No replay yet. It runs weekly while the phone charges and is idle."
-    val states = s.rungsList.associateBy { it.rung }
+        "Last checked ${day.format(Instant.ofEpochMilli(it.runTs))} on the week ${date.format(Instant.ofEpochMilli(it.windowStart))}–${date.format(Instant.ofEpochMilli(it.windowEnd))}, ${it.nEvents} launches"
+    } ?: "Not checked yet. It runs weekly while the phone charges and is idle."
     val armA = s.armAt(System.currentTimeMillis()) == com.muthukumar.augur.core.data.ExperimentArm.A
-    val enabled = EngineFlags.of(s).enabled
-    val l0Top4 = run.firstOrNull { it.scope == "HOME" && it.rung == "L0" && it.nEvents > 0 }?.top4
-    val rows = Rung.entries.map { r ->
-        val st = states[r.name]
-        val numbers = when {
-            r == Rung.L0 -> l0Top4?.let { "Top-4 %.1f%%".format(it) } ?: "Not run"
-            st != null && st.top4Without >= 0 -> "Top-4 %.1f%%  %+.1f".format(st.top4With, st.top4With - st.top4Without)
-            else -> "Not run"
-        }
-        RungRow(
-            rung = r,
-            on = r in enabled,
-            reason = st?.reason ?: if (r == Rung.L0) "Baseline. Always on." else "Not replayed yet. Off until replay shows it helps.",
-            numbers = numbers,
-            override = st?.override ?: 0,
-            fixed = r == Rung.L0,
-            detail = if (r == Rung.L4) l4Detail(model, date) else null,
-        )
+    val names = mapOf(ReplayRun.LEARNED to "What Augur learned", ReplayRun.HABIT to "Habit alone")
+    val checks = names.mapNotNull { (id, name) ->
+        run.firstOrNull { it.rung == id && it.nEvents > 0 }?.let { CheckRow(name, "%.0f%%".format(it.top4), it.rest?.let { r -> "%.0f%%".format(r) } ?: "–") }
     }
     val confirmed = modes.count { it.confirmed }
     val proposed = modes.size - confirmed
     return IntelligenceState(
-        header = if (armA) "$header. Experiment week A: only L0 ranks the row this week." else header,
-        rungs = rows,
+        header = header,
+        rankedBy = names.getValue(if (armA || s.ranker.habitOnly) ReplayRun.HABIT else ReplayRun.LEARNED),
+        reason = if (armA) "This is an A week of the experiment." else s.ranker.reason.ifEmpty { "Compared with habit alone every week; the better one ranks the row." },
+        trained = model?.let { "Learned from %,d launches on ${date.format(Instant.ofEpochMilli(it.trainedTs))}.".format(it.examples) }
+            ?: "Starts from the weights Augur ships with, and learns yours weekly.",
+        checks = checks,
         modes = when {
             confirmed > 0 -> "$confirmed confirmed" + if (proposed > 0) " · $proposed proposed" else ""
             proposed > 0 -> "$proposed proposed"
@@ -563,10 +522,6 @@ internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model:
         },
         modesDetail = if (s.modeDetectionTs == 0L) "Not run yet: routines are looked for weekly." else s.modeDetectionSummary,
         modesOn = confirmed > 0,
-        tuning = Tuning.of(s),
+        stickiness = s.stickiness(),
     )
 }
-
-private fun l4Detail(m: ModelInfo?, date: DateTimeFormatter): String = if (m == null) "No model yet: trained weekly on the last 8 weeks." else
-    "Model v${m.version} · trained ${date.format(Instant.ofEpochMilli(m.trainedTs))} on %,d examples".format(m.examples) +
-        (m.replayTop4?.let { " · replay top-4 %.1f%%".format(it) } ?: "")

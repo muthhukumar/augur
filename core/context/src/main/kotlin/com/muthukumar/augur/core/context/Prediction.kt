@@ -12,27 +12,29 @@ import androidx.work.WorkerParameters
 import com.muthukumar.augur.core.data.AppMeta
 import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.ContextSnapshot
+import com.muthukumar.augur.core.data.ExperimentArm
 import com.muthukumar.augur.core.data.Feedback
 import com.muthukumar.augur.core.data.FeedbackKind
+import com.muthukumar.augur.core.data.HomeLayouts
 import com.muthukumar.augur.core.data.HourOfWeek
+import com.muthukumar.augur.core.data.Launch
 import com.muthukumar.augur.core.data.ReplayResult
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.Tuning
-import com.muthukumar.augur.engine.Thompson
 import com.muthukumar.augur.core.data.settings.AugurSettings
-import com.muthukumar.augur.core.data.settings.RungState
+import com.muthukumar.augur.core.data.settings.RankerState
+import com.muthukumar.augur.core.data.stickiness
 import com.muthukumar.augur.engine.Cand
 import com.muthukumar.augur.engine.ContextBucket
-import com.muthukumar.augur.engine.Counts
 import com.muthukumar.augur.engine.Ctx
-import com.muthukumar.augur.engine.Engine
 import com.muthukumar.augur.engine.Filters
 import com.muthukumar.augur.engine.Ranked
+import com.muthukumar.augur.engine.RankedBy
+import com.muthukumar.augur.engine.Ranker
+import com.muthukumar.augur.engine.RankerModel
 import com.muthukumar.augur.engine.Row
+import com.muthukumar.augur.engine.RowConfig
 import com.muthukumar.augur.engine.RowRanker
-import com.muthukumar.augur.engine.Rung
-import com.muthukumar.augur.engine.Weights
-import com.muthukumar.augur.eval.RContext
+import com.muthukumar.augur.engine.UsageLog
 import com.muthukumar.augur.eval.RLaunch
 import com.muthukumar.augur.eval.ReplayData
 import com.muthukumar.augur.eval.ReplayHarness
@@ -53,143 +55,98 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** The live flags: which rungs are on and their blend weights. Only L0 until the first replay. */
-data class EngineFlags(val enabled: Set<Rung>, val weights: Weights) {
-    companion object {
-        fun of(s: AugurSettings): EngineFlags {
-            if (s.rungsList.isEmpty()) return EngineFlags(setOf(Rung.L0), Weights.DEFAULT)
-            val on = s.rungsList.filter { it.on }.mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung } }.toSet() + Rung.L0
-            val w = Weights.DEFAULT.w + s.rungsList.mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung }?.let { it to r.weight } }
-            return EngineFlags(on, Weights(w))
-        }
-
-        /**
-         * What actually ranks at [now]: in an ABAB arm-A week, L0 alone with sticky slots (no
-         * follow-on, L3, L4 or boost); otherwise [of] (arm B is the configuration FlagController enabled).
-         */
-        fun live(s: AugurSettings, now: Long): EngineFlags =
-            if (s.armAt(now) == com.muthukumar.augur.core.data.ExperimentArm.A) EngineFlags(setOf(Rung.L0), Weights.DEFAULT) else of(s)
-
-        /** Manual overrides from Settings: forced on / forced off. */
-        fun overrides(s: AugurSettings): Map<Rung, Boolean> = s.rungsList.filter { it.override != 0 }
-            .mapNotNull { r -> Rung.entries.firstOrNull { it.name == r.rung }?.let { it to (r.override == 1) } }.toMap()
-    }
+/** How the row is ranked now: with what Augur learned ([model]), or by habit alone (null). */
+data class RowPolicy(val model: RankerModel?, val config: RowConfig) {
+    val rankedBy: RankedBy get() = if (model == null) RankedBy.HABIT else RankedBy.LEARNED
 }
 
 /**
- * The engine over the live count tables. The counts are loaded from the database into memory
- * once, and reloaded only when ingestion has added launches since.
+ * Ranks the row from the launches of the last 8 weeks, which it keeps in memory. The log is read from
+ * the database once; after that only the launches added since are read, so a launch costs a ranking
+ * nothing but itself.
  */
 @Singleton
 class Predictor @Inject constructor(
     private val db: AugurDatabase,
     private val settings: SettingsStore,
     private val models: ModelStore,
-    private val bandit: BanditStore,
     private val clock: Clock,
+    private val zone: ZoneId,
 ) {
     private val mutex = Mutex()
-    private var engine: Engine? = null
-    private var loadedAt = ""
+    private var ranker: Ranker? = null
+    private var lastId = 0L
+    private var launches = 0
+    private var skipped = 0
+    private val places = HashMap<Long, Long?>()
 
-    suspend fun engine(): Engine = mutex.withLock {
-        // Reload when launches were added, packages stopped counting as launches, seeds changed,
-        // L4 was retrained or the half-life changed.
+    /** Forget the log in memory (rows were deleted, or places filled in). */
+    suspend fun invalidate() = mutex.withLock { ranker = null }
+
+    /**
+     * How the row is ranked at this moment: by habit in an experiment's A weeks and while the weekly
+     * check says habit does better, otherwise with the weights learned on this phone (or the shipped
+     * ones until the first training).
+     */
+    suspend fun policy(): RowPolicy {
+        val s = settings.data.first()
+        val habit = s.ranker.habitOnly || s.armAt(clock.millis()) == ExperimentArm.A
+        return RowPolicy(if (habit) null else models.latest(), RowConfig(stickiness = s.stickiness(), slots = HomeLayouts.of(s).rowSlots))
+    }
+
+    /** Reads the launches added since the last call. Call before [row] when there may be new ones. */
+    suspend fun refresh() = mutex.withLock {
         val log = db.logDao()
-        val tuning = Tuning.of(settings.data.first())
-        val stamp = "${log.launchCount()}/${log.nonLaunchCount()}/${db.countDao().seedCount()}/${models.version()}/${tuning.halfLifeDays}"
-        engine?.takeIf { stamp == loadedAt } ?: load(tuning).also { engine = it; loadedAt = stamp }
-    }
-
-    /** Forget the in-memory counts (after a rebuild). */
-    suspend fun invalidate() = mutex.withLock { engine = null; loadedAt = "" }
-
-    suspend fun flags(): EngineFlags = EngineFlags.live(settings.data.first(), clock.millis())
-
-    suspend fun rank(ctx: Ctx, cands: List<Cand>): List<Ranked> {
-        val f = flags()
-        return withContext(Dispatchers.Default) { engine().rank(ctx, cands, f.enabled, f.weights) }
-    }
-
-    /** L1's best candidate and its L1 probability, for the follow-on slot. Null when L1 is off or prev is unset. */
-    suspend fun followOn(ctx: Ctx, cands: List<Cand>): Ranked? {
-        val f = flags()
-        val e = engine()
-        return followOn(e, f, ctx, cands)
-    }
-
-    private fun followOn(e: Engine, f: EngineFlags, ctx: Ctx, cands: List<Cand>): Ranked? {
-        if (ctx.prevPkg == null || Rung.L1 !in f.enabled || cands.isEmpty()) return null
-        val lp = e.logProbs(Rung.L1, ctx, cands)
-        val best = lp.indices.maxWith(compareBy<Int> { lp[it] }.thenByDescending { cands[it].key })
-        return Ranked(cands[best], Math.exp(lp[best]), null)
+        val count = log.launchCount()
+        val nonLaunch = log.nonLaunchCount()
+        val current = ranker
+        when {
+            current == null || count < launches || nonLaunch != skipped -> ranker = Ranker(load())
+            count != launches -> add(current.log, log.launchesAfter(lastId))
+        }
+        launches = count
+        skipped = nonLaunch
     }
 
     /**
-     * Scoring + ranking for the row, in one trace section (`Augur.rank`, the 8 ms budget the
-     * Macrobenchmark measures). Returns the blended ranking and the row built from it.
+     * Ranks [cands] and builds the row. It reads memory only (about 2 ms for a phone full of apps), so
+     * home can rank at the moment it is shown. Null while the log isn't loaded or is being refreshed.
      */
-    suspend fun row(ctx: Ctx, cands: List<Cand>, filters: Filters, previous: List<String?>): Pair<List<Ranked>, Row> {
-        val f = flags()
-        val e = engine()
-        val stored = settings.data.first()
-        val config = Tuning.of(stored).rowConfig.copy(slots = com.muthukumar.augur.core.data.HomeLayouts.of(stored).rowSlots)
-        // L3 on: slot 4 is a Thompson draw for this context bucket (live: unseeded).
-        val explore: ((List<Ranked>) -> Ranked?)? = if (Rung.L3 !in f.enabled) null else {
-            val thompson = Thompson(bandit.arms(), kotlin.random.Random.Default)
-            val bucket = ContextBucket.of(ctx.hourOfWeek, ctx.placeId);
-            { pool -> thompson.pick(pool, bucket) }
+    fun row(ctx: Ctx, cands: List<Cand>, policy: RowPolicy, filters: Filters, previous: List<String?>): Pair<List<Ranked>, Row>? {
+        if (!mutex.tryLock()) return null
+        android.os.Trace.beginSection("Augur.rank")
+        try {
+            val ranked = (ranker ?: return null).rank(ctx, cands, policy.model)
+            return ranked to RowRanker(policy.config).rank(ranked, filters, previous, justUsed = ctx.prevPkg)
+        } finally {
+            android.os.Trace.endSection()
+            mutex.unlock()
         }
-        return withContext(Dispatchers.Default) {
-            android.os.Trace.beginSection("Augur.rank")
-            try {
-                val ranked = e.rank(ctx, cands, f.enabled, f.weights)
-                ranked to RowRanker(config).rank(ranked, filters, previous, followOn(e, f, ctx, cands), explore, justUsed = ctx.prevPkg)
-            } finally {
-                android.os.Trace.endSection()
+    }
+
+    private suspend fun load(): UsageLog = withContext(Dispatchers.IO) {
+        val log = UsageLog(zone)
+        db.seedDao().all().forEach { log.seed(it.pkg, it.count, it.lastTs) }
+        places.clear()
+        db.logDao().sessionContexts().forEach { places[it.screenOnId] = it.placeId }
+        lastId = 0
+        add(log, db.logDao().allLaunches())
+        log
+    }
+
+    private suspend fun add(log: UsageLog, rows: List<Launch>) {
+        for (l in rows) {
+            val place = if (l.screenOnId in places) places[l.screenOnId] else {
+                db.logDao().screenOn(l.screenOnId)?.let { db.logDao().context(it.contextId)?.placeId }.also { places[l.screenOnId] = it }
             }
-        }
-    }
-
-    private suspend fun load(tuning: Tuning): Engine {
-        val model = models.latest()
-        return withContext(Dispatchers.IO) {
-            val c = db.countDao()
-            val counts = Counts(tuning.halfLifeMs)
-            c.allAppCounts().forEach { if (it.seeded) counts.loadSeed(it.pkg, it.decayedCount, it.lastTs) else counts.loadApp(it.pkg, it.decayedCount, it.lastTs) }
-            c.allTransitions().forEach { counts.addTransition(it.prevPkg, it.nextPkg, it.count) }
-            c.allFeatures().forEach { counts.addFeature(it.featureKey, it.pkg, it.count) }
-            Engine(counts, model)
+            log.add(l.toReplay().toUse(place))
+            lastId = maxOf(lastId, l.id)
         }
     }
 }
 
-/**
- * Settings → Intelligence: a manual override per rung (Auto · On · Off). It applies at once (the
- * rung's `on` becomes the override, or the replay's own decision for Auto), is logged in
- * `override_log`, and the next replay keeps it.
- */
-class RungOverrides @Inject constructor(private val settings: SettingsStore, private val clock: Clock) {
-    suspend fun set(rung: Rung, override: Int) {
-        val now = clock.millis()
-        settings.updateData { s ->
-            val b = s.toBuilder()
-            val i = s.rungsList.indexOfFirst { it.rung == rung.name }
-            val old = if (i >= 0) s.rungsList[i] else RungState.newBuilder().setRung(rung.name).setOn(rung == Rung.L0).setAutoOn(rung == Rung.L0)
-                .setWeight(Weights.DEFAULT[rung]).setTop4Without(-1.0).setReason("Not replayed yet").build()
-            val auto = old.autoOn
-            // The replay's own reason, without a previous override's prefix ("Manual override: on. Replay says off: …").
-            val why = if (old.override == 0) old.reason else old.reason.substringAfter("Replay says ").substringAfter(": ")
-            val forced = when (override) { 1 -> true; 2 -> false; else -> null }
-            val reason = if (forced == null) why else com.muthukumar.augur.eval.FlagController.overrideReason(forced, auto, why)
-            val next = old.toBuilder().setOverride(override).setOverrideTs(now).setOn(forced ?: auto).setReason(reason).build()
-            if (i >= 0) b.setRungs(i, next) else b.addRungs(next)
-            b.addOverrideLog(com.muthukumar.augur.core.data.settings.OverrideEntry.newBuilder().setRung(rung.name).setOverride(override).setTs(now))
-            b.build()
-        }
-        Log.i("AugurFlags", "override $rung = $override")
-    }
-}
+/** A stored launch as replay and the ranker read it. */
+fun Launch.toReplay() = RLaunch(id, ts, pkg, screenOnId, homeOriginated, shortcutId, source.name)
 
 /**
  * One-tap corrections and the filters they produce (spec: `RowRanker` step 1). NOT_NOW hides an
@@ -259,8 +216,8 @@ class Corrections @Inject constructor(
     }
 }
 
-/** What the row would show right now, for the debug screen until the row itself arrives (M4). */
-data class LiveRanking(val ctx: Ctx, val flags: EngineFlags, val ranked: List<Ranked>, val row: Row, val filters: Filters)
+/** What the row would show right now, for the debug screen. */
+data class LiveRanking(val ctx: Ctx, val policy: RowPolicy, val ranked: List<Ranked>, val row: Row, val filters: Filters)
 
 class LivePrediction @Inject constructor(
     private val predictor: Predictor,
@@ -269,23 +226,25 @@ class LivePrediction @Inject constructor(
     private val sampler: ContextSampler,
     private val db: AugurDatabase,
 ) {
-    suspend fun now(): LiveRanking {
+    suspend fun now(): LiveRanking? {
         val session = db.logDao().latestScreenOn()
         val prev = session?.let { db.logDao().lastLaunchPkg(it.id) }
         val ctx = sampler.snapshot(prev).toCtx()
         val docked = db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
         val cands = catalog.apps.value.map { it.pkg }.distinct().filter { it !in docked }.sorted().map { Cand(it) }
         val filters = corrections.filters(ctx)
-        val (ranked, row) = predictor.row(ctx, cands, filters, previous = emptyList())
-        return LiveRanking(ctx, predictor.flags(), ranked, row, filters)
+        val policy = predictor.policy()
+        predictor.refresh()
+        val (ranked, row) = predictor.row(ctx, cands, policy, filters, previous = emptyList()) ?: return null
+        return LiveRanking(ctx, policy, ranked, row, filters)
     }
 }
 
 fun ContextSnapshot.toCtx() = Ctx(ts, hourOfWeek, isWeekend, placeId, motion.name, headphones, charging, prevPkg)
 
 /**
- * Runs the replay harness over the raw tables on the phone, stores a `ReplayResult` row per
- * configuration, and applies `FlagController`'s decision and the tuned weights to DataStore.
+ * The weekly check on the phone: replays the last week with a ranker trained on what came before it,
+ * stores the numbers, and lets habit rank the row when it would have done better.
  */
 @Singleton
 class ReplayRunner @Inject constructor(
@@ -300,29 +259,17 @@ class ReplayRunner @Inject constructor(
     suspend fun run(holdoutMs: Long = HOLDOUT_MS, data: ReplayData? = null): ReplayReport = mutex.withLock {
         val input = data ?: inputs.load()
         val now = clock.millis()
-        val current = settings.data.first()
-        val halfLife = Tuning.of(current).halfLifeMs
-        val report = withContext(Dispatchers.Default) {
-            ReplayRun(ReplayHarness(zone, halfLife)).run(input, Window.endingAt(now, holdoutMs), EngineFlags.overrides(current))
-        }
+        val slots = HomeLayouts.of(settings.data.first()).rowSlots
+        val report = withContext(Dispatchers.Default) { ReplayRun(ReplayHarness(zone)).run(input, Window.endingAt(now, holdoutMs), slots) }
         db.evalDao().insertResults(
             report.rows.map {
-                ReplayResult(0, now, it.label, it.scope.name, it.metrics.top1, it.metrics.top4, it.metrics.mrr, it.metrics.n, it.window.start, it.window.end)
+                ReplayResult(0, now, it.label, "HOME", it.metrics.top1, it.metrics.onRow, it.metrics.mrr, it.metrics.n, report.window.start, report.window.end, it.metrics.rest)
             },
         )
-        settings.updateData { s ->
-            val old = s.rungsList.associateBy { it.rung }
-            s.toBuilder().clearRungs().addAllRungs(
-                report.decision.rungs.map { d ->
-                    RungState.newBuilder()
-                        .setRung(d.rung.name).setOn(d.on).setReason(d.reason).setWeight(report.decision.weights[d.rung])
-                        .setOverride(old[d.rung.name]?.override ?: 0).setOverrideTs(old[d.rung.name]?.overrideTs ?: 0L)
-                        .setAutoOn(d.auto).setTop4Without(d.without ?: -1.0).setTop4With(d.with ?: -1.0).setN(d.n)
-                        .build()
-                },
-            ).setLastReplayTs(now).build()
+        settings.updateData {
+            it.toBuilder().setRanker(RankerState.newBuilder().setHabitOnly(report.habitOnly).setReason(report.reason).setCheckedTs(now)).build()
         }
-        Log.i(TAG, "replay: ${report.rows.size} rows, on=${report.decision.enabled}")
+        Log.i(TAG, "replay: ${report.reason}")
         report
     }
 
@@ -333,7 +280,7 @@ class ReplayRunner @Inject constructor(
     }
 }
 
-/** The weekly job on the phone, while charging and idle (spec): L4 training, replay, mode detection. */
+/** The weekly job, while the phone charges and is idle. */
 @HiltWorker
 class ReplayWorker @AssistedInject constructor(
     @Assisted context: Context,

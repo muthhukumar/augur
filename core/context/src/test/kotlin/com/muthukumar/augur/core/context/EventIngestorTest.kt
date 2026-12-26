@@ -7,14 +7,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.AugurSettingsSerializer
 import com.muthukumar.augur.core.data.ContextSnapshot
-import com.muthukumar.augur.core.data.CountUpdater
 import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.Launch
 import com.muthukumar.augur.core.data.UsageEvent
 import com.muthukumar.augur.core.data.UsageEventType.NOTIFICATION_CLICK
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.Motion
-import com.muthukumar.augur.core.data.RebuildCountsUseCase
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.UsageEventType.ACTIVITY_PAUSED
 import com.muthukumar.augur.core.data.UsageEventType.ACTIVITY_RESUMED
@@ -22,6 +20,7 @@ import com.muthukumar.augur.core.data.UsageEventType.GAP
 import com.muthukumar.augur.core.data.UsageEventType.KEYGUARD_HIDDEN
 import com.muthukumar.augur.core.data.UsageEventType.SCREEN_INTERACTIVE
 import com.muthukumar.augur.core.data.UsageEventType.SCREEN_NON_INTERACTIVE
+import com.muthukumar.augur.core.data.UsageEventType.SHORTCUT_INVOCATION
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,7 +88,6 @@ class EventIngestorTest {
             val s = ContextSnapshot(0, now, HourOfWeek.of(now, zone), false, 7L, Motion.STILL, true, false, 2, null, null)
             s.copy(id = db.logDao().insertContext(s))
         },
-        counts = CountUpdater(zone),
         clock = Clock.fixed(Instant.ofEpochMilli(clockAt), zone),
         zone = zone,
         nonLaunch = { it == SYSTEM_UI },
@@ -115,11 +113,6 @@ class EventIngestorTest {
         return t
     }
 
-    private fun counts() = runBlocking {
-        val c = db.countDao()
-        Triple(c.allAppCounts(), c.allTransitions(), c.allFeatures())
-    }
-
     @Test fun ingestionIsIdempotent() = runBlocking {
         session(t0, "maps", "mail", "maps")
         now = t0 + hour
@@ -128,7 +121,6 @@ class EventIngestorTest {
 
         val events = db.logDao().eventCount()
         val launches = db.logDao().launchCount()
-        val countsBefore = counts()
 
         // Same window again: nothing new.
         val second = ingestor().ingest()
@@ -141,7 +133,6 @@ class EventIngestorTest {
 
         assertEquals(events, db.logDao().eventCount())
         assertEquals(launches, db.logDao().launchCount())
-        assertEquals(countsBefore, counts())
     }
 
     @Test fun nonLaunchPackagesAreTransparent() = runBlocking {
@@ -161,29 +152,23 @@ class EventIngestorTest {
         val rows = db.logDao().launchesSince(0).first().sortedBy { it.ts }
         assertEquals(listOf("maps", "mail"), rows.map { it.pkg }) // System UI isn't a launch; maps is one launch
         assertEquals(listOf(null, "maps"), rows.map { it.prevPkg })
-        assertTrue(db.countDao().allAppCounts().none { it.pkg == SYSTEM_UI })
         assertEquals(1, db.logDao().nonLaunchCount())
     }
 
-    @Test fun repairSkipsOldNonLaunchRowsAndRebuildsCounts() = runBlocking {
+    @Test fun repairSkipsOldNonLaunchRows() = runBlocking {
         // An M1/M2 log written before the rule: System UI was logged as a launch, between maps and mail.
         val log = db.logDao()
         val ctx = log.insertContext(ContextSnapshot(0, t0, HourOfWeek.of(t0, zone), false, null, Motion.STILL, false, false, 2, null, null))
         val so = log.insertScreenOn(com.muthukumar.augur.core.data.ScreenOn(0, t0, null, null, ctx, null))
         for ((i, pkg) in listOf("maps", SYSTEM_UI, "mail").withIndex()) {
-            val l = Launch(0, t0 + i * 1_000L, pkg, null, LaunchSource.OTHER, null, so, false)
-            CountUpdater(zone).apply(db.countDao(), l.copy(id = log.insertLaunch(l)), log.context(ctx)!!, log.prevLaunchPkg(so, l.ts, Long.MAX_VALUE))
+            log.insertLaunch(Launch(0, t0 + i * 1_000L, pkg, null, LaunchSource.OTHER, null, so, false))
         }
-        assertTrue(db.countDao().allAppCounts().any { it.pkg == SYSTEM_UI })
 
         now = t0 + hour
         ingestor().ingest() // runs the one-time repair first
 
         assertEquals(3, log.launchCount()) // raw rows stay
         assertEquals(listOf("maps", "mail"), log.allLaunches().map { it.pkg })
-        assertTrue(db.countDao().allAppCounts().none { it.pkg == SYSTEM_UI })
-        assertTrue(db.countDao().allTransitions().any { it.prevPkg == "maps" && it.nextPkg == "mail" })
-        assertTrue(db.countDao().allTransitions().none { it.prevPkg == SYSTEM_UI || it.nextPkg == SYSTEM_UI })
         assertEquals(EventIngestor.REPAIR_VERSION, settings.data.first().launchRepairVersion)
     }
 
@@ -203,26 +188,16 @@ class EventIngestorTest {
         assertEquals(t0 + 1_000, screenOn.unlockTs)
     }
 
-    @Test fun countsRebuiltFromRawTablesEqualLiveCounts() = runBlocking {
-        // Several days, split across many ingestion runs, so live counts build up incrementally.
-        var day = t0
-        repeat(5) { d ->
-            session(day, "maps", "mail", "chat")
-            session(day + 3 * hour, "chat", "maps")
-            now = day + hour
-            ingestor().ingest()
-            session(day + 10 * hour + d * min, "music", "maps", "music")
-            now = day + 12 * hour
-            ingestor().ingest()
-            now = day + 20 * hour
-            ingestor().ingest()
-            day += 24 * hour
-        }
-        val live = counts()
-        assertTrue(live.first.isNotEmpty() && live.second.isNotEmpty() && live.third.isNotEmpty())
-
-        RebuildCountsUseCase(db, CountUpdater(zone))()
-        assertEquals(live, counts())
+    /** Android logs a shortcut used in any app: kept with its id, and not a launch of its own. */
+    @Test fun shortcutUsesAreKeptAndAreNotLaunches() = runBlocking {
+        ev(t0, SCREEN_INTERACTIVE)
+        ev(t0 + 1_000, ACTIVITY_RESUMED, "chat")
+        log += RawUsageEvent(t0 + 2_000, "chat", "amma", SHORTCUT_INVOCATION)
+        ev(t0 + 3_000, SCREEN_NON_INTERACTIVE)
+        now = t0 + min
+        assertEquals(1, ingestor().ingest().launches)
+        val kept = db.logDao().eventsSince(0).first().single { it.type == SHORTCUT_INVOCATION }
+        assertEquals("chat" to "amma", kept.pkg to kept.cls)
     }
 
     @Test fun gapDetectionFiresOnSyntheticGap() = runBlocking {
@@ -327,20 +302,14 @@ class EventIngestorTest {
         val rows = db.logDao().allLaunches()
         assertEquals(listOf("maps" to true, "mail" to false), rows.map { it.pkg to it.homeOriginated })
         assertEquals(LaunchSource.DOCK, rows[0].source)
-        // L1: mail followed maps in the same session.
-        assertEquals(1.0, db.countDao().allTransitions().single { it.nextPkg == "mail" && it.prevPkg == "maps" }.count, 0.0)
 
-        // Counted once: a re-run doesn't count the home launch again.
-        val before = counts()
+        // Counted once: a re-run finds nothing new.
         now = t0 + 3 * min
-        ingestor().ingest()
-        assertEquals(before, counts())
-
-        RebuildCountsUseCase(db, CountUpdater(zone))()
-        assertEquals(before, counts())
+        assertEquals(0, ingestor().ingest().launches)
+        assertEquals(rows, db.logDao().allLaunches())
     }
 
-    @Test fun shortcutLaunchCountsUnderItsOwnKeyAndRebuildMatches() = runBlocking {
+    @Test fun shortcutLaunchKeepsItsOwnKey() = runBlocking {
         ev(t0, SCREEN_INTERACTIVE)
         ev(t0 + 1_000, ACTIVITY_RESUMED, "com.muthukumar.augur")
         now = t0 + 2_000
@@ -354,29 +323,9 @@ class EventIngestorTest {
         now = t0 + 2 * min
         assertEquals(2, ingestor().ingest().launches)
 
-        val (apps, transitions, _) = counts()
-        assertEquals(listOf("chat/amma", "mail"), apps.map { it.pkg })
-        // prev stays the app: mail followed chat.
-        assertEquals(1.0, transitions.single { it.prevPkg == "chat" && it.nextPkg == "mail" }.count, 0.0)
+        assertEquals(listOf("chat/amma", "mail"), db.logDao().allLaunches().map { it.key })
         assertEquals(1, db.logDao().frequentShortcuts(1).size)
         assertEquals(0, db.logDao().frequentShortcuts(3).size)
-
-        val before = counts()
-        RebuildCountsUseCase(db, CountUpdater(zone))()
-        assertEquals(before, counts())
-    }
-
-    @Test fun rebuildKeepsColdStartSeeds() = runBlocking {
-        val seed = com.muthukumar.augur.core.data.AppCount("maps", 10.0, t0, seeded = true)
-        db.countDao().insertAppCounts(listOf(seed))
-        session(t0, "maps")
-        now = t0 + hour
-        ingestor().ingest()
-        val real = db.countDao().allAppCounts().filter { !it.seeded }
-        assertEquals(listOf("maps" to 1.0), real.map { it.pkg to it.decayedCount })
-        RebuildCountsUseCase(db, CountUpdater(zone))()
-        assertEquals(listOf(seed), db.countDao().allAppCounts().filter { it.seeded })
-        assertEquals(real, db.countDao().allAppCounts().filter { !it.seeded })
     }
 
     @Test fun notificationClickWithin3sIsANotificationLaunch() = runBlocking {
@@ -420,12 +369,12 @@ class EventIngestorTest {
         val A = com.muthukumar.augur.core.data.ExperimentArm.A
         val B = com.muthukumar.augur.core.data.ExperimentArm.B
         assertEquals(listOf(null, A, B, null), arms)
-        // Arm A ranks with L0 alone; arm B with what FlagController enabled.
-        val s = settings.data.first().toBuilder().clearExperiment()
-            .setExperiment(com.muthukumar.augur.core.data.settings.Experiment.newBuilder().setStartTs(monday).setZone("UTC"))
-            .addRungs(com.muthukumar.augur.core.data.settings.RungState.newBuilder().setRung("L1").setOn(true).setWeight(1.0)).build()
-        assertEquals(setOf(com.muthukumar.augur.engine.Rung.L0), EngineFlags.live(s, t0).enabled)
-        assertEquals(setOf(com.muthukumar.augur.engine.Rung.L0, com.muthukumar.augur.engine.Rung.L1), EngineFlags.live(s, t0 + 7 * day).enabled)
+        // Arm A ranks by habit alone; arm B with what Augur learned.
+        settings.updateData { it.toBuilder().setExperiment(it.experiment.toBuilder().clearStoppedTs()).build() }
+        suspend fun rankedBy(ts: Long) =
+            Predictor(db, settings, ModelStore(db), Clock.fixed(Instant.ofEpochMilli(ts), zone), zone).policy().rankedBy
+        assertEquals(com.muthukumar.augur.engine.RankedBy.HABIT, rankedBy(t0))
+        assertEquals(com.muthukumar.augur.engine.RankedBy.LEARNED, rankedBy(t0 + 7 * day))
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("augur-test").toFile()

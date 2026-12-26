@@ -4,11 +4,13 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.muthukumar.augur.engine.Cand
 import com.muthukumar.augur.engine.Ctx
-import com.muthukumar.augur.engine.Engine
 import com.muthukumar.augur.engine.Filters
 import com.muthukumar.augur.engine.HourOfWeek
+import com.muthukumar.augur.engine.Ranker
+import com.muthukumar.augur.engine.RankerModel
 import com.muthukumar.augur.engine.RowRanker
-import com.muthukumar.augur.engine.Rung
+import com.muthukumar.augur.engine.UsageLog
+import com.muthukumar.augur.engine.Use
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,9 +18,9 @@ import java.time.ZoneOffset
 import kotlin.random.Random
 
 /**
- * Spec budget: scoring + ranking for 300 candidates in under 8 ms, on the device. The live row is
- * also traced (`Augur.rank`, Macrobenchmark), but a phone rarely has 300 apps, so this runs the
- * same code (`Engine.rank` with L0–L2 + `RowRanker`) over 300 synthetic candidates.
+ * Spec budget: scoring + ranking for 300 candidates in under 8 ms, on the device: home ranks the row
+ * on the main thread as it is shown. The live row is also traced (`Augur.rank`, Macrobenchmark), but a
+ * phone rarely has 300 apps, so this runs the same code over 300 synthetic candidates.
  */
 @RunWith(AndroidJUnit4::class)
 class RankerBudgetTest {
@@ -26,24 +28,23 @@ class RankerBudgetTest {
     fun rank300CandidatesUnder8ms() {
         val zone = ZoneOffset.UTC
         val rnd = Random(42)
-        val engine = Engine()
+        val log = UsageLog(zone)
         val cands = List(300) { Cand("app.$it") }
         var ts = 1_795_000_000_000L
         var prev: String? = null
-        // About 8 weeks of use: 20 000 launches, skewed towards a few dozen apps.
-        repeat(20_000) {
-            ts += rnd.nextLong(60_000L, 600_000L)
+        // About 8 weeks of heavy use: 8 000 launches, skewed towards a few dozen apps, four to a session.
+        repeat(8_000) { i ->
+            ts += rnd.nextLong(60_000L, 1_100_000L)
             val pick = cands[minOf(299, (rnd.nextDouble().let { it * it * it } * 300).toInt())]
-            val ctx = Ctx(ts, HourOfWeek.of(ts, zone), HourOfWeek.isWeekend(ts, zone), rnd.nextLong(4), "STILL", rnd.nextBoolean(), false, prev)
-            engine.onLaunch(ctx, pick)
+            log.add(Use(i.toLong(), ts, pick.key, pick.pkg, session = i / 4L, placeId = rnd.nextLong(4), fromHome = rnd.nextBoolean()))
             prev = pick.pkg
         }
-        val ctx = Ctx(ts + 60_000, HourOfWeek.of(ts, zone), false, 1L, "STILL", false, false, prev)
-        val rungs = setOf(Rung.L0, Rung.L1, Rung.L2)
+        val now = ts + 60_000
+        val ctx = Ctx(now, HourOfWeek.of(now, zone), false, 1L, "STILL", false, false, prev)
+        val ranker = Ranker(log)
         val times = LongArray(200) {
             val start = System.nanoTime()
-            val ranked = engine.rank(ctx, cands, rungs)
-            RowRanker().rank(ranked, Filters(), previous = listOf("app.1", "app.2", null, null))
+            RowRanker().rank(ranker.rank(ctx, cands, RankerModel.SHIPPED), Filters(), previous = listOf("app.1", "app.2", null, null))
             System.nanoTime() - start
         }
         val warm = times.drop(20).sorted()

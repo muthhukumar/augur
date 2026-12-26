@@ -7,8 +7,8 @@ import java.time.temporal.TemporalAdjusters
 
 /**
  * The ABAB experiment (spec: "ABAB experiment mode"): 4 consecutive weeks from a Monday 00:00
- * (local time). Weeks 1 and 3 are arm A (L0 with sticky slots), weeks 2 and 4 arm B (the
- * configuration `FlagController` enabled). [stoppedTs] ends it early; results so far are kept.
+ * (local time). Weeks 1 and 3 are arm A (habit alone ranks the row), weeks 2 and 4 arm B (what Augur
+ * learned does). [stoppedTs] ends it early; results so far are kept.
  */
 data class AbabSchedule(val startTs: Long, val zone: ZoneId, val stoppedTs: Long? = null) {
     enum class Arm { A, B }

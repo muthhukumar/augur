@@ -1,25 +1,13 @@
 package com.muthukumar.augur.eval
 
-import com.muthukumar.augur.engine.BanditArms
-import com.muthukumar.augur.engine.BoostTracker
-import com.muthukumar.augur.engine.Cand
-import com.muthukumar.augur.engine.ContextBucket
-import com.muthukumar.augur.engine.Counts
-import com.muthukumar.augur.engine.Ctx
-import com.muthukumar.augur.engine.Engine
-import com.muthukumar.augur.engine.HourOfWeek
-import com.muthukumar.augur.engine.L4Example
-import com.muthukumar.augur.engine.L4Features
-import com.muthukumar.augur.engine.L4Trainer
-import com.muthukumar.augur.engine.LinearModel
-import com.muthukumar.augur.engine.Note
-import com.muthukumar.augur.engine.Ranked
-import com.muthukumar.augur.engine.Rung
-import com.muthukumar.augur.engine.Thompson
-import com.muthukumar.augur.engine.Weights
-import com.muthukumar.augur.engine.blendedP
+import com.muthukumar.augur.engine.Choice
+import com.muthukumar.augur.engine.Moment
+import com.muthukumar.augur.engine.RankerModel
+import com.muthukumar.augur.engine.RankerTrainer
+import com.muthukumar.augur.engine.Signal
+import com.muthukumar.augur.engine.UsageLog
+import com.muthukumar.augur.engine.Use
 import java.time.ZoneId
-import kotlin.random.Random
 
 /** One `Launch` row, as replay needs it. */
 data class RLaunch(
@@ -28,34 +16,27 @@ data class RLaunch(
     val pkg: String,
     val screenOnId: Long,
     val homeOriginated: Boolean,
-    /** Set for a shortcut launched through Augur: counted under `pkg/shortcutId`, like live. */
+    /** Set for a shortcut launched through Augur: learned under `pkg/shortcutId`, like live. */
     val shortcutId: String? = null,
-    /** `LaunchSource` name. ONGOING launches (the ongoing pill) are counted but never scored: they aren't guesses. */
+    /** `LaunchSource` name. */
     val source: String? = null,
 ) {
-    val scored: Boolean get() = source != "ONGOING"
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
+
+    /** Opened from home by looking for it: what the row tries to have ready. The dock, the ongoing pill and peeks aren't. */
+    val wanted: Boolean get() = homeOriginated && (source == null || source in LOOKED_FOR)
+
+    fun toUse(placeId: Long?) = Use(id, ts, key, pkg, screenOnId, placeId, fromHome = homeOriginated && source != "ONGOING")
+
+    private companion object { val LOOKED_FOR = setOf("PREDICTION_ROW", "SEARCH", "APP_LIST") }
 }
 
 /** The screen session's context (`ScreenOn` → `ContextSnapshot`) a launch happened in. */
 data class RContext(val placeId: Long?, val motion: String, val headphones: Boolean, val charging: Boolean)
 
-/**
- * The raw tables replay reads. Only raw rows: derived (and seeded) counts are never read, so
- * seeding is excluded by construction. [notes] are `NotificationEvent` rows (the boost); [shown]
- * is each screen session's `Shown` ROW keys (L4's shown-but-not-launched negatives).
- */
-class ReplayData(
-    launches: List<RLaunch>,
-    val contexts: Map<Long, RContext>,
-    notes: List<Note> = emptyList(),
-    val shown: Map<Long, List<String>> = emptyMap(),
-    /** `ClipSeen` rows (step 5 idea 1): the clip feature of each launch. */
-    clips: List<com.muthukumar.augur.engine.ClipMark> = emptyList(),
-) {
-    val clips: List<com.muthukumar.augur.engine.ClipMark> = clips.sortedWith(compareBy<com.muthukumar.augur.engine.ClipMark> { it.seenTs }.thenBy { it.clipTs })
+/** The raw rows replay reads: launches (in time order here) and their sessions' contexts. */
+class ReplayData(launches: List<RLaunch>, val contexts: Map<Long, RContext>) {
     val launches: List<RLaunch> = launches.sortedWith(compareBy<RLaunch> { it.ts }.thenBy { it.id })
-    val notes: List<Note> = notes.sortedWith(compareBy<Note> { it.ts }.thenBy { it.pkg }.thenBy { it.sender }.thenBy { it.conversation })
 }
 
 data class Window(val start: Long, val end: Long) {
@@ -67,275 +48,112 @@ data class Window(val start: Long, val end: Long) {
     }
 }
 
-/** Which launches are scored. The spec scores home-originated launches; ALL also scores the rest. */
-enum class Scope { HOME, ALL }
+/**
+ * How often the app you opened was where the row could show it, in percent: first in the row
+ * ([top1]), on the row's first page ([onRow]). [rest] is [onRow] without your most-opened app: one
+ * app that is always first hides how the other slots do. [mrr] is the mean of 1 ÷ rank.
+ */
+data class Metrics(val top1: Double, val onRow: Double, val rest: Double?, val mrr: Double, val n: Int)
 
-/** A configuration under test. */
-sealed interface Config {
-    val label: String
-
-    /** [rungs] may include L3: slot 4 then comes from a simulated bandit. L3 has no weight. */
-    data class Blend(val rungs: Set<Rung>, val weights: Weights = Weights.DEFAULT, val tuned: Boolean = false) : Config {
-        override val label: String get() {
-            val ordered = Rung.entries.filter { it in rungs }
-            val name = ordered.joinToString("+")
-            return if (!tuned) name else "TUNED $name (" + ordered.filter { it != Rung.L3 }.joinToString("/") { "%.2f".format(weights[it]) } + ")"
-        }
-    }
-
-    /** Reference: most recently launched first. */
-    data object Recent : Config { override val label = "RECENT" }
-
-    /** Reference: most launched first. */
-    data object Frequent : Config { override val label = "FREQUENT" }
+/** One launch to predict: every candidate's signals and habit score just before it, and which one it was. */
+class EvalPoint(val launchId: Long, val ts: Long, val keys: List<String>, val target: Int, val signals: Array<DoubleArray>, val habit: DoubleArray) {
+    fun toChoice() = Choice(signals, target)
 }
 
-/** Top-1 and top-4 are percentages (points); MRR is 0–1. */
-data class Metrics(val top1: Double, val top4: Double, val mrr: Double, val n: Int)
-
 /**
- * One scored launch: every rung's log-probabilities over the candidates as they stood just
- * before it, plus what the two references and the L3 bandit need. The rungs' state never depends
- * on the blend weights, so one streaming pass serves every configuration and the whole weight grid.
- */
-class EvalPoint(
-    val launchId: Long,
-    val ts: Long,
-    val keys: List<String>,
-    val target: Int,
-    val logProbs: Map<Rung, DoubleArray>,
-    val lastTs: LongArray,
-    val launches: DoubleArray,
-    /** L3's context bucket (4-hour block × place) at this launch. */
-    val bucket: String,
-    /** The fresh clip's type at this launch, if any (the clip check scores these on their own). */
-    val clip: String? = null,
-)
-
-/**
- * The replay harness (spec: Evaluation tooling). Resets all derived state, streams launches in
- * time order and, at each scored launch in the held-out window, ranks the candidates with the
- * context as it was, records the launched candidate's rank, then applies the launch as an update.
+ * Replays the log: at each launch you looked for on home, what would the row have offered just
+ * before it? The candidates are the apps seen by then, plus the launched one, minus the docked ones,
+ * which the row never shows. The dock's history isn't logged, so an app counts as docked from its
+ * launch out of the dock until its next launch out of the row.
  *
- * Leakage-free by construction: the ranking at a launch reads only counts built from earlier
- * launches, the candidates are the apps launched before it plus the launched app itself, the
- * boost reads only earlier notifications and launches, L4's model is trained on launches before
- * the window ([L4Training]), and the simulated bandit learns from earlier scored launches only.
+ * Leakage-free by construction: a [Moment] reads only the launches before the one it predicts.
  */
-class ReplayHarness(
-    private val zone: ZoneId,
-    private val halfLifeMs: Long = Counts.DEFAULT_HALF_LIFE_MS,
-    /** L2 reads the clip feature; the clip on/off check runs the harness both ways. */
-    private val useClip: Boolean = true,
-) {
+class ReplayHarness(private val zone: ZoneId) {
 
-    /** The same harness with L2's clip feature off (the clip on/off check). */
-    fun withoutClip() = ReplayHarness(zone, halfLifeMs, useClip = false)
-
-    /** One launch in the stream: its context (with the boost as of just before it) and the keys seen before it. */
-    class Step(val launch: RLaunch, val ctx: Ctx, val seen: Set<String>, val engine: Engine)
-
-    /**
-     * Streams [data] in time order up to [until], calling [visit] before each launch is applied.
-     * Launches without a session context can't be replayed and are skipped.
-     */
-    fun stream(data: ReplayData, until: Long, model: LinearModel? = null, visit: (Step) -> Unit) {
-        val engine = Engine(Counts(halfLifeMs), model, useClip = useClip)
+    fun points(data: ReplayData, from: Long, until: Long): List<EvalPoint> {
+        val log = UsageLog(zone)
+        data.launches.forEach { log.add(it.toUse(data.contexts[it.screenOnId]?.placeId)) }
         val seen = sortedSetOf<String>()
-        val lastInSession = HashMap<Long, String>()
-        val boost = BoostTracker()
-        var nextNote = 0
-        for (l in data.launches) {
-            if (l.ts > until) break
-            while (nextNote < data.notes.size && data.notes[nextNote].ts <= l.ts) boost.onNote(data.notes[nextNote++])
-            val c = data.contexts[l.screenOnId]
-            if (c != null) {
-                val ctx = Ctx(
-                    ts = l.ts,
-                    hourOfWeek = HourOfWeek.of(l.ts, zone),
-                    isWeekend = HourOfWeek.isWeekend(l.ts, zone),
-                    placeId = c.placeId,
-                    motion = c.motion,
-                    headphones = c.headphones,
-                    charging = c.charging,
-                    prevPkg = lastInSession[l.screenOnId],
-                    boosted = boost.boosted(l.ts),
-                    clip = com.muthukumar.augur.engine.ClipFeature.at(l.ts, data.clips),
+        val docked = HashSet<String>()
+        val out = ArrayList<EvalPoint>()
+        data.launches.forEachIndexed { n, l ->
+            if (l.ts > until) return out
+            if (l.source == "PREDICTION_ROW") docked -= l.pkg
+            if (l.ts >= from && l.wanted && l.pkg !in docked) {
+                val keys = (seen + l.key).filter { it !in docked }.sorted()
+                val m = Moment(log, l.ts, data.contexts[l.screenOnId]?.placeId, log.prevPkg(n), n)
+                out += EvalPoint(
+                    l.id, l.ts, keys, keys.indexOf(l.key),
+                    signals = Array(keys.size) { i -> DoubleArray(Signal.entries.size).also { m.signals(keys[i], it) } },
+                    habit = DoubleArray(keys.size) { m.habitScore(keys[it]) },
                 )
-                visit(Step(l, ctx, seen, engine))
-                engine.onLaunch(ctx, Cand(l.pkg, l.shortcutId))
-                seen += l.key
-                lastInSession[l.screenOnId] = l.pkg
             }
-            boost.onLaunch(l.pkg, l.ts)
-        }
-    }
-
-    fun collect(data: ReplayData, window: Window, scope: Scope, model: LinearModel? = null, rungs: List<Rung> = SCORED_RUNGS): List<EvalPoint> {
-        val points = ArrayList<EvalPoint>()
-        stream(data, window.end, model) { s ->
-            val l = s.launch
-            if (l.ts !in window || !l.scored || (scope == Scope.HOME && !l.homeOriginated)) return@stream
-            val keys = (s.seen + l.key).sorted()
-            val cands = keys.map { Cand(it) }
-            points += EvalPoint(
-                launchId = l.id,
-                ts = l.ts,
-                keys = keys,
-                target = keys.indexOf(l.key),
-                logProbs = s.engine.logProbs(rungs, s.ctx, cands),
-                lastTs = LongArray(keys.size) { s.engine.counts.lastTs(keys[it]) ?: Long.MIN_VALUE },
-                launches = DoubleArray(keys.size) { s.engine.counts.launches(keys[it]) },
-                bucket = ContextBucket.of(s.ctx.hourOfWeek, s.ctx.placeId),
-                clip = s.ctx.clip,
-            )
-        }
-        return points
-    }
-
-    /**
-     * The launched candidate's rank (1-based) at each point under [config]; ties go to the smaller
-     * key, as in `Engine.rank`. With L3, slot 4 is the bandit's pick from ranks 4–12 (seeded, and
-     * learning in point order: a hit only when the launched app is the pick), so ranks depend on
-     * the points before.
-     */
-    fun ranks(points: List<EvalPoint>, config: Config): IntArray {
-        if (config is Config.Blend && Rung.L3 in config.rungs) return banditRanks(points, config)
-        return IntArray(points.size) { rank(points[it], config) }
-    }
-
-    /** One point's rank without L3. */
-    fun rank(p: EvalPoint, config: Config): Int {
-        val score = scorer(p, config)
-        val t = score(p.target)
-        var rank = 1
-        for (i in p.keys.indices) {
-            if (i == p.target) continue
-            val s = score(i)
-            if (s > t || (s == t && i < p.target)) rank++ // keys are sorted, so a smaller index is a smaller key
-        }
-        return rank
-    }
-
-    private fun scorer(p: EvalPoint, config: Config): (Int) -> Double = when (config) {
-        is Config.Blend -> {
-            val rungs = config.rungs.filter { it != Rung.L3 }
-            val lps = rungs.map { p.logProbs.getValue(it) }
-            val w = DoubleArray(rungs.size) { config.weights[rungs[it]] }
-            val score = DoubleArray(p.keys.size) { i -> var s = 0.0; for (r in lps.indices) s += w[r] * lps[r][i]; s }
-            val mixed = blendedP(score, if (Rung.L0 in rungs) p.logProbs.getValue(Rung.L0) else null) // as Engine.rank
-            val f: (Int) -> Double = { i -> mixed[i] }
-            f
-        }
-        Config.Recent -> { i -> p.lastTs[i].toDouble() }
-        Config.Frequent -> { i -> p.launches[i] }
-    }
-
-    private fun banditRanks(points: List<EvalPoint>, config: Config.Blend): IntArray {
-        val arms = BanditArms()
-        val thompson = Thompson(arms, Random(L3_SEED))
-        return IntArray(points.size) { k ->
-            val p = points[k]
-            val score = scorer(p, config)
-            val s = DoubleArray(p.keys.size) { score(it) }
-            val order = p.keys.indices.sortedWith(compareByDescending<Int> { s[it] }.thenBy { it })
-            val pool = order.withIndex().filter { (it.index + 1) in Thompson.POOL }.map { Ranked(Cand(p.keys[it.value]), 0.0, null) }
-            val pick = thompson.pick(pool, p.bucket)?.cand?.key
-            val final = if (pick == null) order else {
-                val pi = p.keys.indexOf(pick)
-                order.take(3) + pi + order.drop(3).filter { it != pi }
-            }
-            if (pick != null) arms.reward(pick, p.bucket, hit = p.keys[p.target] == pick)
-            final.indexOf(p.target) + 1
-        }
-    }
-
-    fun evaluate(points: List<EvalPoint>, config: Config): Metrics {
-        if (points.isEmpty()) return Metrics(0.0, 0.0, 0.0, 0)
-        var top1 = 0
-        var top4 = 0
-        var rr = 0.0
-        for (r in ranks(points, config)) {
-            if (r == 1) top1++
-            if (r <= 4) top4++
-            rr += 1.0 / r
-        }
-        val n = points.size
-        return Metrics(100.0 * top1 / n, 100.0 * top4 / n, rr / n, n)
-    }
-
-    /**
-     * Grid search over the blend weights of [rungs] (step 0.25, range 0–2), maximising top-4 on
-     * the held-out window. Ties: higher MRR, then the first in grid order. A single weighted rung
-     * has nothing to tune (scaling it doesn't change the order), so it keeps its default weight.
-     * L3 has no weight; when it is in [rungs], every grid point is evaluated with the bandit slot.
-     */
-    fun tune(points: List<EvalPoint>, rungs: Set<Rung>): Pair<Weights, Metrics> {
-        val ordered = Rung.entries.filter { it in rungs && it != Rung.L3 }
-        val default = Config.Blend(rungs)
-        if (ordered.size < 2 || points.isEmpty()) return Weights.DEFAULT to evaluate(points, default)
-        val steps = (0..8).map { it * 0.25 }
-        var best: Pair<Weights, Metrics>? = null
-        fun visit(i: Int, acc: List<Double>) {
-            if (i == ordered.size) {
-                if (acc.all { it == 0.0 }) return
-                val w = Weights(Weights.DEFAULT.w + ordered.zip(acc).toMap())
-                val m = evaluate(points, Config.Blend(rungs, w))
-                val b = best
-                if (b == null || m.top4 > b.second.top4 || (m.top4 == b.second.top4 && m.mrr > b.second.mrr)) best = w to m
-                return
-            }
-            for (s in steps) visit(i + 1, acc + s)
-        }
-        visit(0, emptyList())
-        return best!!
-    }
-
-    companion object {
-        /** The blended rungs replay scores (L3 is simulated on top of them). */
-        val SCORED_RUNGS = listOf(Rung.L0, Rung.L1, Rung.L2, Rung.L4, Rung.NB)
-        /** Spec: "L3 uses a seeded RNG in replay". */
-        const val L3_SEED = 3L
-    }
-}
-
-/**
- * L4's training set (spec): positives are launches; negatives are the shown-but-not-launched
- * candidates of that screen session plus 10 random candidates, over the last 8 weeks before
- * [end]. The L0–L2 features are computed from the counts as they stood just before each launch,
- * so the phone's weekly job and replay build the same examples from the same raw rows.
- */
-class L4Training(private val harness: ReplayHarness) {
-
-    fun examples(data: ReplayData, end: Long, windowMs: Long = L4Trainer.TRAIN_WINDOW_MS): List<L4Example> {
-        val out = ArrayList<L4Example>()
-        val from = end - windowMs
-        harness.stream(data, end - 1) { s ->
-            val l = s.launch
-            if (l.ts < from) return@stream
-            val keys = (s.seen + l.key).sorted()
-            val cands = keys.map { Cand(it) }
-            val lps = L4Features.DENSE.map { s.engine.logProbs(it, s.ctx, cands) }
-            val index = keys.withIndex().associate { it.value to it.index }
-            fun example(key: String, label: Double) {
-                val i = index.getValue(key)
-                out += L4Example(L4Features.crosses(s.ctx, key), DoubleArray(lps.size) { lps[it][i] }, label)
-            }
-            example(l.key, 1.0)
-            val negatives = LinkedHashSet<String>()
-            data.shown[l.screenOnId].orEmpty().forEach { if (it != l.key && it in index) negatives += it }
-            val others = keys.filter { it != l.key && it !in negatives }
-            val rnd = Random(L4Trainer.SEED xor l.id)
-            others.shuffled(rnd).take(L4Trainer.RANDOM_NEGATIVES).forEach { negatives += it }
-            negatives.forEach { example(it, 0.0) }
+            if (l.source == "DOCK") docked += l.pkg
+            seen += l.key
         }
         return out
     }
 
-    /** The model as the weekly job would have trained it at [end]. Null when there is nothing to learn from. */
-    fun train(data: ReplayData, end: Long): LinearModel? {
-        val ex = examples(data, end)
-        if (ex.none { it.label > 0.0 }) return null
-        return L4Trainer.train(ex)
+    /** The launched app's 1-based rank; ties go to the smaller key, as in `Ranker.rank`. [model] null: habit alone. */
+    fun rank(p: EvalPoint, model: RankerModel?): Int {
+        val score = if (model == null) p.habit else DoubleArray(p.keys.size) { model.score(p.signals[it]) }
+        val t = score[p.target]
+        return 1 + score.indices.count { it != p.target && (score[it] > t || (score[it] == t && it < p.target)) }
+    }
+
+    /** [slots]: the row's first page. */
+    fun evaluate(points: List<EvalPoint>, model: RankerModel?, slots: Int): Metrics {
+        if (points.isEmpty()) return Metrics(0.0, 0.0, null, 0.0, 0)
+        val ranks = points.map { rank(it, model) }
+        val favourite = points.groupingBy { it.keys[it.target] }.eachCount().maxWith(compareBy<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key }).key
+        val others = ranks.filterIndexed { i, _ -> points[i].let { it.keys[it.target] } != favourite }
+        fun share(l: List<Int>, top: Int) = 100.0 * l.count { it <= top } / l.size
+        return Metrics(share(ranks, 1), share(ranks, slots), if (others.isEmpty()) null else share(others, slots), ranks.sumOf { 1.0 / it } / ranks.size, ranks.size)
+    }
+}
+
+/** One row of a replay: which ranking, and how it did in the window. */
+data class ResultRow(val label: String, val metrics: Metrics)
+
+/**
+ * [habitOnly]: the learned ranker lost to plain habit, so habit ranks the row until it wins again.
+ * [reason] says it in numbers. [trainedOn]: how many launches the learned ranker had to learn from.
+ */
+data class ReplayReport(val window: Window, val slots: Int, val rows: List<ResultRow>, val habitOnly: Boolean, val reason: String, val trainedOn: Int) {
+    fun metrics(label: String): Metrics = rows.first { it.label == label }.metrics
+}
+
+/**
+ * The weekly check. The ranker is trained as it would have been when [Window] began (the 8 weeks
+ * before it) and has to do at least as well in the window as habit alone.
+ */
+class ReplayRun(private val harness: ReplayHarness) {
+
+    /** [prior]: what training starts from. The CLI passes zeros, because the shipped weights may have been fitted on the very window it scores. */
+    fun run(data: ReplayData, window: Window, slots: Int, prior: RankerModel = RankerModel.SHIPPED): ReplayReport {
+        val points = harness.points(data, window.start - TRAIN_WINDOW_MS, window.end)
+        val (held, before) = points.partition { it.ts in window }
+        val learned = RankerTrainer.train(before.map { it.toChoice() }, prior)
+        val habit = harness.evaluate(held, null, slots)
+        val mine = harness.evaluate(held, learned, slots)
+        val shipped = harness.evaluate(held, RankerModel.SHIPPED, slots)
+        val lost = held.size >= MIN_LAUNCHES && mine.onRow < habit.onRow - MARGIN_POINTS
+        val reason = when {
+            held.size < MIN_LAUNCHES -> "Checked weekly from $MIN_LAUNCHES launches a week; this week had ${held.size}"
+            lost -> "Habit alone had your app ready %.0f%% of the time, what Augur learned %.0f%%".format(habit.onRow, mine.onRow)
+            else -> "Your app was ready %.0f%% of the time, against %.0f%% by habit alone".format(mine.onRow, habit.onRow)
+        }
+        return ReplayReport(window, slots, listOf(ResultRow(LEARNED, mine), ResultRow(HABIT, habit), ResultRow(SHIPPED, shipped)), lost, reason, before.size)
+    }
+
+    companion object {
+        const val LEARNED = "LEARNED"
+        const val HABIT = "HABIT"
+        const val SHIPPED = "SHIPPED"
+        const val TRAIN_WINDOW_MS = Moment.WINDOW_MS
+        /** Fewer launches than this in the window decide nothing. */
+        const val MIN_LAUNCHES = 100
+        /** A week of launches can't tell apart rankings closer than this. */
+        const val MARGIN_POINTS = 1.0
     }
 }

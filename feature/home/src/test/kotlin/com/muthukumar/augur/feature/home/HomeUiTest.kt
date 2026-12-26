@@ -89,10 +89,7 @@ class HomeUiTest {
         widgets = emptyList(),
         ctx = snapshot.toCtx(),
         snapshot = snapshot,
-        contextId = 0,
         placeName = "Office",
-        rungMask = 1,
-        shown = emptyList(),
     )
 
     private fun shows(vararg keys: String) = keys.forEach { compose.onNodeWithTag("slot:$it").assertExists() }
@@ -103,12 +100,13 @@ class HomeUiTest {
     @Test
     fun `row does not recompose while visible after a ranker update`() {
         var clock = t0
-        var hidden = row("a", "b", "c", null)
-        var refine = CompletableDeferred<LiveRow>()
+        var ranking = row("a", "b", "c", null)
+        var ingested = CompletableDeferred<Unit>()
         val gate = RowGate(
             scope = CoroutineScope(Dispatchers.Unconfined),
             now = { clock },
-            compute = { isRefine -> if (isRefine) refine.await() else hidden },
+            prepare = { { ranking } },
+            beforeRefine = { ingested.await() },
         )
         var compositions = 0
         compose.setContent {
@@ -119,49 +117,54 @@ class HomeUiTest {
             }
         }
 
-        // Return home: the row worked out while hidden is swapped in.
+        // Return home: the row is ranked with what was read while hidden, before the first frame.
         gate.onHidden()
         gate.onShown()
         compose.waitForIdle()
         shows("a", "b", "c")
         val settled = compositions
 
-        // A fresh ranking arrives 400 ms after display: too late, nothing on screen changes.
-        clock += 400
-        refine.complete(row("x", "y", "z", "w"))
+        // A fresh ranking arrives 600 ms after display: too late, nothing on screen changes.
+        clock += 600
+        ranking = row("x", "y", "z", "w")
+        ingested.complete(Unit)
         compose.waitForIdle()
         shows("a", "b", "c")
         hides("x", "y", "z", "w")
         assertEquals("the row recomposed while visible", settled, compositions)
         assertEquals(listOf("x", "y", "z", "w"), gate.latest?.keys) // kept for what isn't on screen
 
-        // Within 300 ms but after the first touch: still nothing changes.
-        hidden = row("a", "b", "c", null)
-        refine = CompletableDeferred()
+        // In time but after the first touch: still nothing changes.
+        ranking = row("a", "b", "c", null)
+        ingested = CompletableDeferred()
         gate.onHidden()
         gate.onShown()
         compose.waitForIdle()
         val touched = compositions
         gate.onTouch()
-        refine.complete(row("x", "y", "z", "w"))
+        ranking = row("x", "y", "z", "w")
+        ingested.complete(Unit)
         compose.waitForIdle()
         shows("a", "b", "c")
         assertEquals(touched, compositions)
 
-        // Within 300 ms and untouched: the one allowed refinement applies.
-        refine = CompletableDeferred()
+        // In time and untouched: the one allowed refinement applies.
+        ranking = row("a", "b", "c", null)
+        ingested = CompletableDeferred()
         gate.onHidden()
         gate.onShown()
         clock += 100
-        refine.complete(row("a", "q", "c", null))
+        ranking = row("a", "q", "c", null)
+        ingested.complete(Unit)
         compose.waitForIdle()
         shows("a", "q", "c")
         hides("b")
 
-        // The next return home shows the next row.
-        hidden = row("d", "q", "c", "e")
-        refine = CompletableDeferred()
+        // The next return home shows the row for that moment, not for the moment home was left.
+        ranking = row("a", "b", "c", null)
+        ingested = CompletableDeferred()
         gate.onHidden()
+        ranking = row("d", "q", "c", "e")
         gate.onShown()
         compose.waitForIdle()
         shows("d", "q", "c", "e")
@@ -169,7 +172,7 @@ class HomeUiTest {
 
     @Test
     fun `a correction clears only its own slot`() {
-        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, compute = { row("a", "b", "c", "d") })
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, prepare = { { row("a", "b", "c", "d") } })
         compose.setContent { AugurTheme { PredictionRow(gate.row.collectAsState().value, 0, actions) } }
         gate.onShown()
         compose.waitForIdle()
@@ -182,7 +185,8 @@ class HomeUiTest {
     @Test
     fun `after a bounce, the next candidate takes the slot before the first frame`() {
         val hidden = row("a", "b", "c", "d").copy(more = listOf(entry("e", 5), entry("f", 6)))
-        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, compute = { isRefine -> if (isRefine) null else hidden })
+        // The refinement never comes.
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, prepare = { { hidden } }, beforeRefine = { CompletableDeferred<Unit>().await() })
         compose.setContent { AugurTheme { PredictionRow(gate.row.collectAsState().value, 0, actions) } }
         gate.onHidden()
         gate.onShown(bounced = "b")
@@ -202,7 +206,8 @@ class HomeUiTest {
         // place and nothing cleared τ for its slot, so slot 1 went blank.
         val hidden = row("a", "b", "c", "d").copy(more = listOf(entry("e", 5)))
         val fresh = row(null, "b", "c", "d").copy(more = listOf(entry("f", 5), entry("g", 6)))
-        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, compute = { isRefine -> if (isRefine) fresh else hidden })
+        var ranking = hidden
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), now = { t0 }, prepare = { { ranking } }, beforeRefine = { ranking = fresh })
         compose.setContent { AugurTheme { PredictionRow(gate.row.collectAsState().value, 0, actions) } }
         gate.onHidden()
         gate.onShown(bounced = "a")
