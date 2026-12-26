@@ -24,6 +24,8 @@ data class PermissionState(
     val writeSettings: Boolean = false,
     val calendar: Boolean = false,
     val contacts: Boolean = false,
+    val callLog: Boolean = false,
+    val phone: Boolean = false,
 )
 
 @Singleton
@@ -49,6 +51,8 @@ class Permissions @Inject constructor(@ApplicationContext private val context: C
             writeSettings = android.provider.Settings.System.canWrite(context),
             calendar = has(Manifest.permission.READ_CALENDAR),
             contacts = has(Manifest.permission.READ_CONTACTS),
+            callLog = has(Manifest.permission.READ_CALL_LOG),
+            phone = has(Manifest.permission.CALL_PHONE),
         )
     }
 

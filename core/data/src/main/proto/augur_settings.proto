@@ -69,6 +69,8 @@ message AugurSettings {
   double row_stickiness = 36;
   // Daily limits: how many opens a day before an app's tile is full, by package. Missing = no limit.
   map<string, int32> daily_limits = 37;
+  // People chosen to appear on home: address-book lookup keys only, never a name or number.
+  repeated string callers = 38;
 }
 
 message RankerState {
