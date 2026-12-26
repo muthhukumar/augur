@@ -24,6 +24,7 @@ keystore.properties
 design/.publish/
 
 # Internal notes and design sketches (kept local, not published)
+AGENTS.md
 PROGRESS.md
 .tastelab/
 google-services.json
