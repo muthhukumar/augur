@@ -9,10 +9,10 @@ class SearchMatcherTest {
 
     @Test fun prefixBeatsWordStartBeatsFuzzy() {
         val ranked = SearchMatcher.rank(apps, "t", { it })
-        // Prefix matches A–Z, then word-start ("Sleep Timer"), then fuzzy ("Settings", "Photos", "Podcasts", "Calculator").
+        // Prefix matches A–Z, then word-start ("Sleep Timer"), then those that only have the letter somewhere ("Settings", "Photos", "Podcasts", "Calculator").
         assertEquals(listOf("Tasks", "Team Chat", "Translate", "Sleep Timer"), ranked.take(4).map { it.first })
         assertEquals(MatchKind.WORD_START, ranked[3].second)
-        assertEquals(MatchKind.FUZZY, ranked.last().second)
+        assertEquals(MatchKind.SCATTERED, ranked.last().second)
     }
 
     @Test fun fuzzyIsAnInOrderSubsequence() {

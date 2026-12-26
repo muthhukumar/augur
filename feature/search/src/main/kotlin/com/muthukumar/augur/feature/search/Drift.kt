@@ -15,7 +15,20 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.currentCoroutineContext
 
 /** A place between the field and the results: [among] is 0 in the field, 1 among the results. All in dp. */
-internal data class At(val x: Float, val y: Float, val size: Float, val among: Float)
+internal data class At(val x: Float, val y: Float, val size: Float, val among: Float) {
+    /** The same place, smaller around its middle: how a result looks as it appears and as it goes. */
+    fun smaller() = At(x + size * (1 - SMALL) / 2, y + size * (1 - SMALL) / 2, size * SMALL, among)
+    /** Fallen out of the field. */
+    fun fallen() = At(x, y + FALL, size * SHRUNK, among)
+    fun into(a: FloatArray) { a[0] = x; a[1] = y; a[2] = size; a[3] = among }
+
+    private companion object {
+        const val SMALL = .8f
+        /** How far an app falls that doesn't match, and how small it gets on the way. */
+        const val FALL = 70f
+        const val SHRUNK = .7f
+    }
+}
 
 /**
  * A thing's place while it moves, and how much of it is [there]. Read it where layers are placed or drawn, after [frame]:
@@ -47,19 +60,35 @@ internal class Piece(from: At, there: Float, here: Boolean) {
     var frame by mutableIntStateOf(0)
         private set
 
+    /** Goes to [to]. One that can't be seen isn't fetched from where it was last: it appears from [near], next to its place. */
+    fun come(to: At, near: At) {
+        if (gone) { near.into(now); now[THERE] = 0f; speed.fill(0f) }
+        aim(to, here = true)
+    }
+
+    /** Leaves the page. A result fades where it stands; an app of the field falls out of it. */
+    fun leave(from: At) {
+        if (!here) return
+        aim(if (goal[AMONG] == 1f) At(goal[0], goal[1], goal[2], 1f).smaller() else from.fallen(), here = false)
+    }
+
     fun aim(to: At, here: Boolean) {
         this.here = here
         if (here) gone = false
-        goal[0] = to.x; goal[1] = to.y; goal[2] = to.size; goal[3] = to.among; goal[4] = if (here) 1f else 0f
+        to.into(goal); goal[THERE] = if (here) 1f else 0f
         still = now.contentEquals(goal) && speed.all { it == 0f }
     }
 
     /** Goes on for [seconds] on a spring of [pull] that never swings past its goal. False once it is there. */
     fun step(seconds: Float, pull: Float): Boolean {
         if (still) return false
-        val left = exp(-pull * seconds)
+        val usual = exp(-pull * seconds)
         still = true
         for (i in now.indices) {
+            // What leaves is out of the way before the others are at their places.
+            val quick = i == THERE && !here
+            val pull = if (quick) pull * QUICK else pull
+            val left = if (quick) exp(-pull * seconds) else usual
             val off = now[i] - goal[i]
             val c = speed[i] + pull * off
             now[i] = goal[i] + (off + c * seconds) * left
@@ -75,6 +104,9 @@ internal class Piece(from: At, there: Float, here: Boolean) {
     private companion object {
         /** As near as this is there: a tenth of a dp, and as little as that for the ones that count in shares. */
         val CLOSE = floatArrayOf(.1f, .1f, .1f, .0002f, .004f)
+        const val AMONG = 3
+        const val THERE = 4
+        const val QUICK = 1.6f
     }
 }
 

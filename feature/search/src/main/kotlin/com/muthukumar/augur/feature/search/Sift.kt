@@ -2,7 +2,9 @@ package com.muthukumar.augur.feature.search
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -88,11 +90,10 @@ import kotlinx.coroutines.delay
 private const val ACTIONS = 44f
 private const val BASE = ACTIONS + 20f
 private const val TOP = 6f
-/** How far an app falls that doesn't match, and how small it gets on the way. */
-private const val FALL = 70f
-private const val SHRUNK = .7f
 /** How much is left of the other apps while a letter is held. */
 private const val OTHERS = .2f
+/** How fast words go that come again at another place. */
+private const val HUSH_MS = 70
 /** Every picture is drawn at its largest size once, and scaled from there. */
 internal val PICTURE = ResultPlan.BEST.dp
 
@@ -107,6 +108,8 @@ private class Thing(val key: String, app: AppEntry? = null, person: ShortcutEntr
 }
 
 private fun Spot.at() = At(x, y, size, if (part == Part.FIELD) 0f else 1f)
+/** Where it appears from when it isn't there yet. */
+private fun Spot.near() = at().let { if (part == Part.FIELD) it.fallen() else it.smaller() }
 
 /** What he can do here. One object for as long as the page is open. */
 @Stable
@@ -139,13 +142,15 @@ private class Leaving {
  * The search page. All his apps are there at once, as icons over the wallpaper. As he types, the ones that don't match
  * fall away and the rest come down to the text field and grow; what his own apps found comes out of their icons. The
  * best result is always right above the text field. There are no boxes and no second page: a thing keeps its picture
- * and only its place and size change, so he can follow it.
+ * and only its place and size change, so he can follow it. Only what he sees moves: a result that doesn't match any more
+ * fades where it stands, and one that wasn't there appears in its place. [nothing] says that nothing matches.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Sift(
     query: String,
     results: List<SearchResult>?,
+    nothing: Boolean,
     apps: List<AppEntry>,
     people: List<ShortcutEntry>?,
     tiles: Map<Tile, TileState>,
@@ -211,7 +216,8 @@ internal fun Sift(
     LaunchedEffect(things, drift) {
         for (t in things) {
             val to = t.spot.at()
-            pieces[t.key]?.aim(if (t.here) to else to.copy(y = to.y + FALL, size = to.size * SHRUNK), t.here)
+            val piece = pieces[t.key] ?: continue
+            if (t.here) piece.come(to, near = t.spot.near()) else piece.leave(to)
         }
         drift.run(pieces.values) { if (leaving.sweep { pieces[it]?.gone != false }) gone++ }
     }
@@ -225,10 +231,10 @@ internal fun Sift(
             for (t in things) key(t.key) {
                 val seen = t.seen
                 val piece = remember {
-                    val from = (seen.result as? SearchResult.Found)?.let { pieces["app:${it.app.key}"]?.at }
-                    val home = if (t.index >= 0) field.app(t.index).at() else null
-                    // A result comes out of the app that found it, an app from its place in the field.
-                    Piece(from ?: home ?: t.spot.at().let { if (seen.person == null) it.copy(y = it.y - 24f) else it }, if (seen.result == null && t.here) 1f else 0f, t.here).also { pieces[t.key] = it }
+                    // A result comes out of the icon of the app that found it, while that can be seen.
+                    val icon = (seen.result as? SearchResult.Found)?.let { pieces["app:${it.app.key}"] }?.takeIf { it.there > .5f }
+                    val inField = seen.result == null
+                    Piece(icon?.at ?: if (inField) t.spot.at() else t.spot.near(), if (inField && t.here) 1f else 0f, t.here).also { pieces[t.key] = it }
                 }
                 DisposableEffect(piece) { onDispose { if (pieces[t.key] === piece) pieces -= t.key } }
                 val dim = remember(az, t.index, typing) {
@@ -266,10 +272,9 @@ internal fun Sift(
         }
     }
 
-    if (typing && results!!.isNotEmpty() && results.all { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Locked || it is SearchResult.AllowContacts }) Text(
-        "Nothing on this phone matches “$query”", color = Tint.colors.ink2,
-        modifier = Modifier.align(Alignment.BottomStart).padding(start = SIDE.dp, end = SIDE.dp, bottom = plan.high.dp).semantics { liveRegion = LiveRegionMode.Polite },
-    )
+    AnimatedVisibility(nothing, Modifier.align(Alignment.BottomStart).padding(start = SIDE.dp, end = SIDE.dp, bottom = plan.high.dp), enter = fadeIn(motion.page()), exit = fadeOut(motion.page())) {
+        Text("Nothing on this phone matches “$query”", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Tint.colors.ink2)
+    }
     AnimatedVisibility(!typing, Modifier.align(Alignment.BottomCenter), enter = fadeIn(motion.page()), exit = fadeOut(motion.page())) { Actions(tiles, touch.tile, gap = ((width - 2 * SIDE - 6 * ACTIONS) / 5).dp) }
     val keyboard = LocalSoftwareKeyboardController.current
     if (!typing && !fits && az.letters.size > 1) {
@@ -292,11 +297,20 @@ private fun ThingOnPage(
     val motion = Tint.motion
     val part = t.part
     val look = t.result?.let { look(it, tiles, copied) }
-    // The words stay as they were while they fade out, after the thing has gone back to the field.
+    // The words stay as they were while they fade out: after the thing has gone back to the field, or before they come
+    // again at another place, beside it instead of under it.
     val said = remember { arrayOfNulls<Pair<Look, Part>>(1) }
-    if (look != null) said[0] = look to part
-    val (words, spoken) = said[0] ?: (null to part)
-    val speaks = animateFloatAsState(if (look != null) 1f else 0f, motion.page(), label = "speaks")
+    var again by remember { mutableIntStateOf(0) }
+    val (words, spoken) = remember(look, part, again) {
+        if (look != null && said[0].let { it == null || it.second == part }) said[0] = look to part
+        said[0] ?: (null to part)
+    }
+    val speaks = remember { Animatable(0f) }
+    LaunchedEffect(look != null, part) {
+        if (look == null) { speaks.animateTo(0f, motion.page()); return@LaunchedEffect }
+        if (spoken != part) { speaks.animateTo(0f, tween(HUSH_MS)); said[0] = look to part; again++ }
+        speaks.animateTo(1f, motion.page())
+    }
     val heard by remember { derivedStateOf { speaks.value > 0f } }
     val shade = animateFloatAsState(dust.takeIf { part == Part.FIELD } ?: 0f, motion.page(), label = "dust")
     val lit = animateFloatAsState(if (dim.value) OTHERS else 1f, motion.page(), label = "lit")
@@ -330,8 +344,7 @@ private fun ThingOnPage(
             Constraints(
                 maxWidth = when {
                     spoken == Part.BESIDE -> ((width - 2 * SIDE) / ResultPlan.BESIDES - 4f).dp.roundToPx()
-                    wide -> (all - size - gap - (more?.width?.plus(gap / 2) ?: 0)).coerceAtLeast(0)
-                    else -> (width / 2).dp.roundToPx()
+                    else -> ((width - spoken.edge - spoken.size - 8f).dp.roundToPx() - gap - (more?.width?.plus(gap / 2) ?: 0)).coerceAtLeast(0)
                 },
             ),
         )

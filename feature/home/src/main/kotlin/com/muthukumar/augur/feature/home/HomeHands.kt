@@ -211,6 +211,7 @@ internal class HomeHands(
         override suspend fun people() = vm.recentPeople()
         override suspend fun contacts() = vm.contacts()
         override fun askForContacts() = actions.askForContacts()
+        override suspend fun wake() = vm.wakeApps()
         override fun ask(query: String) = vm.ask(query)
         override fun open(app: AppEntry, find: Find) { start(if (app.pkg == Northstar.PKG) vm.northstar.intent(find.id) else vm.atlas.intent(find.id.substringAfter(':'), note = find.id.startsWith("note:"))) }
         override fun lookIn(app: AppEntry, query: String) { start(Seal.intent(query)) }

@@ -48,6 +48,26 @@ class DriftTest {
         assertFalse(p.gone)
     }
 
+    @Test fun `a result that doesn't match any more fades where it stands`() {
+        val p = Piece(best, 1f, here = true)
+        p.leave(field)
+        var frames = 0
+        while (p.step(1 / 120f, pull)) {
+            assertTrue("it stays inside the place it had: ${p.at}", p.x >= best.x && p.y >= best.y && p.x + p.size <= best.x + best.size + .1f && p.y + p.size <= best.y + best.size + .1f)
+            if (!p.gone) frames++
+        }
+        assertTrue("and is soon out of the way: $frames frames", p.gone && frames < 30)
+    }
+
+    @Test fun `one that can't be seen appears at its place, it isn't fetched from where it was`() {
+        val p = Piece(field, 1f, here = true)
+        p.leave(field)
+        while (p.step(1 / 120f, pull)) Unit
+        p.come(best, near = best.smaller())
+        do assertTrue("${p.at}", p.x >= best.x && p.y >= best.y && p.y <= best.y + best.size) while (p.step(1 / 120f, pull))
+        assertEquals(best, p.at)
+    }
+
     @Test fun `the keyboard sliding in decides once what stands where`() {
         val room = Room(IntSize(1080, 2200))
         room.waited() // nothing known of a keyboard yet

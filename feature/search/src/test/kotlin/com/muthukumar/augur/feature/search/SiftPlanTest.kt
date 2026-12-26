@@ -26,9 +26,13 @@ class SiftPlanTest {
         assertTrue(spots.values.all { it.x >= 0f && it.x + it.size <= 360f })
     }
 
-    @Test fun `one other app is a row like the rest`() {
-        val spots = ResultPlan(named("Camera", "Clock") + web, 360f).spots
-        assertEquals(listOf(Part.BEST, Part.ROW, Part.ROW), spots.values.map { it.part })
+    @Test fun `rows that come and go never move the apps`() {
+        val apps = named("Camera", "Clock", "Canva")
+        val row = SearchResult.Found(app("Northstar"), Find("1", "Call", "Today"))
+        val alone = ResultPlan(apps, 360f).spots
+        val among = ResultPlan(listOf(apps[0], row, apps[1], web, apps[2]), 360f).spots
+        assertEquals(alone, among.filterKeys { it in alone })
+        assertEquals("the last of the others stays an icon", alone.getValue(apps[1].key), ResultPlan(apps.take(2) + web, 360f).spots.getValue(apps[1].key))
     }
 
     @Test fun `the field leaves room for the letters only when it scrolls`() {

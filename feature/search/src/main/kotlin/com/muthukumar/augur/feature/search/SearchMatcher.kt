@@ -2,13 +2,23 @@ package com.muthukumar.augur.feature.search
 
 import java.text.Normalizer
 
-/** How a label matches, best first: from its start, from the start of a word, or its letters in order (fuzzy). */
-enum class MatchKind { PREFIX, WORD_START, FUZZY }
+/**
+ * How a label matches, best first: from its start, from the start of a word, with its first letter and the others in
+ * order somewhere after it (fuzzy), or with all of them in order somewhere (scattered).
+ */
+enum class MatchKind {
+    PREFIX, WORD_START, FUZZY, SCATTERED;
+
+    /** The letters stand together, as he typed them. */
+    val close get() = this < FUZZY
+}
 
 object SearchMatcher {
     // Compiled once: folding used to build a Regex for every character of every label on every
     // keystroke, which made typing in search lag.
     private val MARKS = Regex("\\p{M}+")
+    /** Words he can't see: after a letter or two they would only come and go again. */
+    private const val MIN_KEYWORD = 3
 
     /**
      * A label folded once: its folded text and where its words start. Match against this instead of
@@ -54,7 +64,7 @@ object SearchMatcher {
 
         var j = 0
         for (c in l) if (j < q.length && c == q[j]) j++
-        return if (j == q.length) MatchKind.FUZZY else null
+        return if (j < q.length) null else if (l[0] == q[0]) MatchKind.FUZZY else MatchKind.SCATTERED
     }
 
     /** [label] folded, and for each folded character the index of the label character it came from. */
@@ -126,17 +136,17 @@ object SearchMatcher {
 
     /**
      * A built-in action: its name, or its name without punctuation ("wifi" for Wi-Fi), by prefix
-     * or word start; or a [PreparedAction.keywords] word by prefix from 2 letters ("torch" finds
+     * or word start; or a [PreparedAction.keywords] word by prefix from 3 letters ("torch" finds
      * Flashlight). No fuzzy: an action shouldn't crowd app results.
      */
     fun matchAction(prepared: PreparedAction, foldedQuery: String): MatchKind? {
         val q = foldedQuery
         if (q.isEmpty()) return null
-        matchPrepared(prepared.labelPrepared, q)?.takeIf { it != MatchKind.FUZZY }?.let { return it }
+        matchPrepared(prepared.labelPrepared, q)?.takeIf { it.close }?.let { return it }
         prepared.plainPrepared?.let { plain ->
-            matchPrepared(plain, q)?.takeIf { it != MatchKind.FUZZY }?.let { return it }
+            matchPrepared(plain, q)?.takeIf { it.close }?.let { return it }
         }
-        if (q.length < 2) return null
+        if (q.length < MIN_KEYWORD) return null
         return if (prepared.keywords.any { it.startsWith(q) }) MatchKind.WORD_START else null
     }
 

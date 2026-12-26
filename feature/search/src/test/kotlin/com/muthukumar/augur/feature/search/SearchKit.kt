@@ -67,6 +67,7 @@ internal class FakeHost(
     }
     override suspend fun contacts() = contacts
     override fun askForContacts() { did += "ask" }
+    override suspend fun wake() = Unit
     override fun ask(query: String): Flow<List<Asked>> {
         askedFor += query
         return answers(query)

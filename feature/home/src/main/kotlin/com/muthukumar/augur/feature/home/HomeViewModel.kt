@@ -430,6 +430,7 @@ class HomeViewModel @Inject constructor(
 
     /** Asks his own apps for [query]. */
     fun ask(query: String): Flow<List<Asked>> = box.ask(query)
+    suspend fun wakeApps() = box.wake()
 
     fun likelihood(key: String): Double = rows.latest()?.p?.get(key) ?: 0.0
 

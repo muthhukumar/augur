@@ -7,6 +7,7 @@ import com.muthukumar.augur.core.context.Seal
 import com.muthukumar.augur.core.context.Todo
 import com.muthukumar.augur.feature.search.Asked
 import com.muthukumar.augur.feature.search.Find
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,8 @@ import javax.inject.Singleton
 /** Search asks his own apps too. Each says what it has as soon as it can; Seal is locked and is only offered. */
 @Singleton
 class OneBox @Inject constructor(private val catalog: AppCatalog, private val northstar: Northstar, private val atlas: Atlas, private val clock: Clock, private val zone: ZoneId) {
+    suspend fun wake() = coroutineScope { launch { northstar.wake() }; launch { atlas.wake() }; Unit }
+
     fun ask(query: String): Flow<List<Asked>> = channelFlow {
         val tasks = catalog.find(Northstar.PKG)?.let { Asked(it, null) }
         val library = catalog.find(Atlas.PKG)?.let { Asked(it, null) }

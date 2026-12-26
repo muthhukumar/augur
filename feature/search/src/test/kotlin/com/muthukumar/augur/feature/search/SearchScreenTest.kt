@@ -40,6 +40,7 @@ import dev.tint.TintTheme
 import java.time.Duration
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -330,6 +331,55 @@ class SearchScreenTest {
         pass()
         waitFor("Update PAN address")
         assertEquals(before, top(hasText("Maps")), 0.5f)
+    }
+
+    @Test fun `what his apps found stays while they look for the next letter`() {
+        val northstar = app("Northstar")
+        val gate = CompletableDeferred<Unit>()
+        val find = Find("f1", "Update PAN address", "A task, for Friday")
+        show(FakeHost(listOf(northstar), answers = { query -> flow {
+            emit(listOf(Asked(northstar, null)))
+            if (query == "pana") gate.await()
+            emit(listOf(Asked(northstar, if (query == "pan") listOf(find) else emptyList())))
+        } }))
+        field.performTextInput("pan")
+        pass()
+        waitFor("Update PAN address")
+        pass(600)
+        val before = top(hasText("Update PAN address"))
+        field.performTextInput("a")
+        pass(1_000)
+        assertEquals("not gone, and not moved", before, top(hasText("Update PAN address")), .5f)
+        rule.runOnIdle { gate.complete(Unit) }
+        pass(600)
+        rule.onNode(hasText("Update PAN address")).assertDoesNotExist()
+    }
+
+    @Test fun `that nothing matches is said once, when every app has answered`() {
+        val northstar = app("Northstar")
+        val gate = CompletableDeferred<Unit>()
+        show(FakeHost(listOf(northstar, app("Quiz")), answers = { query -> flow {
+            emit(listOf(Asked(northstar, null)))
+            if (query == "quil") gate.await() else if (query == "quilt") awaitCancellation()
+            emit(listOf(Asked(northstar, emptyList())))
+        } }))
+        val nothing = hasText("Nothing on this phone matches", substring = true)
+        field.performTextInput("qui")
+        waitFor("Quiz")
+        pass(600)
+        field.performTextInput("l")
+        pass(250)
+        rule.onNode(nothing).assertDoesNotExist()
+        rule.onNodeWithText("Quiz").assertIsDisplayed() // the page stays as it is for a moment, instead of changing twice
+        pass(600)
+        waitFor("Look up “quil”")
+        rule.onNode(nothing).assertDoesNotExist()
+        rule.runOnIdle { gate.complete(Unit) }
+        pass(600)
+        rule.onNode(nothing).assertIsDisplayed()
+        field.performTextInput("t")
+        pass(300)
+        rule.onNodeWithText("Nothing on this phone matches “quilt”").assertIsDisplayed()
     }
 
     /** The space that is left above a keyboard. */

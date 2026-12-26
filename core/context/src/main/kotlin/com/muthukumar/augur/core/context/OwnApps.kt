@@ -35,6 +35,9 @@ internal class Door(private val context: Context, private val authority: String)
         Simulator.door(context, authority, method, arg, extras) ?: runCatching { context.contentResolver.call(authority, method, arg, extras) }.getOrNull()
     }
 
+    /** Starts the app in the background, without asking it anything. */
+    suspend fun wake() = withContext(Dispatchers.IO) { runCatching { context.contentResolver.acquireUnstableContentProviderClient(authority)?.close() } }
+
     /** What [method] answers, or null when the app isn't ready to say. */
     suspend fun read(method: String, arg: String? = null): Bundle? = ask(method, arg)?.takeIf { it.getBoolean("ready") }
     /** Has the app do [method]. What it did is asked again at once. */
@@ -101,6 +104,7 @@ class Northstar @Inject constructor(@ApplicationContext private val context: Con
     suspend fun star(id: String): Boolean = door.does("star", id)
     suspend fun move(ids: List<String>, day: LocalDate, evening: Boolean = false): Boolean =
         ids.isEmpty() || door.does("move", extras = Bundle().apply { putStringArray("ids", ids.toTypedArray()); putLong("day", day.toEpochDay()); if (evening) putBoolean("evening", true) })
+    suspend fun wake() { door.wake() }
     suspend fun find(query: String): List<Todo>? = door.read("find", query)?.items("tasks")?.map(::todo)
 
     fun intent(id: String?): Intent = Intent(Intent.ACTION_VIEW, Uri.parse("northstar://open")).setClassName(PKG, "$PKG.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -132,6 +136,7 @@ class Atlas @Inject constructor(@ApplicationContext private val context: Context
         door.read("tonight")?.items("items")?.map { Reading(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("site").orEmpty(), it.getInt("minutes"), it.getFloat("progress"), it.getBoolean("today")) }
     }
 
+    suspend fun wake() { door.wake() }
     suspend fun find(query: String): List<Kept>? = door.read("find", query)?.items("items")
         ?.map { Kept(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("detail").orEmpty(), it.getString("kind").orEmpty(), it.getBoolean("note")) }
 
