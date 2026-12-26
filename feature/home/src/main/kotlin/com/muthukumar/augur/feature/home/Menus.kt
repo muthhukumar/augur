@@ -31,12 +31,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.CaptureTarget
 import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.TileSuggestion
+import com.muthukumar.augur.core.data.AwayForm
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.SearchPosition
@@ -53,6 +55,7 @@ import dev.tint.Switch
 import dev.tint.Text
 import dev.tint.ThinSlider
 import dev.tint.Tint
+import dev.tint.pressable
 
 /** What a menu is about, at its top. */
 @Composable
@@ -66,10 +69,11 @@ internal fun MenuTitle(title: String, detail: String? = null) {
 /** The wallpaper was held: what can be added, what is hidden, and where to go for the rest. */
 @Composable
 internal fun ColumnScope.HomeMenu(
-    layout: HomeLayout, onPutAway: (() -> Unit)?, onPeople: () -> Unit, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
+    layout: HomeLayout, onPutAway: (() -> Unit)?, onAway: () -> Unit, onPeople: () -> Unit, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
 ) {
     MenuTitle("Home", "Hold a part of home to change it")
     if (onPutAway != null) MenuItem("Put home away", Icons.EyeOff, trailing = "Or pinch", onClick = onPutAway)
+    MenuItem("Put away as", (layout.awayForm ?: AwayForm.BUBBLE).icon, trailing = layout.awayForm?.title ?: "Changes daily", onClick = onAway)
     MenuItem("Add a widget", Icons.Plus, onClick = onAddWidget)
     MenuItem("People you call", AugurIcons.Call, onClick = onPeople)
     for (z in HomeZone.entries.filter(layout::isHidden)) MenuItem("Show the ${z.title.lowercase()}", Icons.Eye) { onShow(z) }
@@ -78,6 +82,18 @@ internal fun ColumnScope.HomeMenu(
     MenuItem("What Augur learned", Icons.Spark, onClick = onLearned)
     MenuItem("Settings", AugurIcons.Gear, onClick = onSettings)
 }
+
+/** What home is once it is put away. When it is, the change shows behind the menu at once. */
+@Composable
+internal fun ColumnScope.AwayMenu(layout: HomeLayout, today: AwayForm, onChange: (HomeLayout) -> Unit) {
+    MenuTitle("When home is put away", "A tap opens it, holding it opens this")
+    for (form in AwayForm.entries) MenuItem(form.title, form.icon, trailing = if (form == today) "Now" else null) { onChange(layout.copy(awayForm = form)) }
+    MenuDivider()
+    Toggle("Another one every day", layout.awayForm == null) { onChange(layout.copy(awayForm = if (it) null else today)) }
+    Toggle("Always start put away", layout.startsAway, "It goes back once you open something") { onChange(layout.copy(startsAway = it)) }
+}
+
+private val AwayForm.icon get() = when (this) { AwayForm.BUBBLE -> AugurIcons.Bubble; AwayForm.HOLE -> AugurIcons.Hole; AwayForm.CAT -> AugurIcons.Cat }
 
 /** A part of home was held. Changes show behind the menu as they are made. */
 @Composable
@@ -97,7 +113,7 @@ internal fun ColumnScope.PartMenu(
         HomeZone.DOCK -> Steps("Apps", layout.dockSlots, 1..HomeLayout.MAX_DOCK) { onChange(layout.copy(dockSlots = it)) }
         HomeZone.PEOPLE -> MenuItem("Choose people", Icons.Check, onClick = onPeople)
         HomeZone.SEARCH -> {
-            Toggle("Actions you may want", quickActions, onQuickActions)
+            Toggle("Actions you may want", quickActions, onChange = onQuickActions)
             val top = layout.search == SearchPosition.TOP
             MenuItem(if (top) "Move to the bottom" else "Move to the top of the screen", if (top) AugurIcons.Down else AugurIcons.Up) {
                 onChange(layout.copy(search = if (top) SearchPosition.BOTTOM else SearchPosition.TOP))
@@ -210,9 +226,12 @@ internal fun ColumnScope.CaptureMenu(targets: List<CaptureTarget>, onPick: (Capt
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = Tint.type.row, color = Tint.colors.ink, modifier = Modifier.weight(1f))
+private fun Toggle(label: String, on: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).pressable(scale = .97f, role = Role.Switch) { onChange(!on) }.padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(top = 6.dp, end = 10.dp, bottom = 6.dp)) {
+            Text(label, style = Tint.type.row, color = Tint.colors.ink)
+            if (detail != null) Text(detail, style = Tint.type.caption, color = Tint.colors.ink2)
+        }
         Switch(on, onChange, label = label)
     }
 }

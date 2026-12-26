@@ -33,12 +33,11 @@ import kotlinx.coroutines.withContext
 /** The menu of whatever is held, growing out of where it is. An app has a card instead ([GrownCard]). */
 @Composable
 internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions: HomeActions, onPutAway: (() -> Unit)?) {
-    // The last one stays while its menu closes.
+    // The last one stays while its menu closes, with the lines it had.
     var shown by remember { mutableStateOf(held) }
-    if (held != null) shown = held
+    var putAway by remember { mutableStateOf(onPutAway) }
+    if (held != null) { shown = held; putAway = onPutAway }
     val it = shown ?: return
-    // As it was when it opened: its lines don't change while it closes.
-    val putAway = remember(it) { onPutAway }
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val room = with(density) { window.width.toDp() } - 20.dp
@@ -64,6 +63,7 @@ private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, ac
         is Held.Home -> HomeMenu(
             layout,
             onPutAway = onPutAway?.let { { vm.hold(null); it() } },
+            onAway = { vm.hold(Held.Away(held.at)) },
             onPeople = { vm.show(Cover.People) },
             onAddWidget = { vm.show(Cover.Widgets) },
             onShow = { vm.hold(null); vm.change(layout.withHidden(it, false)) },
@@ -71,6 +71,8 @@ private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, ac
             onLearned = { vm.hold(null); actions.open(Door.LEARNED) },
             onSettings = { vm.hold(null); actions.open(Door.SETTINGS) },
         )
+
+        is Held.Away -> AwayMenu(layout, today = layout.formOn(dayOf(now)), onChange = vm::change)
 
         is Held.Person -> PersonMenu(held.friend, onWrite = { vm.hold(null); hands.write(held.friend) }, onChoose = { vm.show(Cover.People) }, onDrop = { vm.hold(null); vm.dropCaller(held.friend.key) })
 

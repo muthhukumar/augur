@@ -26,6 +26,8 @@ sealed interface Held {
     data class Person(val friend: Friend, override val at: Rect?) : Held
     /** The wallpaper. */
     data class Home(override val at: Rect?) : Held
+    /** Home put away. */
+    data class Away(override val at: Rect?) : Held
 }
 
 /** What the parts of home do when they are touched, and the icons they draw. */

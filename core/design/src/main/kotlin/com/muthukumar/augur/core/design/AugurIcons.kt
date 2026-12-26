@@ -8,6 +8,9 @@ private fun c(cx: Float, cy: Float, r: Float) = "M${cx - r} ${cy}a$r $r 0 1 0 ${
 object AugurIcons {
     val Flashlight = TintIcon("flashlight", "M7.5 3.5h9v3l-2.5 3.5v9.5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7.5 6.5z", "M7.5 6.5h9M12 12.5v2.5")
     val Moon = TintIcon("moon", "M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z")
+    val Bubble = TintIcon("bubble", c(12f, 12f, 8f), "M7.8 10.5a4.6 4.6 0 0 1 2.7-2.7")
+    val Hole = TintIcon("hole", c(12f, 12f, 4.6f), "M7.600 10.700C4.500 12 2.700 13.500 3 14.500c.5 1.500 5.300 1.100 10.300-.6s8.200-4.200 7.700-5.700c-.3-1-2.300-1.200-5.200-.6")
+    val Cat = TintIcon("cat", "M5 5l4 3.300a8.500 8.500 0 0 1 6 0L19 5v7.500a7 7 0 0 1-14 0z", "M9.300 12v.7M14.700 12v.7")
     val Battery = TintIcon("battery", "M5.5 8h11A1.5 1.5 0 0 1 18 9.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 14.5v-5A1.5 1.5 0 0 1 5.5 8z", "M20.5 11v2M7 11v2M10 11v2")
     val Timer = TintIcon("timer", c(12f, 13.5f, 7f), "M12 13.5V9.5M9.5 3.5h5M12 3.5v3")
     val Alarm = TintIcon("alarm", c(12f, 13f, 6.8f), "M12 9.5V13l2.3 1.7M4 6.5l3-2.5M20 6.5l-3-2.5")
