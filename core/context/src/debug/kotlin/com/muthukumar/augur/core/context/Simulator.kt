@@ -13,8 +13,11 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
+import android.provider.CallLog
+import android.view.Gravity
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 
@@ -102,8 +105,25 @@ internal object Simulator {
     fun installing(context: Context): List<Installing> =
         if (samples(context)) listOf(Installing(1, "Signal", null, 0.62f, 71_000_000L)) else emptyList()
 
+    /** People for his address book there, with their pictures when `tools/sim.py --faces` gave some. */
+    fun friends(context: Context): List<Friend> = if (!samples(context)) emptyList() else
+        listOf("Amma", "Karthik", "Appa", "Divya", "Priya", "Ravi Shankar").mapIndexed { i, name ->
+            Friend("sim-$i", name, listOf("90000 0000$i"), context.filesDir.resolve("sim-faces/$i.jpg").takeIf { it.exists() }?.let(Uri::fromFile))
+        }
+
+    /** He talks to the first of them about now every day, to the second an hour ago on most days. */
+    fun calls(context: Context): List<RawCall> = if (!samples(context)) emptyList() else {
+        val now = System.currentTimeMillis()
+        (1..13).flatMap { d ->
+            listOf(RawCall("9000000000", now - d * 86_400_000L + d * 60_000, CallLog.Calls.OUTGOING_TYPE), RawCall("9000000001", now - d * 86_400_000L - 3 * 3_600_000, CallLog.Calls.INCOMING_TYPE)).take(if (d % 3 == 0) 1 else 2)
+        }
+    }
+
     fun start(context: Context, app: AppEntry): Boolean {
         if (running) context.startActivity(Intent(Intent.ACTION_MAIN).setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return running
     }
 }
+
+/** The simulator has no wallpaper: the picture `tools/sim.py --wallpaper` put there. */
+fun simulatorWallpaper(context: Context): Drawable? = BitmapFactory.decodeFile("${context.filesDir}/sim-wallpaper")?.let { BitmapDrawable(context.resources, it).apply { gravity = Gravity.FILL } }

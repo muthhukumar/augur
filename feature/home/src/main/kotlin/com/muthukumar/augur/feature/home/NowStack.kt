@@ -74,7 +74,6 @@ import com.muthukumar.augur.core.design.OnGround
 import com.muthukumar.augur.core.design.rememberAppHue
 import com.muthukumar.augur.core.design.rememberAugurHaptics
 import com.muthukumar.augur.engine.Usual
-import dev.tint.HueBar
 import dev.tint.Icon
 import dev.tint.IconButton
 import dev.tint.Icons
@@ -173,7 +172,7 @@ private fun groundOf(now: Now, touch: NowTouch): Ground {
     return when {
         now is Now.Said || now is Now.Needs -> Grounds.wrong
         app != null && hue != null -> Grounds.deep(hue)
-        app != null -> Grounds.quietFull()
+        app != null -> Grounds.quiet()
         else -> Grounds.deep(
             when (now) {
                 is Now.Night -> 275f

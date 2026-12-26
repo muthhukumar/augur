@@ -77,7 +77,17 @@ class PredictorTest {
     private suspend fun Predictor.scores(ts: Long, place: Long?): Map<String, Double> {
         refresh()
         val ctx = ContextSnapshot(0, ts, HourOfWeek.of(ts, zone), false, place, Motion.STILL, false, false, 2, null).toCtx()
-        return row(ctx, apps.map { Cand(it) }, policy(), Filters(), emptyList())!!.ranked.associate { it.cand.key to it.p }
+        return row(ctx, apps.map { Cand(it) }, emptySet(), policy(), Filters(), emptyList())!!.ranked.associate { it.cand.key to it.p }
+    }
+
+    @Test fun `an app in the dock is ranked but never suggested`() = runBlocking {
+        for (d in 0 until 5) session(t0 + d * 24 * hour, 1, "mail", "chat")
+        val p = predictor().apply { refresh() }
+        val ctx = ContextSnapshot(0, t0 + 5 * 24 * hour, HourOfWeek.of(t0, zone), false, 1, Motion.STILL, false, false, 2, null).toCtx()
+        val (ranked, row) = p.row(ctx, apps.map { Cand(it) }, setOf("mail"), p.policy(), Filters(), emptyList())!!
+        assertEquals("mail", ranked.first().cand.key)
+        assertEquals("chat", row.keys.first())
+        assertEquals(false, "mail" in row.keys || row.more.any { it.cand.key == "mail" })
     }
 
     @Test fun `launches added later count the same as if they had been there from the start`() = runBlocking {

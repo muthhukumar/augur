@@ -5,7 +5,7 @@ import com.muthukumar.augur.core.data.settings.HomeLayout as HomeLayoutProto
 
 /** The parts of home, stacked up from the bottom of the screen. */
 enum class HomeZone(val title: String) {
-    WIDGETS("Widgets"), ROW("Suggested apps"), DOCK("Dock"), SEARCH("Search bar");
+    WIDGETS("Widgets"), PEOPLE("People you call"), ROW("Suggested apps"), DOCK("Dock"), SEARCH("Search bar");
 }
 
 enum class SearchPosition { BOTTOM, TOP, HIDDEN }
@@ -18,10 +18,12 @@ data class HomeLayout(
     val order: List<HomeZone> = HomeZone.entries,
     val search: SearchPosition = SearchPosition.BOTTOM,
     val dockSlots: Int = 5,
-    val dockLabels: Boolean = false,
+    val peopleHidden: Boolean = false,
     val rowHidden: Boolean = false,
     /** How many lines of tiles the suggested apps take. */
     val rowLines: Int = MAX_LINES,
+    /** Home is gathered into its bubble, out of the wallpaper's way. */
+    val putAway: Boolean = false,
 ) {
     /** How many apps the row shows. */
     val rowSlots: Int get() = if (rowHidden) 0 else rowLines * TILES_IN_LINE
@@ -32,6 +34,7 @@ data class HomeLayout(
 
     fun isHidden(z: HomeZone): Boolean = when (z) {
         HomeZone.WIDGETS -> false // without widgets there is nothing to hide
+        HomeZone.PEOPLE -> peopleHidden
         HomeZone.ROW -> rowHidden
         HomeZone.DOCK -> dockSlots == 0
         HomeZone.SEARCH -> search == SearchPosition.HIDDEN
@@ -40,6 +43,7 @@ data class HomeLayout(
     /** Hide or show [z]; a shown dock comes back at its default size. */
     fun withHidden(z: HomeZone, hidden: Boolean): HomeLayout = when (z) {
         HomeZone.WIDGETS -> this
+        HomeZone.PEOPLE -> copy(peopleHidden = hidden)
         HomeZone.ROW -> copy(rowHidden = hidden)
         HomeZone.DOCK -> copy(dockSlots = if (hidden) 0 else dockSlots.takeIf { it > 0 } ?: DEFAULT.dockSlots)
         HomeZone.SEARCH -> copy(search = if (hidden) SearchPosition.HIDDEN else if (search == SearchPosition.HIDDEN) SearchPosition.BOTTOM else search)
@@ -60,7 +64,7 @@ data class HomeLayout(
     }
 
     fun normalized(): HomeLayout = copy(
-        order = (order.distinct() + HomeZone.entries).distinct(),
+        order = complete(order.distinct()),
         dockSlots = dockSlots.coerceIn(0, MAX_DOCK),
         rowLines = rowLines.coerceIn(1, MAX_LINES),
     )
@@ -69,9 +73,10 @@ data class HomeLayout(
         .addAllOrder(order.map { it.name })
         .setSearch(search.ordinal)
         .setDockSlots(dockSlots)
-        .setDockLabels(dockLabels)
+        .setPeopleHidden(peopleHidden)
         .setRowHidden(rowHidden)
         .setRowLinesOfTiles(rowLines)
+        .setPutAway(putAway)
         .build()
 
     companion object {
@@ -81,13 +86,19 @@ data class HomeLayout(
         const val TILES_IN_LINE = 4
         val DEFAULT = HomeLayout()
 
+        /** A zone that is new since the layout was saved goes right above the one that comes after it by default. */
+        private fun complete(order: List<HomeZone>): List<HomeZone> = HomeZone.entries.reversed().fold(order) { all, z ->
+            if (z in all) all else all.toMutableList().apply { add(HomeZone.entries.drop(z.ordinal + 1).firstNotNullOfOrNull { n -> indexOf(n).takeIf { it >= 0 } } ?: size, z) }
+        }
+
         fun of(p: HomeLayoutProto): HomeLayout = HomeLayout(
             order = p.orderList.mapNotNull { n -> HomeZone.entries.firstOrNull { it.name == n } },
             search = SearchPosition.entries.getOrElse(p.search) { SearchPosition.BOTTOM },
             dockSlots = p.dockSlots,
-            dockLabels = p.dockLabels,
+            peopleHidden = p.peopleHidden,
             rowHidden = p.rowHidden,
             rowLines = if (p.rowLinesOfTiles == 0) MAX_LINES else p.rowLinesOfTiles,
+            putAway = p.putAway,
         ).normalized()
     }
 }

@@ -73,8 +73,8 @@ class RowGateTest {
     }
 
     @Test fun `a log that is being read when home shows doesn't leave the row empty`() {
-        var busy = true
-        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), { t0 }, prepare = { { row("a").takeIf { !busy } } }, settle = { busy = false })
+        var busy = 3 // read by one after the other
+        val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), { t0 }, prepare = { { row("a").takeIf { busy == 0 } } }, settle = { busy-- })
         gate.onShown()
         assertEquals(listOf("a"), gate.row.value?.keys)
     }

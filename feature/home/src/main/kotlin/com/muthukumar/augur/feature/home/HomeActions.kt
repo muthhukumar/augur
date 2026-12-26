@@ -13,6 +13,8 @@ interface HomeActions {
     fun setUpWidget(id: Int)
     fun fix(missing: Missing)
     fun askForContacts()
+    /** Contacts, the call log and calling: what the people he calls need. */
+    fun askForPeople()
     fun showNotifications()
     fun open(door: Door)
     /** False when nothing on the phone handles it. */

@@ -21,23 +21,27 @@ permissions.
 
 ## What's inside
 
-- **Home screen** — widgets, suggested apps, a dock that never changes and search. A suggested app's
-  tile shows the app's sign; only the few you probably want now are in colour. No app grid; the full A–Z
-  list sits behind search, where apps you haven't opened for weeks fade.
+- **Home screen** — widgets, and on one sheet of clear glass the people you call, suggested apps, a dock
+  that never changes and search. Every app is a small sign; only the few you probably want now stand on a
+  disc of their colour. No app grid; the full A–Z list sits behind search, where apps you haven't opened for
+  weeks fade.
 - **No edit mode** — hold any part of home for its own small menu; hold and drag an app or a widget to
   move it.
 - **What is going on now** — above the suggested apps, at most three things, the first one open: calls,
-  directions, installs with their real progress, the app you were in before a long detour, how long until
-  your alarm at night, when the battery runs out, new apps, and anything Augur needs.
-- **People, not numbers** — who is waiting for an answer, by face, and since when.
+  directions, installs with their real progress, an app you open about now on most days, the app you were
+  in before a long detour, how long until your alarm at night, when the battery runs out, new apps, and anything Augur needs.
+- **People you call** — you choose who, Augur learns when from the phone's call log. At the time you usually
+  talk, or after a missed call, that person opens up with a call button. A tap on a face calls.
+- **People, not numbers** — who is waiting for an answer, by face.
 - **Your own limits** — a daily number of opens per app, set by dragging a line over your last 14 days. The
-  tile fills up through the day and turns red past it. Nothing is ever blocked.
-- **Out of the way** — pinch home and it shrinks into the corner, so you can see the wallpaper.
+  disc fills up through the day and turns red past it. Nothing is ever blocked.
+- **Out of the way** — pinch home and all of it goes into a glass bubble in the corner, so the wallpaper is
+  free. It stays there until you tap the bubble, which lights up when someone writes or it is time to call.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
   every app with an A–Z strip to scrub.
-- **Hold an app** — its tile grows into a card: how often you opened it, your limit, its notifications, its
+- **Hold an app** — it grows into a card: how often you opened it, your limit, its notifications, its
   shortcuts, and "Not now".
 - **On-device context** — event logging and context sampling into an encrypted Room database.
 - **One learned ranker** — a small model over eleven signals (how often and how recently you use an
@@ -129,7 +133,8 @@ Change them if you distribute your build, so people do not confuse it with mine.
 
 - **You own your data.** Events, context samples and predictions stay in the app's encrypted
   database on the device.
-- It never keeps the words of a notification, the name of a song, the title of a meeting or a contact.
+- It never keeps the words of a notification, the name of a song or the title of a meeting. Of your contacts it
+  keeps only which ones you chose to have on home. The call log is read when needed and never copied.
 - Nothing leaves the phone. There is no sync, no backup and no upload.
 - Uninstalling the app deletes the database. Use the built-in export first if you want to keep it.
 - Because this is a launcher, it can see which apps you open. That is the point of the app, and the

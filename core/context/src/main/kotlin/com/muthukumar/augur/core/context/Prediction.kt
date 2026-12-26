@@ -58,6 +58,9 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** How many of the best apps come with a reason; the ones in the dock on top of that, so the suggested ones always have theirs. */
+private const val EXPLAINED = 12
+
 /** How the row is ranked now: with what Augur learned ([model]), or by habit alone (null). */
 data class RowPolicy(val model: RankerModel?, val config: RowConfig) {
     val rankedBy: RankedBy get() = if (model == null) RankedBy.HABIT else RankedBy.LEARNED
@@ -129,12 +132,12 @@ class Predictor @Inject constructor(
      * Ranks [cands] and builds the row. It reads memory only (about 2 ms for a phone full of apps), so
      * home can rank at the moment it is shown. Null while the log isn't loaded or is being refreshed.
      */
-    fun row(ctx: Ctx, cands: List<Cand>, policy: RowPolicy, filters: Filters, previous: List<String?>): RankedRow? {
+    fun row(ctx: Ctx, cands: List<Cand>, docked: Set<String>, policy: RowPolicy, filters: Filters, previous: List<String?>): RankedRow? {
         if (!mutex.tryLock()) return null
         android.os.Trace.beginSection("Augur.rank")
         try {
-            val ranked = (ranker ?: return null).rank(ctx, cands, policy.model)
-            val row = RowRanker(policy.config).rank(ranked, filters, previous, justUsed = ctx.prevPkg)
+            val ranked = (ranker ?: return null).rank(ctx, cands, policy.model, explainTop = EXPLAINED + docked.size)
+            val row = RowRanker(policy.config).rank(ranked.filter { it.cand.shortcutId != null || it.cand.pkg !in docked }, filters, previous, justUsed = ctx.prevPkg)
             return RankedRow(ranked, row)
         } finally {
             android.os.Trace.endSection()

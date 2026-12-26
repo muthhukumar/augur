@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.Contact
+import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ShortcutEntry
@@ -28,7 +29,7 @@ internal class HomeHands(
     private val haptics: AugurHaptics,
     private val drag: DockDrag,
     private val onMoving: (Boolean) -> Unit,
-) : HomeTouch, NowTouch, HoldTouch, PeopleTouch, WidgetTouch {
+) : HomeTouch, NowTouch, HoldTouch, PeopleTouch, CallTouch, WidgetTouch {
 
     /** You feel it when it didn't work; the now line says why. */
     fun attempt(work: suspend () -> Boolean) { vm.viewModelScope.launch { if (!work()) haptics.reject() } }
@@ -66,6 +67,30 @@ internal class HomeHands(
 
     override suspend fun face(w: Waiter, px: Int): Bitmap? = vm.face(w, px)
     override fun open(w: Waiter) = attempt { vm.open(w.note) }
+
+    // ---- the people he calls
+
+    override suspend fun photo(f: Friend, px: Int): Bitmap? = vm.photo(f, px)
+    override fun call(f: Friend) {
+        haptics.confirm()
+        if (actions.start(vm.callIntent(f))) vm.widgets.onLaunch() else { haptics.reject(); vm.say("No app on this phone can call") }
+    }
+    fun write(f: Friend) {
+        if (!actions.start(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", f.numbers.first(), null)))) { haptics.reject(); vm.say("No app on this phone sends messages") }
+    }
+
+    val peopleToChoose = object : PeopleToChoose {
+        override val chosen = vm.chosenCallers
+        override val contactsAllowed = vm.contactsAllowed
+        override val callsAllowed = vm.callsAllowed
+        override fun allowPeople() = actions.askForPeople()
+        override suspend fun often() = vm.calls.often()
+        override suspend fun everyone() = vm.calls.everyone()
+        override suspend fun times() = vm.calls.times()
+        override suspend fun photo(f: Friend, px: Int) = vm.photo(f, px)
+        override fun choose(key: String) { haptics.tick(); vm.chooseCaller(key) }
+        override fun drop(key: String) { haptics.tick(); vm.dropCaller(key) }
+    }
 
     // ---- what is going on now
 

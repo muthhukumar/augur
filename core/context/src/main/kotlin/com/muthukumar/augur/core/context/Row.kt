@@ -153,7 +153,9 @@ class RowGate(
         job = scope.launch {
             beforeRefine()
             val rank = prepare() ?: return@launch
-            val ranked = rank() ?: run { settle(); rank() } ?: return@launch
+            var ranked = rank()
+            for (again in 1..PATIENCE) if (ranked == null) { settle(); ranked = rank() }
+            if (ranked == null) return@launch
             val fresh = bouncedSlot?.let { ranked.filling(it) } ?: ranked
             latest = fresh
             val current = _row.value
@@ -172,6 +174,11 @@ class RowGate(
     fun clear(key: String) {
         _row.update { it?.without(key) }
         latest = latest?.without(key)
+    }
+
+    private companion object {
+        /** Others read the log too, right when home shows: something else can hold it again after [settle]. */
+        const val PATIENCE = 8
     }
 
     private fun publish(r: LiveRow) {
@@ -213,6 +220,8 @@ class RowGate(
 private class Prepared(
     val policy: RowPolicy,
     val cands: List<Cand>,
+    /** Apps in the dock: ranked, so home knows how likely they are, but never suggested. */
+    val docked: Set<String>,
     val filters: com.muthukumar.augur.engine.Filters,
     val apps: Map<String, AppEntry>,
     val shortcuts: Map<String, ShortcutEntry>,
@@ -324,7 +333,7 @@ class RowController @Inject constructor(
         val policy = predictor.policy()
 
         val apps = catalog.apps.value.distinctBy { it.pkg }
-        // Docked apps are one tap away, so they aren't candidates. Only the slots the layout shows:
+        // Docked apps are one tap away, so they aren't suggested. Only the slots the layout shows:
         // an app pinned past the dock's size isn't one tap away.
         val docked = db.homeDao().appMetaList().filter { (it.pinnedSlot ?: Int.MAX_VALUE) < layout.dockSlots }.map { it.pkg }.toSet()
         val shortcuts = shortcutCandidates() + personCandidates()
@@ -340,7 +349,8 @@ class RowController @Inject constructor(
 
         val p = Prepared(
             policy = policy,
-            cands = (apps.filter { it.pkg !in docked }.map { Cand(it.pkg) } + shortcuts.values.map { Cand(it.pkg, it.id) }).sortedBy { it.key },
+            cands = (apps.map { Cand(it.pkg) } + shortcuts.values.map { Cand(it.pkg, it.id) }).sortedBy { it.key },
+            docked = docked,
             filters = filters,
             apps = apps.associateBy { it.pkg },
             shortcuts = shortcuts,
@@ -360,7 +370,7 @@ class RowController @Inject constructor(
             ts = now, hourOfWeek = HourOfWeek.of(now, zone), isWeekend = HourOfWeek.isWeekend(now, zone), placeId = sampler.place(now) ?: p.snapshot.placeId,
         )
         val ctx = snapshot.toCtx()
-        val (ranked, row) = predictor.row(ctx, p.cands, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
+        val (ranked, row) = predictor.row(ctx, p.cands, p.docked, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
         fun entry(r: Ranked): RowEntry? {
             val app = p.apps[r.cand.pkg] ?: return null
             val s = if (r.cand.shortcutId == null) null else p.shortcuts[r.cand.key] ?: return null

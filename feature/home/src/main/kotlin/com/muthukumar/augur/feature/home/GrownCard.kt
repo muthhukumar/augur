@@ -89,7 +89,7 @@ internal fun GrownCard(held: Held.App?, ground: @Composable (Held.App) -> Ground
                         .graphicsLayer {
                             val p = progress.value
                             val from = it.at ?: Rect(place + Offset(size.width * .3f, size.height * .4f), Size(size.width * .4f, size.height * .2f))
-                            morphFrom(MorphOrigin(from, TILE_RADIUS), p, place.x, place.y)
+                            morphFrom(MorphOrigin(from, DISC_CELL / 2), p, place.x, place.y)
                             alpha = if (open) 1f else meltSurfaceAlpha(p)
                         }
                         .clip(shape).background(colors.color)

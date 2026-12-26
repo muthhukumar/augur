@@ -4,6 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import com.muthukumar.augur.core.context.Friend
+import com.muthukumar.augur.core.context.ToCall
+import org.junit.Assert.assertFalse
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +45,6 @@ import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Playback
 import com.muthukumar.augur.core.context.Position
-import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.design.AugurTheme
@@ -61,8 +66,8 @@ class HomePartsTest {
 
     private fun at(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
-    private fun suggestions(row: () -> LiveRow?, touch: HomeTouch = FakeTouch(), facts: (RowEntry) -> TileFacts = { TileFacts() }) = compose.setContent {
-        AugurTheme { Suggestions(row(), HomeLayout.DEFAULT, facts, null, canCarry = true, touch) }
+    private fun suggestions(row: () -> LiveRow?, touch: HomeTouch = FakeTouch(), news: (String) -> AppNews = { AppNews() }) = compose.setContent {
+        AugurTheme { row().let { Suggestions(it, HomeLayout.DEFAULT, it?.lit().orEmpty(), news, null, canCarry = true, touch) } }
     }
 
     // ------------------------------------------------------------ the suggested apps
@@ -76,7 +81,13 @@ class HomePartsTest {
         assertEquals(emptySet<String>(), row(null, null).lit())
     }
 
-    @Test fun `all tiles are the same size`() {
+    @Test fun `an app in the dock is in colour when it is one of the likeliest`() {
+        val row = row("a", "b", "c", p = listOf(.2, .05, .05)).copy(p = mapOf("a" to .2, "b" to .05, "c" to .05, "phone" to .3, "camera" to .01))
+        assertEquals(setOf("phone", "a"), row.lit(listOf("phone", "camera", "unknown")))
+        assertEquals(setOf("a"), row.lit(listOf("camera")))
+    }
+
+    @Test fun `all apps take the same room`() {
         suggestions({ row("a", "b", "c", "d", "e", "f", "g", "h", p = listOf(.6)) })
         assertEquals(1, "abcdefgh".map { at("tile:$it").size }.distinct().size)
     }
@@ -96,9 +107,9 @@ class HomePartsTest {
         assertEquals(first, at("tile:b"))
     }
 
-    @Test fun `a tile says how much of his limit is used, and how far past it he is`() {
+    @Test fun `TalkBack hears how much of his limit is used, and how far past it he is`() {
         var opens by mutableStateOf(15)
-        suggestions({ row("a", "b") }, facts = { if (it.key == "a") TileFacts(Limit("a", 20, opens)) else TileFacts() })
+        suggestions({ row("a", "b") }, news = { if (it == "a") AppNews(Limit("a", 20, opens)) else AppNews() })
         compose.onNodeWithTag("tile:a", useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Opened 15 of 20 times today"))
         opens = 23
         compose.onNodeWithTag("tile:a", useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Opened 23 of 20 times today"))
@@ -233,13 +244,23 @@ class HomePartsTest {
 
     // ------------------------------------------------------------ out of the wallpaper's way
 
-    @Test fun `a pinch makes home small and a touch brings it back`() {
+    @Test fun `a pinch puts home away, and only the bubble opens it again`() {
         lateinit var aside: Aside
+        val said = mutableListOf<Boolean>()
         var opened = 0
         compose.setContent {
             AugurTheme {
-                aside = rememberAside(Tint.motion, rememberAugurHaptics())
-                Box(Modifier.size(300.dp).testTag("page").pinchedAside(aside) {}) { Box(Modifier.size(300.dp).testTag("app").holdable({ opened++ }, {})) }
+                aside = rememberAside(Tint.motion, rememberAugurHaptics(), away = false) { said += it }
+                aside.bubble = with(LocalDensity.current) { Offset(200.dp.toPx(), 200.dp.toPx()) }
+                CompositionLocalProvider(LocalAside provides aside) {
+                    Box(Modifier.size(300.dp).testTag("page").pinchedAside(aside) {}) {
+                        Layout({ Box(Modifier.gathered().size(300.dp).testTag("app").holdable({ opened++ }, {})) }) { parts, c ->
+                            val app = parts.single().measure(c)
+                            layout(app.width, app.height) { if (!aside.isGone) app.place(0, 0) }
+                        }
+                        Bubble(aside, setOf("Asha called")) { aside.settle(away = false) }
+                    }
+                }
             }
         }
         fun pinch(from: Float, to: Float) = compose.onNodeWithTag("page").performTouchInput {
@@ -248,16 +269,65 @@ class HomePartsTest {
         pinch(.45f, .42f)
         compose.waitForIdle()
         assertEquals("a small pinch goes back", 0f, aside.progress, .01f)
+        assertFalse(aside.isAway)
         pinch(.45f, .15f)
         compose.waitForIdle()
-        assertEquals(1f, aside.progress, .01f)
-        assertTrue(aside.isSmall)
-        assertEquals("the app under the fingers didn't open", 0, opened)
-        compose.runOnUiThread { aside.settle(small = false) }
+        assertTrue(aside.isAway && aside.isGone)
+        compose.onNodeWithTag("page").performTouchInput { click(Offset(20f, 20f)) }
+        pinch(.15f, .45f)
+        compose.waitForIdle()
+        assertTrue("a tap or a pinch on the wallpaper leaves it away", aside.isAway && aside.isGone)
+        assertEquals("no app under the fingers opened", 0, opened)
+        compose.onNodeWithTag("bubble").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Home is put away. Asha called"))).performTouchInput { click() }
         compose.waitForIdle()
         assertEquals(0f, aside.progress, .01f)
+        assertEquals(listOf(true, false), said)
+        compose.onNodeWithTag("bubble").assertDoesNotExist()
         compose.onNodeWithTag("app").performTouchInput { click() }
         assertEquals(1, opened)
+    }
+
+    @Test fun `home comes back the way he left it`() {
+        lateinit var aside: Aside
+        compose.setContent { AugurTheme { aside = rememberAside(Tint.motion, rememberAugurHaptics(), away = true) { } } }
+        compose.waitForIdle()
+        assertTrue(aside.isAway && aside.isGone)
+    }
+
+    // ------------------------------------------------------------ the people he calls
+
+    private class FakeCalls : CallTouch {
+        val did = mutableListOf<String>()
+        override suspend fun photo(f: Friend, px: Int) = null
+        override fun call(f: Friend) { did += "call ${f.name}" }
+        override fun hold(held: Held) { did += "hold ${(held as Held.Person).friend.name}" }
+    }
+
+    private fun friend(name: String, due: Boolean = false, missed: Boolean = false) = ToCall(Friend(name, name, listOf("1"), null), due, if (missed) 1L else null)
+
+    @Test fun `four faces, a tap calls and a hold asks`() {
+        val touch = FakeCalls()
+        compose.setContent { AugurTheme { CallRow(listOf("Asha", "Bala", "Chitra", "Deepa", "Elan").map { friend(it) }, touch) } }
+        compose.onNodeWithTag("caller:Elan").assertDoesNotExist()
+        assertEquals(1, listOf("Asha", "Bala", "Chitra", "Deepa").map { at("caller:$it").size }.distinct().size)
+        compose.onNodeWithTag("caller:Bala").performTouchInput { click() }
+        compose.onNodeWithTag("caller:Deepa").performTouchInput { longClick() }
+        assertEquals(listOf("call Bala", "hold Deepa"), touch.did)
+    }
+
+    @Test fun `the one to call now opens up with their name, the others stay beside`() {
+        var people by mutableStateOf(listOf(friend("Asha"), friend("Bala"), friend("Chitra"), friend("Deepa")))
+        compose.setContent { AugurTheme { CallRow(people, FakeCalls()) } }
+        val height = at("callers").height
+        people = listOf(friend("Chitra", due = true), friend("Asha"), friend("Bala"), friend("Deepa"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Chitra", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(at("caller:Chitra").width > 3 * at("caller:Asha").width)
+        assertTrue(listOf("Asha", "Bala", "Deepa").map { at("caller:$it").left }.let { it == it.sorted() && it.first() > at("caller:Chitra").right })
+        assertEquals("nothing below it moves", height, at("callers").height)
+        people = listOf(friend("Bala", missed = true), friend("Asha"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Missed call", useUnmergedTree = true).assertIsDisplayed()
     }
 
     // ------------------------------------------------------------ the music
@@ -311,12 +381,24 @@ class HomePartsTest {
 
     // ------------------------------------------------------------ how home stacks up
 
+    private val zones = HomeZone.entries - HomeZone.PEOPLE
+
     private fun stack(widgets: Int, line: Int) = compose.setContent {
-        Box(Modifier.size(300.dp, 400.dp)) {
-            HomeStack(HomeZone.entries, searchOnTop = false, top = 0, moving = false, HomeMeasure(), now = { Box(Modifier.height(line.dp).testTag("line")) }) { z ->
-                Box(Modifier.height(if (z == HomeZone.WIDGETS) widgets.dp else 60.dp).testTag(z.name))
+        AugurTheme {
+            Box(Modifier.size(300.dp, 400.dp)) {
+                HomeStack(zones, searchOnTop = false, top = 0, moving = false, HomeMeasure(), now = { Box(Modifier.height(line.dp).testTag("line")) }) { z ->
+                    Box(Modifier.height(if (z == HomeZone.WIDGETS) widgets.dp else 60.dp).testTag(z.name))
+                }
             }
         }
+    }
+
+    @Test fun `what touches stands on one sheet of glass, the widgets on none`() {
+        val (w, p, r, d, s) = HomeZone.entries
+        assertEquals(listOf(listOf(w), listOf(p, r, d, s)), blocks(listOf(w, p, r, d, s)))
+        assertEquals(listOf(listOf(r), listOf(w), listOf(d, s)), blocks(listOf(r, w, d, s)))
+        assertEquals(listOf(listOf(d)), blocks(listOf(d)))
+        assertEquals(emptyList<List<HomeZone>>(), blocks(emptyList()))
     }
 
     @Test fun `the now line takes free space when there is some`() {
@@ -336,9 +418,11 @@ class HomePartsTest {
     @Test fun `faces are shown over the wallpaper, never over a widget or a card`() {
         var widgets by mutableIntStateOf(0)
         compose.setContent {
-            Box(Modifier.size(300.dp, 600.dp)) {
-                HomeStack(HomeZone.entries, searchOnTop = false, top = 0, moving = false, HomeMeasure(), people = { Box(Modifier.size(50.dp).testTag("people")) }, now = { Box(Modifier.height(130.dp).testTag("line")) }) { z ->
-                    Box(Modifier.height(if (z == HomeZone.WIDGETS) widgets.dp else 60.dp).testTag(z.name))
+            AugurTheme {
+                Box(Modifier.size(300.dp, 600.dp)) {
+                    HomeStack(zones, searchOnTop = false, top = 0, moving = false, HomeMeasure(), people = { Box(Modifier.size(50.dp).testTag("people")) }, now = { Box(Modifier.height(130.dp).testTag("line")) }) { z ->
+                        Box(Modifier.height(if (z == HomeZone.WIDGETS) widgets.dp else 60.dp).testTag(z.name))
+                    }
                 }
             }
         }
