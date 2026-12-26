@@ -15,6 +15,7 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.engine.Call
 import com.muthukumar.augur.engine.Calling
+import com.muthukumar.augur.engine.TalkTime
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,12 +82,31 @@ class Calls @Inject constructor(
         readFriends().sortedWith(compareBy<Friend, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.key })
     }
 
+    private class Read(val ts: Long, val friends: List<Friend>, val calls: List<RawCall>)
+
+    @Volatile private var read: Read? = null
+
     /** The up to 8 he talks to most (last 56 days), to offer first when choosing. */
     suspend fun often(): List<Friend> = withContext(Dispatchers.IO) {
-        if (!contactsAllowed() || !allowed()) return@withContext emptyList()
-        val all = readFriends()
-        if (all.isEmpty()) return@withContext emptyList()
-        oftenFriends(all, readCallLog(), clock.millis())
+        val snap = readAll() ?: return@withContext emptyList()
+        if (snap.friends.isEmpty()) return@withContext emptyList()
+        oftenFriends(snap.friends, snap.calls, clock.millis())
+    }
+
+    /** When he usually talks to each person in the address book who has a habit, by [Friend.key]. */
+    suspend fun times(): Map<String, TalkTime> = withContext(Dispatchers.IO) {
+        val snap = readAll() ?: return@withContext emptyMap()
+        if (snap.friends.isEmpty() || snap.calls.isEmpty()) return@withContext emptyMap()
+        Calling.times(matchCalls(snap.calls, snap.friends), clock.millis(), zone)
+    }
+
+    private fun readAll(): Read? {
+        if (!contactsAllowed() || !allowed()) return null
+        val now = clock.millis()
+        read?.takeIf { now - it.ts < KEEP_MS }?.let { return it }
+        val friends = readFriends()
+        val calls = if (friends.isEmpty()) emptyList() else readCallLog()
+        return Read(now, friends, calls).also { read = it }
     }
 
     /** Adds [key] to the chosen list; no-op when already chosen. */
@@ -234,6 +254,7 @@ class Calls @Inject constructor(
     private companion object {
         const val DAY_MS = 24L * 60 * 60 * 1000
         const val LOG_SPAN_MS = 57L * DAY_MS
+        const val KEEP_MS = 60 * 1000L
         val KEPT_TYPES = intArrayOf(
             CallLog.Calls.INCOMING_TYPE,
             CallLog.Calls.OUTGOING_TYPE,
