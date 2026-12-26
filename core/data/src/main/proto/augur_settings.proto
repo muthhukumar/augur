@@ -101,14 +101,15 @@ message TileSettings {
 
 // Home's zones and their options. Every field is written whenever the message is set.
 message HomeLayout {
-  // 6, 7, 9: the row before it had tiles. 8: names on the tiles. 2: hiding the widgets.
-  reserved 2, 6, 7, 8, 9;
-  reserved "widgets_hidden", "row_slots", "row_lines", "row_labels", "icon_size";
-  // The bottom-anchored zones, top to bottom: names of HomeZone values (WIDGETS, ROW, DOCK, SEARCH).
+  // 6, 7, 9: the row before it had tiles. 5, 8: names in the dock and on the tiles. 2: hiding the widgets.
+  reserved 2, 5 to 9;
+  reserved "widgets_hidden", "dock_labels", "row_slots", "row_lines", "row_labels", "icon_size";
+  // The bottom-anchored zones, top to bottom: names of HomeZone values.
   repeated string order = 1;
   int32 search = 3;        // 0 bottom (in `order`), 1 top of the screen, 2 hidden (swipe up still opens it)
   int32 dock_slots = 4;    // 0 = dock off, else 1-7
-  bool dock_labels = 5;
   bool row_hidden = 10;
   int32 row_lines_of_tiles = 11;  // 1-2; 0 = the default, 2; 3 is from when tiles had sizes
+  bool people_hidden = 12;
+  bool put_away = 13;      // home is gathered into its bubble
 }

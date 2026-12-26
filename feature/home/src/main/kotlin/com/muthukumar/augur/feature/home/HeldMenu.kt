@@ -26,19 +26,19 @@ import androidx.compose.ui.unit.roundToIntRect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.context.CaptureTarget
 import com.muthukumar.augur.core.context.Tile
-import com.muthukumar.augur.core.data.HomeLayout
-import com.muthukumar.augur.core.data.HomeZone
 import dev.tint.PopupMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The menu of whatever is held, growing out of where it is. An app has a card instead ([GrownCard]). */
 @Composable
-internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions: HomeActions, onSeeWallpaper: () -> Unit) {
+internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions: HomeActions, onPutAway: (() -> Unit)?) {
     // The last one stays while its menu closes.
     var shown by remember { mutableStateOf(held) }
     if (held != null) shown = held
     val it = shown ?: return
+    // As it was when it opened: its lines don't change while it closes.
+    val putAway = remember(it) { onPutAway }
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val room = with(density) { window.width.toDp() } - 20.dp
@@ -50,12 +50,12 @@ internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions:
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = with(density) { window.height.toDp() } * .7f).verticalScroll(rememberScrollState()).testTag("menu"),
-        ) { Menu(vm, it, hands, actions, onSeeWallpaper) }
+        ) { Menu(vm, it, hands, actions, putAway) }
     }
 }
 
 @Composable
-private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, actions: HomeActions, onSeeWallpaper: () -> Unit) {
+private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, actions: HomeActions, onPutAway: (() -> Unit)?) {
     val now by vm.now.collectAsStateWithLifecycle()
     val layout by vm.layout.collectAsStateWithLifecycle()
     when (held) {
@@ -63,7 +63,8 @@ private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, ac
 
         is Held.Home -> HomeMenu(
             layout,
-            onSeeWallpaper = { vm.hold(null); onSeeWallpaper() },
+            onPutAway = onPutAway?.let { { vm.hold(null); it() } },
+            onPeople = { vm.show(Cover.People) },
             onAddWidget = { vm.show(Cover.Widgets) },
             onShow = { vm.hold(null); vm.change(layout.withHidden(it, false)) },
             onWallpaper = { vm.hold(null); actions.open(Door.WALLPAPER) },
@@ -71,10 +72,12 @@ private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, ac
             onSettings = { vm.hold(null); actions.open(Door.SETTINGS) },
         )
 
+        is Held.Person -> PersonMenu(held.friend, onWrite = { vm.hold(null); hands.write(held.friend) }, onChoose = { vm.show(Cover.People) }, onDrop = { vm.hold(null); vm.dropCaller(held.friend.key) })
+
         is Held.Part -> {
             val tiles by vm.tileSettings.collectAsStateWithLifecycle()
             PartMenu(
-                held.zone, layout, quickActions = !tiles.stripOff, onChange = vm::change, onQuickActions = vm::suggestActions,
+                held.zone, layout, quickActions = !tiles.stripOff, onChange = vm::change, onQuickActions = vm::suggestActions, onPeople = { vm.show(Cover.People) },
                 onHide = { vm.hold(null); vm.change(layout.withHidden(held.zone, true)) },
             )
         }

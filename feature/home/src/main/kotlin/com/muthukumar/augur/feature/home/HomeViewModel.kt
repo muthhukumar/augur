@@ -12,11 +12,13 @@ import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AppLauncher
+import com.muthukumar.augur.core.context.Calls
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.ContactBook
 import com.muthukumar.augur.core.context.Corrections
 import com.muthukumar.augur.core.context.DockSlots
 import com.muthukumar.augur.core.context.DockStore
+import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.HomeSession
 import com.muthukumar.augur.core.context.InstallWatcher
 import com.muthukumar.augur.core.context.Limit
@@ -29,7 +31,6 @@ import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.NotificationStore
 import com.muthukumar.augur.core.context.OngoingKind
 import com.muthukumar.augur.core.context.PeopleSource
-import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Permissions
 import com.muthukumar.augur.core.context.Person
 import com.muthukumar.augur.core.context.RowController
@@ -41,6 +42,7 @@ import com.muthukumar.augur.core.context.TileController
 import com.muthukumar.augur.core.context.TileOutcome
 import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.context.TileSuggestion
+import com.muthukumar.augur.core.context.ToCall
 import com.muthukumar.augur.core.context.Waiter
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.HomeLayout
@@ -76,6 +78,8 @@ sealed interface Cover {
     data object Widgets : Cover
     /** Choosing the app for an empty dock slot. */
     data class DockApp(val slot: Int) : Cover
+    /** Choosing the people he calls. */
+    data object People : Cover
 }
 
 @HiltViewModel
@@ -99,6 +103,7 @@ class HomeViewModel @Inject constructor(
     private val player: MusicPlayer,
     private val limitsStore: Limits,
     private val moments: Moments,
+    val calls: Calls,
     val tiles: TileController,
     val widgets: HomeWidgets,
     val widgetHost: WidgetHost,
@@ -117,6 +122,8 @@ class HomeViewModel @Inject constructor(
     /** Ticks on every return home, and each minute while home is up. */
     val now: StateFlow<Long> = _now.asStateFlow()
 
+    /** When he last came home: the people he calls change with it, not while he looks at them. */
+    private val cameHome = MutableStateFlow(clock.millis())
     private val _visit = MutableStateFlow(0)
     /** Counts returns home. */
     val visit: StateFlow<Int> = _visit.asStateFlow()
@@ -135,6 +142,9 @@ class HomeViewModel @Inject constructor(
     val limits: StateFlow<Map<String, Limit>> = limitsStore.today(_now).kept(emptyMap())
     /** Who is waiting for an answer. */
     val waiters: StateFlow<List<Waiter>> = moments.waiters.kept(emptyList())
+    /** The people he calls, who to call now first. */
+    val callers: StateFlow<List<ToCall>> = calls.people(cameHome).kept(emptyList())
+    val chosenCallers: StateFlow<List<String>> = calls.chosen.kept(emptyList())
     val things: StateFlow<List<Now>> = feed.things(_now, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
 
     private val _cover = MutableStateFlow<Cover>(Cover.None)
@@ -163,11 +173,12 @@ class HomeViewModel @Inject constructor(
         starting = null
         resumedAt = clock.millis()
         _visit.value++
+        rows.onShown() // first: what else happens on coming home reads the same log and would keep it waiting
         _now.value = resumedAt
+        cameHome.value = resumedAt
         permissions.value = permissionsReader.read()
-        _contactsAllowed.value = contactBook.allowed()
+        contactsAnswered()
         feed.onShown()
-        rows.onShown()
         widgets.onShown()
         installs.start()
         viewModelScope.launch { runCatching { screenLock.tidy(); tiles.refresh() } }
@@ -348,7 +359,16 @@ class HomeViewModel @Inject constructor(
         rows.clear(app.pkg)
     }
 
+    // ---------------------------------------------------------------- the people he calls
+
+    fun chooseCaller(key: String) { viewModelScope.launch { calls.choose(key) } }
+    fun dropCaller(key: String) { viewModelScope.launch { calls.drop(key) } }
+    fun callIntent(f: Friend): Intent = calls.intent(f)
+    suspend fun photo(f: Friend, px: Int): Bitmap? = calls.photo(f, px)
+
     // ---------------------------------------------------------------- how home is laid out
+
+    fun putAway(away: Boolean) { viewModelScope.launch { settings.updateData { HomeLayouts.write(it, HomeLayouts.of(it).copy(putAway = away)) } } }
 
     fun change(l: HomeLayout) { viewModelScope.launch { settings.updateData { HomeLayouts.write(it, l) } } }
 
@@ -393,7 +413,13 @@ class HomeViewModel @Inject constructor(
 
     private val _contactsAllowed = MutableStateFlow(contactBook.allowed())
     val contactsAllowed: StateFlow<Boolean> = _contactsAllowed.asStateFlow()
-    fun contactsAnswered() { _contactsAllowed.value = contactBook.allowed() }
+    private val _callsAllowed = MutableStateFlow(calls.allowed())
+    val callsAllowed: StateFlow<Boolean> = _callsAllowed.asStateFlow()
+    fun contactsAnswered() {
+        _contactsAllowed.value = contactBook.allowed()
+        _callsAllowed.value = calls.allowed()
+        cameHome.value = clock.millis() // the people he calls can be read now
+    }
     suspend fun contacts(): List<Contact> = contactBook.all()
     suspend fun photo(c: Contact): Bitmap? = contactBook.photo(c)
 

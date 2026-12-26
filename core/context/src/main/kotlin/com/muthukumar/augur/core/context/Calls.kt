@@ -142,6 +142,7 @@ class Calls @Inject constructor(
 
     private fun readCallLog(): List<RawCall> {
         if (!allowed()) return emptyList()
+        Simulator.calls(context).ifEmpty { null }?.let { return it }
         val since = clock.millis() - LOG_SPAN_MS
         val columns = arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.TYPE)
         val selection = "${CallLog.Calls.DATE} >= ?"
@@ -194,6 +195,7 @@ class Calls @Inject constructor(
 
     private fun readFriends(): List<Friend> {
         if (!contactsAllowed()) return emptyList()
+        Simulator.friends(context).ifEmpty { null }?.let { return it }
         val columns = arrayOf(
             Phone.LOOKUP_KEY,
             Phone.DISPLAY_NAME_PRIMARY,

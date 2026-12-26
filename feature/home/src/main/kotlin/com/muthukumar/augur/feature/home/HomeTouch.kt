@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Rect
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.context.Tile
@@ -21,6 +22,8 @@ sealed interface Held {
     data class Action(val suggestion: TileSuggestion, override val at: Rect?) : Held
     /** An action that needs one more thing: how long, how bright, which app. */
     data class Ask(val tile: Tile, override val at: Rect?) : Held
+    /** One of the people he calls. */
+    data class Person(val friend: Friend, override val at: Rect?) : Held
     /** The wallpaper. */
     data class Home(override val at: Rect?) : Held
 }

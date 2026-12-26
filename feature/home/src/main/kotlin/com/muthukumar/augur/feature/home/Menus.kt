@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.CaptureTarget
+import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.TileSuggestion
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeZone
@@ -65,11 +66,12 @@ internal fun MenuTitle(title: String, detail: String? = null) {
 /** The wallpaper was held: what can be added, what is hidden, and where to go for the rest. */
 @Composable
 internal fun ColumnScope.HomeMenu(
-    layout: HomeLayout, onSeeWallpaper: () -> Unit, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
+    layout: HomeLayout, onPutAway: (() -> Unit)?, onPeople: () -> Unit, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
 ) {
     MenuTitle("Home", "Hold a part of home to change it")
-    MenuItem("See the wallpaper", Icons.Eye, trailing = "Or pinch", onClick = onSeeWallpaper)
+    if (onPutAway != null) MenuItem("Put home away", Icons.EyeOff, trailing = "Or pinch", onClick = onPutAway)
     MenuItem("Add a widget", Icons.Plus, onClick = onAddWidget)
+    MenuItem("People you call", AugurIcons.Call, onClick = onPeople)
     for (z in HomeZone.entries.filter(layout::isHidden)) MenuItem("Show the ${z.title.lowercase()}", Icons.Eye) { onShow(z) }
     MenuItem("Change the wallpaper", AugurIcons.Image, onClick = onWallpaper)
     MenuDivider()
@@ -80,21 +82,20 @@ internal fun ColumnScope.HomeMenu(
 /** A part of home was held. Changes show behind the menu as they are made. */
 @Composable
 internal fun ColumnScope.PartMenu(
-    zone: HomeZone, layout: HomeLayout, quickActions: Boolean, onChange: (HomeLayout) -> Unit, onQuickActions: (Boolean) -> Unit, onHide: () -> Unit,
+    zone: HomeZone, layout: HomeLayout, quickActions: Boolean, onChange: (HomeLayout) -> Unit, onQuickActions: (Boolean) -> Unit, onPeople: () -> Unit, onHide: () -> Unit,
 ) {
     MenuTitle(zone.title, when (zone) {
         HomeZone.ROW -> "In colour: the ones you probably want now"
         HomeZone.DOCK -> "It never changes on its own"
+        HomeZone.PEOPLE -> "Whoever you usually talk to about now opens up"
         else -> null
     })
     when (zone) {
         HomeZone.ROW -> {
             MenuChoice("Apps", (1..HomeLayout.MAX_LINES).map { "${layout.copy(rowLines = it).rowSlots}" }, layout.rowLines - 1) { onChange(layout.copy(rowLines = it + 1)) }
         }
-        HomeZone.DOCK -> {
-            Steps("Apps", layout.dockSlots, 1..HomeLayout.MAX_DOCK) { onChange(layout.copy(dockSlots = it)) }
-            Toggle("Names", layout.dockLabels) { onChange(layout.copy(dockLabels = it)) }
-        }
+        HomeZone.DOCK -> Steps("Apps", layout.dockSlots, 1..HomeLayout.MAX_DOCK) { onChange(layout.copy(dockSlots = it)) }
+        HomeZone.PEOPLE -> MenuItem("Choose people", Icons.Check, onClick = onPeople)
         HomeZone.SEARCH -> {
             Toggle("Actions you may want", quickActions, onQuickActions)
             val top = layout.search == SearchPosition.TOP
@@ -107,6 +108,15 @@ internal fun ColumnScope.PartMenu(
     if (layout.canMove(zone, up = true)) MenuItem("Move up", AugurIcons.Up) { onChange(layout.moved(zone, up = true)) }
     if (layout.canMove(zone, up = false)) MenuItem("Move down", AugurIcons.Down) { onChange(layout.moved(zone, up = false)) }
     MenuItem("Hide", Icons.EyeOff, trailing = if (zone == HomeZone.SEARCH) "Swipe up opens it" else null, onClick = onHide)
+}
+
+/** One of the people he calls was held. */
+@Composable
+internal fun ColumnScope.PersonMenu(friend: Friend, onWrite: () -> Unit, onChoose: () -> Unit, onDrop: () -> Unit) {
+    MenuTitle(friend.name, "A tap calls")
+    MenuItem("Write a message", Icons.Chat, onClick = onWrite)
+    MenuItem("Choose people", Icons.Check, onClick = onChoose)
+    MenuItem("Take out", Icons.Close, onClick = onDrop)
 }
 
 /** A widget was held: its size, its place in a stack, and the way out. */

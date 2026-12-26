@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Runs Augur's home in the simulator with a phone's worth of apps, and real history if you have an export.
 
-    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--samples] [--reset | --first-run] [-- apksim options]
+    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--samples] [--wallpaper picture] [--faces folder] [--reset | --first-run] [-- apksim options]
 
 The simulator (apksim) has no other apps, so home has nothing to suggest. This builds a tiny stub app for each
 entry in APPS (same package name and label, an activity that says its name) and puts them on the device next to
-Augur, which draws them with their real icons (sim_icons.py). `--samples` puts sample notifications, music and an
-install on home. `--db` is an exported database (Settings → Data): it becomes the debug build's
+Augur, which draws them with their real icons (sim_icons.py). `--samples` puts sample notifications, music, an install
+and people to call on home; `--faces` has their pictures (0.jpg, 1.jpg, ...). `--wallpaper` is a picture behind
+home: the simulator has none, and glass can't be judged on black (add `-- --appearance dark` for a dark one). `--db` is an exported database (Settings → Data): it becomes the debug build's
 database. `--reset` forgets the simulator's Augur data first; `--first-run` does too,
 and starts in onboarding. Drive it with `EMU_OUT=/tmp/emu-augur emu …`.
 """
@@ -123,6 +124,8 @@ def main():
     ap.add_argument("--db", type=Path)
     ap.add_argument("--apk", type=Path, default=ROOT / "app/build/outputs/apk/debug/app-debug.apk")
     ap.add_argument("--samples", action="store_true")
+    ap.add_argument("--wallpaper", type=Path)
+    ap.add_argument("--faces", type=Path)
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("--first-run", action="store_true")
     ap.add_argument("options", nargs="*", help="more apksim options, after --")
@@ -154,6 +157,11 @@ def main():
     shutil.copytree(OUT / "icons", DATA / "files/sim-icons", dirs_exist_ok=True)
     samples = DATA / "files/sim-samples"
     samples.touch() if a.samples else samples.unlink(missing_ok=True)
+    wallpaper = DATA / "files/sim-wallpaper"
+    shutil.copy(a.wallpaper, wallpaper) if a.wallpaper else wallpaper.unlink(missing_ok=True)
+    shutil.rmtree(DATA / "files/sim-faces", ignore_errors=True)
+    if a.faces:
+        shutil.copytree(a.faces, DATA / "files/sim-faces")
     os.environ["EMU_APKSIM_ARGS"] = " ".join(["--activity com.muthukumar.augur/.HomeActivity", *(f"--peer {p}" for p in apks), *a.options])
     sys.exit(subprocess.run([EMU, "launch", a.apk]).returncode)
 

@@ -6,8 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -50,10 +47,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.muthukumar.augur.core.context.RowEntry
+import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.SearchPosition
-import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.AugurTheme
 import com.muthukumar.augur.core.design.HomeTheme
 import com.muthukumar.augur.core.design.HomeTone
@@ -85,10 +81,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     }
 
     HomeTheme(tone) {
-        val aside = rememberAside(Tint.motion, haptics)
-        LaunchedEffect(visit) { aside.reset() }
-        HomePage(vm, actions, hands, drag, aside, tone, visit, moving)
-        HeldMenu(vm, held.takeIf { it !is Held.App && cover != Cover.Search }, hands, actions, onSeeWallpaper = { aside.settle(small = true) })
+        val layout by vm.layout.collectAsStateWithLifecycle()
+        val aside = rememberAside(Tint.motion, haptics, layout.putAway, onChange = vm::putAway)
+        CompositionLocalProvider(LocalAside provides aside) { HomePage(vm, actions, hands, drag, aside, layout, tone, visit, moving) }
+        HeldMenu(vm, held.takeIf { it !is Held.App && cover != Cover.Search }, hands, actions, onPutAway = { aside.settle(away = true) }.takeIf { !aside.isAway })
     }
     AugurTheme {
         val motion = Tint.motion
@@ -97,16 +93,16 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
             enter = slideInVertically(motion.page()) { it / 5 } + fadeIn(motion.page()),
             exit = slideOutVertically(motion.page()) { it / 5 } + fadeOut(motion.page()),
         ) { SearchScreen(hands.search, open = transition.targetState != EnterExitState.PostExit, covered = held != null) }
-        HeldMenu(vm, held.takeIf { it !is Held.App && cover == Cover.Search }, hands, actions, onSeeWallpaper = {})
+        HeldMenu(vm, held.takeIf { it !is Held.App && cover == Cover.Search }, hands, actions, onPutAway = null)
         HeldApp(vm, held as? Held.App, hands)
         WidgetPicker(vm, visible = cover == Cover.Widgets, onAdd = actions::addWidget, onClose = { vm.show(Cover.None) })
         DockAppPicker(vm, slot = (cover as? Cover.DockApp)?.slot, onClose = { vm.show(Cover.None) })
+        PeoplePicker(visible = cover == Cover.People, hands.peopleToChoose, onClose = { vm.show(Cover.None) })
     }
 }
 
 @Composable
-private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, tone: HomeTone, visit: Int, moving: Boolean) {
-    val layout by vm.layout.collectAsStateWithLifecycle()
+private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, layout: HomeLayout, tone: HomeTone, visit: Int, moving: Boolean) {
     val ranked by vm.row.collectAsStateWithLifecycle()
     val row = remember(ranked, layout.rowSlots) { ranked?.fitted(layout.rowSlots) }
     val dock by vm.dock.collectAsStateWithLifecycle()
@@ -119,20 +115,26 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     val tiles by vm.tileSettings.collectAsStateWithLifecycle()
     val limits by vm.limits.collectAsStateWithLifecycle()
     val waiters by vm.waiters.collectAsStateWithLifecycle()
-    val counts: (String) -> Int = { waiting[it]?.size ?: 0 }
-    val facts: (RowEntry) -> TileFacts = { e -> TileFacts(limits[e.app.pkg], counts(e.app.pkg)) }
+    val callers by vm.callers.collectAsStateWithLifecycle()
+    val news: (String) -> AppNews = { AppNews(limits[it], waiting[it]?.size ?: 0) }
+    val lit = remember(row, dock) { row?.lit(dock.mapNotNull { it?.pkg }).orEmpty() }
 
     val density = LocalDensity.current
+    val haptics = rememberAugurHaptics()
     val measured = remember { HomeMeasure() }
-    val screenWidth = LocalWindowInfo.current.containerSize.width
+    val screen = LocalWindowInfo.current.containerSize
+    val screenWidth = screen.width
     LaunchedEffect(measured.gridWidth, measured.gridRoom, screenWidth) {
         if (measured.gridWidth > 0) with(density) { vm.widgets.measured(measured.gridWidth.toDp().value, screenWidth.toDp().value, measured.gridRoom.toDp().value) }
     }
-    // The wallpaper draws its picture in the free band, once things have settled.
-    LaunchedEffect(measured.freeTop, measured.freeBottom, moving) {
+    val statusBar = WindowInsets.statusBars.getTop(density)
+    val navigationBar = WindowInsets.navigationBars.getBottom(density)
+    LaunchedEffect(aside, screen, navigationBar) { aside.bubble = with(density) { Offset(screen.width - 62.dp.toPx(), screen.height - navigationBar - 66.dp.toPx()) } }
+    // The wallpaper draws its picture in the free band, once things have settled: all of the screen while home is put away.
+    LaunchedEffect(measured.freeTop, measured.freeBottom, moving, aside.isAway) {
         if (moving) return@LaunchedEffect
         delay(300)
-        actions.wallpaperSpace(measured.freeTop, measured.freeBottom)
+        if (aside.isAway) actions.wallpaperSpace(statusBar, screen.height) else actions.wallpaperSpace(measured.freeTop, measured.freeBottom)
     }
 
     Box(
@@ -153,25 +155,24 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             .testTag("home"),
     ) {
         HomeStack(
-            zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = WindowInsets.statusBars.getTop(density) + with(density) { 6.dp.roundToPx() },
-            moving, measured, Modifier.graphicsLayer { with(aside) { shrink() } }.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
+            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone },
             people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) },
         ) { zone ->
             when (zone) {
                 HomeZone.WIDGETS -> grid?.let { WidgetGridZone(vm.widgets, vm.widgetHost::createView, groups, it, visit, hands) }
+                HomeZone.PEOPLE -> if (callers.isNotEmpty()) Gaps(zone, hands) { CallRow(callers, hands) }
                 HomeZone.ROW -> Gaps(zone, hands) {
-                    Suggestions(row, layout, facts, drag.item, canCarry = layout.dockSlots > 0, hands)
+                    Suggestions(row, layout, lit, news, drag.item, canCarry = layout.dockSlots > 0, hands)
                 }
-                HomeZone.DOCK -> Gaps(zone, hands) { Dock(dock, layout.dockLabels, counts, drag, hands) }
-                HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands)
+                HomeZone.DOCK -> Gaps(zone, hands) { Dock(dock, lit, news, drag, hands) }
+                HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands, alone = layout.search == SearchPosition.TOP)
             }
         }
-        // While home is small, a touch anywhere brings it back.
-        if (aside.isSmall) Box(
-            Modifier.fillMaxSize().pointerInput(aside) { awaitEachGesture { awaitFirstDown().consume(); aside.settle(small = false) } }
-                .semantics { contentDescription = "Home is out of the way"; onClick("Bring it back") { aside.settle(small = false); true } }.testTag("aside"),
-        )
+        // Who wrote, and who to call: the bubble lights up for them, and TalkBack says who.
+        val called = remember(waiters, callers) { buildSet { waiters.forEach { add("${it.name} is waiting") }; callers.forEach { if (it.missedTs != null) add("${it.friend.name} called") else if (it.due) add("${it.friend.name}, about when you usually talk") } } }
+        Bubble(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) })
         drag.item?.let { carried ->
             val size = 58.dp
             val half = with(density) { size.toPx() / 2 }
@@ -180,8 +181,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
                 Modifier.offset { IntOffset((drag.pointer.x - half).roundToInt(), (drag.pointer.y - half * 2.2f).roundToInt()) }
                     .graphicsLayer { scaleX = 1.08f; scaleY = 1.08f },
             ) {
-                val entry = carried.entry
-                if (entry != null) EntryIcon(entry, size, hands) else AppIcon(carried.app.key, size) { hands.icon(carried.app, it) }
+                AppDisc(carried.app, carried.entry, lit = true, limit = null, waiting = false, hands, size = size)
             }
         }
     }

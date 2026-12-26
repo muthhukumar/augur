@@ -12,4 +12,9 @@ internal object Simulator {
     fun notes(context: Context): Map<String, Note> = emptyMap()
     fun music(context: Context): Music? = null
     fun installing(context: Context): List<Installing> = emptyList()
+    fun friends(context: Context): List<Friend> = emptyList()
+    fun calls(context: Context): List<RawCall> = emptyList()
 }
+
+@Suppress("UNUSED_PARAMETER")
+fun simulatorWallpaper(context: Context): Drawable? = null

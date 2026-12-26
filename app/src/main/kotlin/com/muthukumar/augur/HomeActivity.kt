@@ -31,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.muthukumar.augur.core.context.HomeVisibility
+import com.muthukumar.augur.core.context.simulatorWallpaper
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.design.AugurTheme
 import com.muthukumar.augur.core.design.HomeLegibility
@@ -81,6 +82,11 @@ class HomeActivity : ComponentActivity(), HomeActions {
         if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) start(appPage())
     }
 
+    private val people = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        vm.contactsAnswered()
+        if (answers.any { (p, granted) -> !granted && !shouldShowRequestPermissionRationale(p) }) start(appPage())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -89,6 +95,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
             override fun handleOnBackPressed() = Unit // Home is the bottom of the stack.
         })
         openRequested(intent)
+        simulatorWallpaper(this)?.let(window::setBackgroundDrawable)
         val onboarded = settings.data.map { it.onboarded }.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         val textChoice = settings.data.map { HomeTextChoice.entries.getOrElse(it.wallpaper.homeText) { HomeTextChoice.AUTO } }
             .stateIn(lifecycleScope, SharingStarted.Eagerly, HomeTextChoice.AUTO)
@@ -225,6 +232,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
     }
 
     override fun askForContacts() = contacts.launch(Manifest.permission.READ_CONTACTS)
+    override fun askForPeople() = people.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG, Manifest.permission.CALL_PHONE))
 
     /** Android has no public call for this; without it a swipe down does nothing. */
     @SuppressLint("WrongConstant")
