@@ -82,8 +82,9 @@ sealed interface SearchResult {
 
 /**
  * What his own apps answered, kept with the rest of what search found. A likely locked app is first unless an app
- * or an action starts with what is typed; their finds come after matching names and before the web and store; a
- * find answered late stays further from the field than the ones already there.
+ * or an action starts with what is typed. Their finds come after the names that match well and before the ones that
+ * only roughly do, the web and the store, but never before what is first already. A find answered late stays further
+ * from the field than the ones already there.
  */
 internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String>, query: String): List<SearchResult> {
     if (asked.isEmpty()) return this
@@ -93,9 +94,10 @@ internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String
     }.distinctBy { it.key }
     val locked = asked.filter { it.locked && it.likely }.map { SearchResult.Locked(it.app, query) }
     if (finds.isEmpty() && locked.isEmpty()) return this
-    val fallback = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store }.let { if (it < 0) size else it }
-    val before = subList(0, fallback)
-    val after = subList(fallback, size)
+    val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && it.match.kind == MatchKind.FUZZY }.let { if (it < 0) size else it }
+    val at = if (firstOrNull() is SearchResult.Named) weaker.coerceAtLeast(1) else weaker
+    val before = subList(0, at)
+    val after = subList(at, size)
     val prefix = before.any {
         when (it) {
             is SearchResult.App -> it.match.kind == MatchKind.PREFIX

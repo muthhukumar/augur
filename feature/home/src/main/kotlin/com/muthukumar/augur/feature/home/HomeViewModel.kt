@@ -58,6 +58,9 @@ import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.settings.TileSettings
 import com.muthukumar.augur.feature.search.Asked
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
+import java.time.ZoneId
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -67,14 +70,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Clock
-import java.time.ZoneId
-import javax.inject.Inject
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What covers home. The Home button closes it. */
 sealed interface Cover {
@@ -137,13 +143,24 @@ class HomeViewModel @Inject constructor(
     /** Counts returns home. */
     val visit: StateFlow<Int> = _visit.asStateFlow()
 
-    val layout: StateFlow<HomeLayout> = settings.data.map(HomeLayouts::of).kept(HomeLayout.DEFAULT)
+    /** What gives home its shape and hasn't been read yet. */
+    private val unread = MutableStateFlow(Shape.entries.toSet())
+    private enum class Shape { LAYOUT, DOCK, PEOPLE }
+    private fun <T> Flow<T>.shapes(part: Shape): Flow<T> = onEach { unread.update { it - part } }
+
+    /** Home shows once its shape is known, so it never builds up in front of him. What takes too long comes when it does. */
+    val ready: StateFlow<Boolean> = flow {
+        withTimeoutOrNull(READY_MS) { unread.first { it.isEmpty() } }
+        emit(true)
+    }.kept(false)
+
+    val layout: StateFlow<HomeLayout> = settings.data.map(HomeLayouts::of).shapes(Shape.LAYOUT).kept(HomeLayout.DEFAULT)
     val tileSettings: StateFlow<TileSettings> = settings.data.map { it.tiles }.kept(TileSettings.getDefaultInstance())
 
     val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), layout) { apps, meta, l ->
         val byPkg = apps.associateBy { it.pkg }
-        dockStore.slots(meta, l.dockSlots).map { byPkg[it] }
-    }.kept(emptyList())
+        apps.isNotEmpty() to dockStore.slots(meta, l.dockSlots).map { byPkg[it] }
+    }.filter { (loaded, _) -> loaded }.map { it.second }.shapes(Shape.DOCK).kept(emptyList())
 
     val waiting: StateFlow<Map<String, List<Note>>> = notes.waiting
     val tileStates: StateFlow<Map<Tile, TileState>> = tiles.states
@@ -152,7 +169,7 @@ class HomeViewModel @Inject constructor(
     /** Who is waiting for an answer. */
     val waiters: StateFlow<List<Waiter>> = moments.waiters.kept(emptyList())
     /** The people he calls, who to call now first. */
-    val callers: StateFlow<List<ToCall>> = calls.people(cameHome).kept(emptyList())
+    val callers: StateFlow<List<ToCall>> = calls.people(cameHome).shapes(Shape.PEOPLE).kept(emptyList())
     val chosenCallers: StateFlow<List<String>> = calls.chosen.kept(emptyList())
     val things: StateFlow<List<Now>> = feed.things(_now, cameHome, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
 
@@ -444,6 +461,7 @@ class HomeViewModel @Inject constructor(
 
     private companion object {
         const val DOUBLE_TAP_MS = 800L
+        const val READY_MS = 700L
         const val PEOPLE = 4
     }
 }

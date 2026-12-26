@@ -23,7 +23,7 @@ permissions.
 
 - **Home screen** — widgets, and on one sheet of clear glass the people you call, suggested apps, a dock
   that never changes and search. Every app is a small sign; only the few you probably want now stand on a
-  disc of their colour. No app grid; the full A–Z list sits behind search, where apps you haven't opened for
+  disc of their colour. No app grid there; every app A–Z sits behind search, where apps you haven't opened for
   weeks fade.
 - **No edit mode** — hold any part of home for its own small menu; hold and drag an app or a widget to
   move it.
@@ -40,11 +40,12 @@ permissions.
 - **Your own limits** — a daily number of opens per app, set by dragging a line over your last 14 days. The
   disc fills up through the day and turns red past it. Nothing is ever blocked.
 - **Out of the way** — pinch home and all of it goes into a glass bubble in the corner, so the wallpaper is
-  free. It stays there until you tap the bubble, which lights up when someone writes or it is time to call.
+  free. It stays there, hovering, until you tap the bubble, which lights up when someone writes or it is time to call.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
-  every app with an A–Z strip to scrub.
+  every app, with an A–Z strip to scrub that lights the apps of one letter. It lies over your wallpaper, and the best
+  result is always right above the field.
   It asks your own apps too: what Northstar and Atlas find stands among the results, and what sounds like it is in
   Seal opens Seal, which looks for it behind your finger and tells Augur nothing.
 - **Hold an app** — it grows into a card: how often you opened it, your limit, its notifications, its

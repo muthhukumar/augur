@@ -2,6 +2,7 @@ package com.muthukumar.augur.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -9,16 +10,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +59,11 @@ import com.muthukumar.augur.core.design.HomeTone
 import com.muthukumar.augur.core.design.rememberAugurHaptics
 import com.muthukumar.augur.feature.search.SearchScreen
 import dev.tint.Tint
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+/** What lies over the wallpaper behind search: his picture stays, and words on it can be read. */
+private val VEIL = Color(0xFF020806).copy(alpha = .83f)
 
 /** Home and what covers it. Home suits the wallpaper ([tone]); search and the pickers are pages, so they follow the system. */
 @Composable
@@ -71,6 +77,8 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     var moving by remember { mutableStateOf(false) }
     val hands = remember(vm, actions, launch, haptics) { HomeHands(vm, actions, launch, haptics, drag) { moving = it } }
 
+    val arrival = remember { Arrival() }
+    remember(visit) { arrival.mark() }
     // Nothing stays in the hand across a return home.
     LaunchedEffect(visit) { drag.cancel(); moving = false }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -83,11 +91,19 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     HomeTheme(tone) {
         val layout by vm.layout.collectAsStateWithLifecycle()
         val aside = rememberAside(Tint.motion, haptics, layout.putAway, onChange = vm::putAway)
-        CompositionLocalProvider(LocalAside provides aside) { HomePage(vm, actions, hands, drag, aside, layout, tone, visit, moving) }
+        // Search stands on the wallpaper itself, so home makes room for it.
+        val here by animateFloatAsState(if (cover == Cover.Search) 0f else 1f, Tint.motion.page(), label = "here")
+        val covered by remember { derivedStateOf { here == 0f } }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = here }) {
+            CompositionLocalProvider(LocalAside provides aside, LocalArrival provides arrival) { HomePage(vm, actions, hands, drag, aside, layout, tone, visit, moving, covered) }
+        }
         HeldMenu(vm, held.takeIf { it !is Held.App && cover != Cover.Search }, hands, actions, onPutAway = { aside.settle(away = true) }.takeIf { !aside.isAway })
     }
     AugurTheme {
         val motion = Tint.motion
+        val veil by animateFloatAsState(if (cover == Cover.Search) 1f else 0f, motion.page(), label = "veil")
+        val dim = Tint.colors.let { if (it.isDark) VEIL else it.bg.copy(alpha = .9f) }
+        if (veil > 0f) Box(Modifier.fillMaxSize().drawBehind { drawRect(dim, alpha = veil) })
         AnimatedVisibility(
             cover == Cover.Search,
             enter = slideInVertically(motion.page()) { it / 5 } + fadeIn(motion.page()),
@@ -101,8 +117,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, layout: HomeLayout, tone: HomeTone, visit: Int, moving: Boolean) {
+private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, layout: HomeLayout, tone: HomeTone, visit: Int, moving: Boolean, covered: Boolean) {
     val ranked by vm.row.collectAsStateWithLifecycle()
     val row = remember(ranked, layout.rowSlots) { ranked?.fitted(layout.rowSlots) }
     val dock by vm.dock.collectAsStateWithLifecycle()
@@ -127,8 +144,9 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     LaunchedEffect(measured.gridWidth, measured.gridRoom, screenWidth) {
         if (measured.gridWidth > 0) with(density) { vm.widgets.measured(measured.gridWidth.toDp().value, screenWidth.toDp().value, measured.gridRoom.toDp().value) }
     }
-    val statusBar = WindowInsets.statusBars.getTop(density)
-    val navigationBar = WindowInsets.navigationBars.getBottom(density)
+    // Where the bars are, shown or not: the lock screen hides them, and home would shift when they come back after an unlock.
+    val statusBar = WindowInsets.statusBarsIgnoringVisibility.getTop(density)
+    val navigationBar = WindowInsets.navigationBarsIgnoringVisibility.getBottom(density)
     LaunchedEffect(aside, screen, navigationBar) { aside.bubble = with(density) { Offset(screen.width - 62.dp.toPx(), screen.height - navigationBar - 66.dp.toPx()) } }
     // The wallpaper draws its picture in the free band, once things have settled: all of the screen while home is put away.
     LaunchedEffect(measured.freeTop, measured.freeBottom, moving, aside.isAway) {
@@ -156,7 +174,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     ) {
         HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
-            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone },
+            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
             people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) },
         ) { zone ->
@@ -172,7 +190,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
         }
         // Who wrote, and who to call: the bubble lights up for them, and TalkBack says who.
         val called = remember(waiters, callers) { buildSet { waiters.forEach { add("${it.name} is waiting") }; callers.forEach { if (it.missedTs != null) add("${it.friend.name} called") else if (it.due) add("${it.friend.name}, about when you usually talk") } } }
-        Bubble(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) })
+        if (!covered) Bubble(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) })
         drag.item?.let { carried ->
             val size = 58.dp
             val half = with(density) { size.toPx() / 2 }

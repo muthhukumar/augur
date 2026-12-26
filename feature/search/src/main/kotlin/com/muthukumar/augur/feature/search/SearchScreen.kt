@@ -5,7 +5,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.context.Contact
@@ -40,7 +42,8 @@ import com.muthukumar.augur.core.design.rememberAugurHaptics
 import dev.tint.Icons
 import dev.tint.NoticeHost
 import dev.tint.NoticeState
-import dev.tint.Tint
+import java.math.BigDecimal
+import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -49,8 +52,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
-import java.time.ZonedDateTime
 
 /** A finished search, and what it was for. */
 private class Found(val query: String, val index: SearchIndex, val results: List<SearchResult>)
@@ -59,9 +60,10 @@ private class Found(val query: String, val index: SearchIndex, val results: List
 private class AskedNow(val query: String, val apps: List<Asked>, val order: List<String>)
 
 /**
- * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one
- * always right above the field: it is the closest to the thumb, and it stays put while the rest changes.
- * Return does that one. With nothing typed: people, the built-in actions, then every app A–Z.
+ * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one always right
+ * above it: closest to the thumb, and it stays put while the rest changes. Return does that one. With nothing typed: people and
+ * every app A–Z. Between that and the field is the [Shelf]: what Augur can do, or the apps it asks. The page draws no
+ * ground of its own: home puts the dimmed wallpaper behind it.
  * [open] is false while the page leaves; [covered] while something else is over it and takes Back.
  */
 @Composable
@@ -120,7 +122,10 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
                 .filter { key -> apps.any { it.app.key == key && !it.finds.isNullOrEmpty() } }
                 .toMutableList()
             for (a in apps) if (!a.finds.isNullOrEmpty() && a.app.key !in order) order += a.app.key
+            // What was first until now may not be any more, and the list would hold on to it. Unless he is further down.
+            val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
             askedNow = AskedNow(text, apps, order)
+            if (atTop) list.requestScrollToItem(0)
         }
         if (!spoke) askedNow = AskedNow(text, emptyList(), emptyList())
     }
@@ -188,13 +193,13 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     }
 
     BackBeforeKeyboard(enabled = open && !covered, onClose)
-    val icons = remember(host) { SearchIcons(host::icon, host::sign, host::icon, host::photo) }
+    val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
     val asking = askedNow?.takeIf { it.query == text }
     val shownResults = remember(found, asking, text) {
         val f = found ?: return@remember emptyList<SearchResult>()
         if (asking != null && f.query.trim() == text) f.results.withAsked(asking.apps, asking.order, text) else f.results
     }
-    val lineup = askedNow
+    val shownLines = remember(shownResults) { lines(shownResults) }
     val pull = rememberPullToClose(onClose)
 
     fun tapAsked(asked: Asked, bounds: Bounds) {
@@ -203,38 +208,43 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
             asked.locked -> host.lookIn(app, text)
             asked.finds.isNullOrEmpty() -> host.open(app, LaunchSource.SEARCH, bounds.now())
             else -> {
-                val at = shownResults.indexOfFirst { it is SearchResult.Found && it.app.key == app.key }
+                val at = shownLines.indexOfFirst { it is Line.One && it.result is SearchResult.Found && it.result.app.key == app.key }
                 if (at >= 0) list.requestScrollToItem(at)
             }
         }
     }
-    Box(Modifier.fillMaxSize().background(Tint.colors.bg)) {
+    Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
                 if (query.isBlank()) {
                     Browse(
-                        apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons,
+                        apps, people, waiting, lastOpened, now.toInstant().toEpochMilli(), icons,
                         onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
                         onHold = host::hold,
                         onPerson = host::open,
-                        onTile = { haptics.confirm(); host.use(it) },
                     )
                 } else found?.let { f ->
                     Results(
-                        f.query.trim(), shownResults, list, tiles, waiting, icons, copied, topIcon,
+                        f.query.trim(), shownLines, late = asking != null, list, tiles, waiting, icons, copied, topIcon,
                         onAct = ::act,
                         onReach = { how, number -> start(how.intent(number)) },
                         onHold = host::hold,
                     )
                 }
             }
-            if (query.isNotBlank() && lineup != null && lineup.apps.isNotEmpty()) {
-                Lineup(lineup.apps, icons, onTap = ::tapAsked)
-            }
+            Shelf(typing = query.isNotBlank(), askedNow?.apps, tiles, icons, onTile = { haptics.confirm(); host.use(it) }, onAsked = ::tapAsked)
             SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }
         NoticeHost(notices)
     }
+}
+
+/** Whoever scrolls wants to see more of the list: the keyboard gives its room to it. A tap on the field brings it back. */
+@Composable
+internal fun HideKeyboardOnDrag(source: InteractionSource) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dragged by source.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) keyboard?.hide() }
 }
 
 /** Android gives Back to the keyboard first, so closing search took two. This asks before the keyboard does. */

@@ -102,8 +102,10 @@ data class LiveRow(
  *   and returns the ranking as a function, which costs a couple of milliseconds to call.
  * - [onShown] (from `onResume`, on the main thread): that function ranks for *this* moment, so the
  *   first frame has a row for now and not for the time home was left. A second pass, after
- *   [beforeRefine], knows what was opened in between. It may replace the row once, before the first
- *   touch and within [refineMs]; the quickest 2% of taps come after 600 ms.
+ *   [beforeRefine], knows what was opened in between. It may change the row once, before the first
+ *   touch and within [refineMs]; the quickest 2% of taps come after 600 ms. What stays in the row stays
+ *   where it is: only an app that leaves it gives its slot to a new one. After an unlock nothing was
+ *   opened in between, so what is on the screen doesn't change at all.
  * - [clear] (a correction) empties only that slot.
  *
  * [row] is what home shows and changes only on those three events. [latest] is the freshest
@@ -138,9 +140,10 @@ class RowGate(
 
     /**
      * [bounced]: the key of a row app that was tapped and left at once, again. On this return its slot
-     * goes to the next candidate the row doesn't show, before the first frame.
+     * goes to the next candidate the row doesn't show, before the first frame. [unlocked]: home was in
+     * front when the screen went off, and is again.
      */
-    fun onShown(bounced: String? = null) {
+    fun onShown(bounced: String? = null, unlocked: Boolean = false) {
         visible = true
         touched = false
         visibleSince = now()
@@ -162,7 +165,7 @@ class RowGate(
             when {
                 current == null -> publish(fresh) // first fill after the process started: nothing to keep still
                 !visible -> ready = rank
-                !touched && now() - visibleSince <= refineMs && fresh.keys != current.keys -> publish(fresh)
+                !touched && !unlocked && now() - visibleSince <= refineMs && fresh.keys.toSet() != current.keys.toSet() -> publish(fresh.inPlacesOf(current))
             }
         }
     }
@@ -207,6 +210,13 @@ class RowGate(
             slots = slots.mapIndexed { j, e -> if (j == i) next.copy(ranked = next.ranked.copy(slot = i + 1)) else e },
             more = more.drop(1),
         )
+    }
+
+    /** The same apps as [current] shows stay in its slots; the new ones get what the others left. */
+    private fun LiveRow.inPlacesOf(current: LiveRow): LiveRow {
+        val mine = slots.filterNotNull().associateBy { it.key }
+        val new = ArrayDeque(slots.filterNotNull().filter { it.key !in current.keys })
+        return copy(slots = List(slots.size) { i -> (mine[current.slots.getOrNull(i)?.key] ?: new.removeFirstOrNull())?.let { it.copy(ranked = it.ranked.copy(slot = i + 1)) } })
     }
 
     private fun LiveRow.without(key: String) = copy(
@@ -305,7 +315,7 @@ class RowController @Inject constructor(
             }
             val again = b != null && lastBounce?.let { (key, ts) -> key == b.key && now - ts <= Bounce.REPEAT_MS } == true
             if (b != null) lastBounce = b.key to now
-            gate.onShown(bounced = b?.key?.takeIf { again })
+            gate.onShown(bounced = b?.key?.takeIf { again }, unlocked = leftLocked)
             leftLocked = false
         } finally {
             Trace.endSection()

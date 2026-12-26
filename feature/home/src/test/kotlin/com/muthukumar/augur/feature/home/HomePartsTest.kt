@@ -96,19 +96,15 @@ class HomePartsTest {
         assertEquals(1, "abcdefgh".map { at("tile:$it").size }.distinct().size)
     }
 
-    @Test fun `coming home slides the tiles to their new places`() {
+    @Test fun `coming home has the apps at their new places at once`() {
         var row by mutableStateOf(row("a", "b", "c", "d", "e", "f", "g", "h"))
         compose.mainClock.autoAdvance = false
         suggestions({ row })
         compose.mainClock.advanceTimeByFrame()
         val first = at("tile:a")
-        val second = at("tile:b")
         compose.runOnUiThread { row = row("b", "a", "c", "d", "e", "f", "g", "h"); Snapshot.sendApplyNotifications() }
-        repeat(4) { compose.mainClock.advanceTimeByFrame() }
-        assertTrue(at("tile:b").left > first.left && at("tile:b").left < second.left)
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
-        assertEquals(first, at("tile:b"))
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("there, and whole: not growing in again", first, at("tile:b"))
     }
 
     @Test fun `TalkBack hears how much of his limit is used, and how far past it he is`() {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,46 +46,22 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal sealed interface AzRow {
-    val key: String
-
-    data class Letter(val letter: Char) : AzRow {
-        override val key get() = "letter:$letter"
-    }
-
-    /** [first] and [last] under its letter. */
-    data class App(val app: AppEntry, val first: Boolean, val last: Boolean) : AzRow {
-        override val key get() = "app:${app.key}"
-    }
-}
-
-/** [apps] under their letters. Every letter comes once: one that comes back in the list joins its own. */
+/** [apps] by their letters. Every letter comes once: one that comes back in the list joins its own. */
 internal class AzList(apps: List<AppEntry>) {
-    val rows: List<AzRow>
     val letters: List<Char>
-    /** Where each of [letters] is in [rows]. */
-    val starts: List<Int>
-    /** Every app in [rows], without the letter headings. */
     val apps: List<AppEntry>
     /** Where each of [letters] starts in [apps]. */
-    val appStarts: List<Int>
+    val starts: List<Int>
 
     init {
         val byLetter = apps.groupBy { azLetter(it.label) }
         letters = byLetter.keys.toList()
-        starts = byLetter.values.runningFold(0) { at, under -> at + 1 + under.size }.dropLast(1)
-        appStarts = byLetter.values.runningFold(0) { at, under -> at + under.size }.dropLast(1)
+        starts = byLetter.values.runningFold(0) { at, under -> at + under.size }.dropLast(1)
         this.apps = byLetter.values.flatten()
-        rows = byLetter.flatMap { (letter, under) ->
-            listOf(AzRow.Letter(letter)) + under.mapIndexed { i, app -> AzRow.App(app, i == 0, i == under.lastIndex) }
-        }
     }
 
-    /** Which of [letters] the row at [index] is under; null above the first. */
+    /** Which of [letters] the app at [index] is under; null above the first. */
     fun letterAt(index: Int): Int? = if (index < 0) null else starts.indexOfLast { it <= index }.takeIf { it >= 0 }
-
-    /** Which of [letters] the app at [index] in [apps] is under; null above the first. */
-    fun appLetterAt(index: Int): Int? = if (index < 0) null else appStarts.indexOfLast { it <= index }.takeIf { it >= 0 }
 }
 
 /** The letter an app is under: its first without accents, upper case; '#' for anything else. */
@@ -103,19 +80,19 @@ private data class Track(val top: Float, val height: Float)
 
 /**
  * The letters that exist, at the edge. Tap one, or drag along them and [onLetter] follows the finger with
- * the letter's index, shown large beside it. A swipe sideways is left alone: from here it is Android's
+ * the letter's index, shown large beside it and kept in [pointed]. A swipe sideways is left alone: from here it is Android's
  * back. The letters keep their places while the finger is down, though
  * the keyboard leaves and there is suddenly more room.
  */
 @Composable
-internal fun LetterColumn(letters: List<Char>, here: Int?, onStart: () -> Unit, onLetter: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun LetterColumn(letters: List<Char>, here: Int?, pointed: MutableState<Int?>, onStart: () -> Unit, onLetter: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = Tint.colors
     val haptics = rememberAugurHaptics()
     val start by rememberUpdatedState(onStart)
     val go by rememberUpdatedState(onLetter)
     var room by remember { mutableFloatStateOf(0f) }
     var held by remember { mutableStateOf<Track?>(null) }
-    var under by remember { mutableStateOf<Int?>(null) }
+    var under by pointed
     var finger by remember { mutableFloatStateOf(0f) }
     val slot = with(LocalDensity.current) { 26.dp.toPx() }
     fun track(): Track = (slot * letters.size).coerceAtMost(room).let { Track((room - it) / 2, it) }
