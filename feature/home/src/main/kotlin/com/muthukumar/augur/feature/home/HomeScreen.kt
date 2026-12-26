@@ -1,6 +1,7 @@
 package com.muthukumar.augur.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -89,7 +90,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
             cover == Cover.Search,
             enter = slideInVertically(motion.page()) { it / 5 } + fadeIn(motion.page()),
             exit = slideOutVertically(motion.page()) { it / 5 } + fadeOut(motion.page()),
-        ) { SearchScreen(hands.search) }
+        ) { SearchScreen(hands.search, open = transition.targetState != EnterExitState.PostExit, covered = held != null) }
         if (cover == Cover.Search) HeldMenu(vm, held, hands, actions)
         WidgetPicker(vm, visible = cover == Cover.Widgets, onAdd = actions::addWidget, onClose = { vm.show(Cover.None) })
         DockAppPicker(vm, slot = (cover as? Cover.DockApp)?.slot, onClose = { vm.show(Cover.None) })

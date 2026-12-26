@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,6 +41,7 @@ import com.muthukumar.augur.core.design.rememberAugurHaptics
 import dev.tint.Text
 import dev.tint.Tint
 import java.text.Normalizer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -102,8 +102,9 @@ internal fun letterStep(count: Int, height: Float, letterHeight: Float): Int =
 private data class Track(val top: Float, val height: Float)
 
 /**
- * The letters that exist, at the edge. Drag along them and [onLetter] follows the finger with the
- * letter's index, shown large beside it. The letters keep their places while the finger is down, though
+ * The letters that exist, at the edge. Tap one, or drag along them and [onLetter] follows the finger with
+ * the letter's index, shown large beside it. A swipe sideways is left alone: from here it is Android's
+ * back. The letters keep their places while the finger is down, though
  * the keyboard leaves and there is suddenly more room.
  */
 @Composable
@@ -123,7 +124,7 @@ internal fun LetterColumn(letters: List<Char>, here: Int?, onStart: () -> Unit, 
     val current = under ?: here
 
     Box(
-        modifier.fillMaxHeight().width(LETTERS_WIDTH).systemGestureExclusion()
+        modifier.fillMaxHeight().width(LETTERS_WIDTH)
             .onSizeChanged { room = it.height.toFloat() }
             .semantics {
                 contentDescription = "Letters"
@@ -143,10 +144,24 @@ internal fun LetterColumn(letters: List<Char>, here: Int?, onStart: () -> Unit, 
                         haptics.tick()
                         go(i)
                     }
-                    held = track
+                    var change = down
+                    while (change.pressed) {
+                        val (x, y) = change.position - down.position
+                        if (abs(x) > viewConfiguration.touchSlop && abs(x) > abs(y)) return@awaitEachGesture
+                        if (abs(y) > viewConfiguration.touchSlop) break
+                        change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    }
+                    // A cancelled gesture arrives as a consumed up; Android took the finger.
+                    if (!change.pressed && change.isConsumed) return@awaitEachGesture
                     start()
+                    if (!change.pressed) {
+                        // A tap jumps, without the scrub bubble.
+                        move(change.position.y)
+                        under = null
+                        return@awaitEachGesture
+                    }
+                    held = track
                     try {
-                        var change = down
                         while (change.pressed) {
                             change.consume()
                             move(change.position.y)
