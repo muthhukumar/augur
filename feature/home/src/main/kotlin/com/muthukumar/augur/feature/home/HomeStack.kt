@@ -31,6 +31,7 @@ internal class HomeMeasure {
 }
 
 private const val NOW = "now"
+private const val PEOPLE = "people"
 private const val TOP = "top"
 internal val STACK_GAP = 14.dp
 
@@ -39,18 +40,21 @@ internal val STACK_GAP = 14.dp
  * they need and the widgets get the rest. The now line sits above the suggested apps: in the free
  * space when there is some, else over what is above it, so nothing ever moves because it appeared
  * where there was no room. While a widget is in the hand ([moving]) the now line keeps its place and
- * the grid grows into what is above it. [top] is the height of the status bar.
+ * the grid grows into what is above it. The [people] who wait are over the wallpaper at the top of the screen,
+ * and only there: with no room for them besides what is going on now, the dots on their apps have to do.
+ * [top] is the height of the status bar.
  */
 @Composable
 internal fun HomeStack(
     zones: List<HomeZone>, searchOnTop: Boolean, top: Int, moving: Boolean, measured: HomeMeasure, modifier: Modifier = Modifier,
-    now: @Composable () -> Unit, zone: @Composable (HomeZone) -> Unit,
+    people: @Composable () -> Unit = {}, now: @Composable () -> Unit, zone: @Composable (HomeZone) -> Unit,
 ) {
     Layout(
         content = {
             for (z in zones) key(z) { Box(Modifier.layoutId(z), propagateMinConstraints = true) { zone(z) } }
             if (searchOnTop) Box(Modifier.layoutId(TOP), propagateMinConstraints = true) { zone(HomeZone.SEARCH) }
             Box(Modifier.layoutId(NOW), propagateMinConstraints = true) { now() }
+            Box(Modifier.layoutId(PEOPLE)) { people() }
         },
         modifier = modifier.fillMaxSize(),
     ) { parts, constraints ->
@@ -62,6 +66,7 @@ internal fun HomeStack(
         val placed = zones.filter { it != HomeZone.WIDGETS }.associateWith { z -> parts.first { it.layoutId == z }.measure(row) }.toMutableMap()
         val bar = parts.firstOrNull { it.layoutId == TOP }?.measure(row)
         val line = parts.first { it.layoutId == NOW }.measure(row)
+        val faces = parts.first { it.layoutId == PEOPLE }.measure(Constraints(maxWidth = w))
 
         val freeTop = top + if (bar == null) 0 else bar.height + gap
         val room = (h - freeTop - placed.values.sumOf { it.height + gap }).coerceAtLeast(0)
@@ -72,6 +77,7 @@ internal fun HomeStack(
         val stack = zones.filter { placed.getValue(it).height > 0 }
         val used = stack.sumOf { placed.getValue(it).height } + gap * (stack.size - 1).coerceAtLeast(0)
         val free = h - freeTop - used
+        val waiting = (if (faces.height > 0) faces.height + gap else 0).takeIf { free >= it + if (line.height > 0) OPEN_HEIGHT.roundToPx() + gap else 0 } ?: 0
         val fits = free >= line.height + gap
         val below = if (HomeZone.ROW in stack) HomeZone.ROW else stack.firstOrNull { it != HomeZone.WIDGETS }
 
@@ -90,11 +96,12 @@ internal fun HomeStack(
             }
             bar?.place(0, top)
             if (line.height > 0) line.place(0, lineY, zIndex = 1f)
+            if (waiting > 0) faces.place(0, freeTop)
             measured.gridWidth = gridWidth
             measured.gridRoom = room
-            if (!moving) { measured.free = free; measured.lineFits = fits }
-            measured.freeTop = freeTop
-            measured.freeBottom = maxOf(freeTop, (y + gap).coerceAtMost(h))
+            if (!moving) { measured.free = free - waiting; measured.lineFits = fits }
+            measured.freeTop = freeTop + waiting
+            measured.freeBottom = maxOf(measured.freeTop, (y + gap).coerceAtMost(h))
         }
     }
 }

@@ -7,39 +7,46 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.muthukumar.augur.core.context.AppDays
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Limit
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.design.AppIcon
+import com.muthukumar.augur.core.design.AppSign
 import com.muthukumar.augur.core.design.AugurIcons
-import com.muthukumar.augur.core.design.HourBars
+import com.muthukumar.augur.core.design.Ground
+import com.muthukumar.augur.core.design.Grounds
 import com.muthukumar.augur.core.design.rememberAppHue
 import dev.tint.Icon
 import dev.tint.Icons
 import dev.tint.MenuDivider
-import dev.tint.MenuItem
 import dev.tint.Text
+import dev.tint.TextButton
 import dev.tint.Tint
 import dev.tint.TintIcon
 import dev.tint.pressable
 
 /** What an app's card knows besides the app itself. */
 data class AppFacts(
-    /** Opens in each hour of the day over the last 8 weeks. */
-    val hours: List<Int>,
+    /** Its opens on each of the last days. */
+    val days: AppDays,
     /** What it offers to do from outside. */
     val actions: List<ShortcutEntry>,
     val canUninstall: Boolean,
@@ -51,6 +58,8 @@ internal interface HoldTouch {
     suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap?
     fun open(note: Note)
     fun open(action: ShortcutEntry)
+    /** Null takes the limit away. */
+    fun limit(app: AppEntry, most: Int?)
     fun notNow(entry: RowEntry)
     fun neverHere(entry: RowEntry)
     fun pin(app: AppEntry)
@@ -60,41 +69,37 @@ internal interface HoldTouch {
     fun change(zone: HomeZone)
 }
 
+/** What a held app's card stands on: its own colour. */
+@Composable
+internal fun cardGround(app: AppEntry, touch: HomeTouch): Ground = rememberAppHue(app.key) { touch.icon(app, it) }?.let(Grounds::deep) ?: Grounds.paper
+
 /**
- * The card that grows out of a held app: when you open it, with the reason it is there; what is
- * waiting in it; what it can do without being opened; and what you can do with it.
+ * The card that grows out of a held app: how often he opened it today and on the days before, with his limit as a
+ * line he can drag; what is waiting in it; what it can do without being opened; and what he can do with it.
  */
 @Composable
 internal fun ColumnScope.HoldCard(
-    held: Held.App, notes: List<Note>, hour: Int, now: Long, placeName: String?, placeKnown: Boolean, touch: HomeTouch, does: HoldTouch,
+    held: Held.App, limit: Limit?, notes: List<Note>, now: Long, placeName: String?, placeKnown: Boolean, ground: Ground, touch: HomeTouch, does: HoldTouch,
 ) {
-    val c = Tint.colors
     val app = held.app
     val entry = held.entry
     val facts by produceState<AppFacts?>(null, app.key) { value = does.facts(app, entry) }
-    val hue = rememberAppHue(app.key) { touch.icon(app, it) }
-    Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (entry != null) EntryIcon(entry, 42.dp, 0, touch) else AppIcon(app.key, 42.dp) { touch.icon(app, it) }
+    Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        if (entry?.shortcut != null) EntryIcon(entry, 34.dp, touch)
+        else AppSign(app.key, 24.dp, ground.ink, load = { touch.sign(app, it) }) { AppIcon(app.key, 34.dp) { touch.icon(app, it) } }
         Column(Modifier.weight(1f)) {
-            Text(entry?.label ?: app.label, style = Tint.type.cardTitle, color = c.ink, maxLines = 2)
-            entry?.why?.let { Text(it, style = Tint.type.caption, color = c.ink2, modifier = Modifier.testTag("why")) }
+            Text(entry?.label ?: app.label, style = Tint.type.rowStrong, color = ground.ink, maxLines = 2)
+            entry?.why?.let { Text(it, style = Tint.type.caption, color = ground.ink2, modifier = Modifier.testTag("why")) }
         }
     }
-    Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp).heightIn(min = 74.dp)) {
-        facts?.let { f ->
-            HourBars(f.hours.ifEmpty { List(24) { 0 } }, hour, hue, Modifier.fillMaxWidth().height(34.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                for (h in listOf("00", "06", "12", "18", "24")) Text(h, style = Tint.type.label.copy(fontSize = Tint.type.label.fontSize * .85f), color = c.ink3)
-            }
-            Text(opens(f.hours), style = Tint.type.caption, color = c.ink2, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
+    // The card has its size from the start, so nothing jumps when the numbers arrive.
+    Column(Modifier.fillMaxWidth().heightIn(min = 282.dp).padding(horizontal = 20.dp)) { facts?.let { Opens(app, it.days, limit, ground, does) } }
 
     if (notes.isNotEmpty()) {
         MenuDivider()
-        for (n in notes.take(MAX_NOTES)) Waiting(n, now) { does.open(n) }
+        for (n in notes.take(MAX_NOTES)) Waiting(n, now, ground) { does.open(n) }
         if (notes.size > MAX_NOTES) Text(
-            "${notes.size - MAX_NOTES} more in ${app.label}", style = Tint.type.caption, color = c.ink2, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            "${notes.size - MAX_NOTES} more in ${app.label}", style = Tint.type.caption, color = ground.ink2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
         )
     }
 
@@ -102,67 +107,81 @@ internal fun ColumnScope.HoldCard(
     if (actions.isNotEmpty()) {
         MenuDivider()
         for (a in actions) Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).pressable(scale = .98f) { does.open(a) }.padding(horizontal = 18.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).pressable(scale = .98f) { does.open(a) }.padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             AppIcon(a.key, 26.dp) { does.icon(a, it) }
-            Text(a.label, style = Tint.type.row, color = c.ink, maxLines = 1)
+            Text(a.label, style = Tint.type.row, color = ground.ink, maxLines = 1)
         }
     }
 
     MenuDivider()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.Top) {
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.Top) {
         if (entry != null) {
-            Do(Icons.EyeOff, "Not now") { does.notNow(entry) }
-            if (placeKnown) Do(AugurIcons.PlaceOff, "Never at ${placeName ?: "this place"}") { does.neverHere(entry) }
+            Do(Icons.EyeOff, "Not now", ground) { does.notNow(entry) }
+            if (placeKnown) Do(AugurIcons.PlaceOff, "Never at ${placeName ?: "this place"}", ground) { does.neverHere(entry) }
         }
-        if (held.slot != null) Do(AugurIcons.Dock, "Take out") { does.unpin(app) } else Do(AugurIcons.Dock, "Keep in dock") { does.pin(app) }
-        Do(Icons.Info, "App info") { does.info(app) }
-        if (facts?.canUninstall == true) Do(Icons.Trash, "Uninstall") { does.uninstall(app) }
+        if (held.slot != null) Do(AugurIcons.Dock, "Take out", ground) { does.unpin(app) } else Do(AugurIcons.Dock, "Keep in dock", ground) { does.pin(app) }
+        Do(Icons.Info, "App info", ground) { does.info(app) }
+        if (facts?.canUninstall == true) Do(Icons.Trash, "Uninstall", ground) { does.uninstall(app) }
+        if (entry != null) Do(Icons.Sliders, "This row", ground) { does.change(HomeZone.ROW) }
+        else if (held.slot != null) Do(Icons.Sliders, "The dock", ground) { does.change(HomeZone.DOCK) }
     }
-    if (entry != null) MenuItem("Change this row", Icons.Sliders) { does.change(HomeZone.ROW) }
-    else if (held.slot != null) MenuItem("Change the dock", Icons.Sliders) { does.change(HomeZone.DOCK) }
+}
+
+/** How often he opens the app, and the line he can hold himself to. Nothing happens past it: it only shows. */
+@Composable
+private fun Opens(app: AppEntry, days: AppDays, limit: Limit?, ground: Ground, does: HoldTouch) {
+    var most by remember(limit?.most) { mutableStateOf(limit?.most) }
+    val today = days.today.size
+    Row(Modifier.padding(top = 14.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("$today", style = Tint.type.bigNumber.copy(fontSize = 62.sp, lineHeight = 56.sp), color = ground.ink)
+        Column(Modifier.weight(1f).padding(bottom = 3.dp)) {
+            Text(if (today == 1) "time today" else "times today", style = Tint.type.rowStrong, color = ground.ink)
+            Text(most?.let { "Your limit is $it a day" } ?: "No limit", style = Tint.type.caption, color = ground.ink2)
+        }
+        if (most != null) TextButton("Take it away", { most = null; does.limit(app, null) }, color = ground.ink)
+    }
+    LimitChart(days, most, ground, onChange = { most = it }, onDone = { most?.let { does.limit(app, it) } })
+    Text(meaning(days, most), style = Tint.type.caption, color = ground.ink2, modifier = Modifier.padding(top = 10.dp).heightIn(min = 36.dp).testTag("meaning"))
+}
+
+/** What a limit of [most] would have meant on the days behind him. */
+internal fun meaning(days: AppDays, most: Int?): String {
+    val n = days.days.size
+    if (n == 0) return if (most == null) "Drag the line to set a limit. Augur doesn't know a whole day of this app yet." else "Augur doesn't know a whole day of this app yet."
+    if (most == null) return "Each bar is a day. Usually it is ${days.usual()} times. Drag the line to set a limit."
+    val past = days.past(most) ?: return if (n == 1) "You stayed under this yesterday." else "You stayed under this on all $n days."
+    val when_ = "%02d:%02d".format(past.minute / 60 % 24, past.minute % 60)
+    return if (past.days == n) "You went past this on all $n days, usually at $when_." else "You went past this on ${past.days} of $n days, usually at $when_."
 }
 
 private const val MAX_NOTES = 3
 private const val MAX_ACTIONS = 4
 
 @Composable
-private fun Waiting(n: Note, now: Long, onOpen: () -> Unit) {
-    val c = Tint.colors
+private fun Waiting(n: Note, now: Long, ground: Ground, onOpen: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().pressable(scale = .98f, onClick = onOpen).padding(horizontal = 18.dp, vertical = 7.dp),
+        Modifier.fillMaxWidth().pressable(scale = .98f, onClick = onOpen).padding(horizontal = 20.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            n.title?.let { Text(it, style = Tint.type.rowStrong, color = c.ink, maxLines = 1) }
-            n.text?.let { Text(it, style = Tint.type.caption, color = c.ink2, maxLines = 2) }
+            n.title?.let { Text(it, style = Tint.type.rowStrong, color = ground.ink, maxLines = 1) }
+            n.text?.let { Text(it, style = Tint.type.caption, color = ground.ink2, maxLines = 2) }
         }
-        Text(ago(now - n.postTs), style = Tint.type.caption, color = c.ink3)
+        Text(ago(now - n.postTs), style = Tint.type.caption, color = ground.ink2)
     }
 }
 
 /** One thing to do with the app: an icon over a word or two. */
 @Composable
-private fun RowScope.Do(icon: TintIcon, label: String, onClick: () -> Unit) {
-    val c = Tint.colors
+private fun RowScope.Do(icon: TintIcon, label: String, ground: Ground, onClick: () -> Unit) {
     Column(
         Modifier.weight(1f).pressable(scale = .94f, onClick = onClick).padding(horizontal = 2.dp, vertical = 10.dp).testTag("do:$label"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, tint = c.ink, size = 21.dp)
-        Text(label, style = Tint.type.label.copy(fontSize = Tint.type.label.fontSize * .88f), color = c.ink2, maxLines = 2, align = TextAlign.Center)
-    }
-}
-
-/** "84 opens in 8 weeks, most around 19:00". */
-internal fun opens(hours: List<Int>): String {
-    val n = hours.sum()
-    val most = hours.withIndex().maxByOrNull { it.value }
-    return when {
-        n == 0 || most == null -> "Not opened in the last 8 weeks"
-        n == 1 -> "1 open in 8 weeks, around %02d:00".format(most.index)
-        else -> "$n opens in 8 weeks, most around %02d:00".format(most.index)
+        Icon(icon, tint = ground.ink, size = 21.dp)
+        Text(label, style = Tint.type.label.copy(fontSize = Tint.type.label.fontSize * .88f), color = ground.ink2, maxLines = 2, align = TextAlign.Center)
     }
 }
 

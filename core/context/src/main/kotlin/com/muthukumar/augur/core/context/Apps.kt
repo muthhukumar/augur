@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.time.Clock
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -80,6 +81,7 @@ class AppCatalog @Inject constructor(
     private val icons = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    private val noSigns = Collections.synchronizedSet(HashSet<String>())
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     /** Sorted A–Z by label. */
@@ -142,6 +144,7 @@ class AppCatalog @Inject constructor(
         peopleCache = null
         scope.launch {
             icons.evictAll()
+            noSigns.clear()
             val apps = load()
             players = loadPlayers(apps)
             _apps.value = apps
@@ -168,6 +171,25 @@ class AppCatalog @Inject constructor(
                 val info = launcherApps.resolveActivity(Intent().setComponent(app.component), app.user)
                 (Simulator.icon(context, app) ?: info.getBadgedIcon(0)).toBitmap(sizePx, sizePx)
             }.getOrNull()?.also { icons.put(key, it) }
+        }
+    }
+
+    /**
+     * The app's sign: its icon's mark as white with alpha, [sizePx] square, trimmed and centred.
+     * Null when the icon has no clean sign. Cached with the icons, including the null answer.
+     */
+    suspend fun sign(app: AppEntry, sizePx: Int): Bitmap? {
+        if (app.key in noSigns) return null
+        val key = "sign:${app.key}@$sizePx"
+        icons.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val sign = runCatching {
+                val info = launcherApps.resolveActivity(Intent().setComponent(app.component), app.user)
+                val drawable = Simulator.icon(context, app) ?: info.getIcon(context.resources.displayMetrics.densityDpi)
+                SignMaker.sign(drawable, sizePx)
+            }.getOrNull()
+            if (sign != null) icons.put(key, sign) else noSigns.add(app.key)
+            sign
         }
     }
 

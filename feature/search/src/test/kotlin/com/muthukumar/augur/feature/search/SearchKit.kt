@@ -42,6 +42,7 @@ internal class FakeHost(
     contactsAllowed: Boolean = true,
     waiting: Map<String, List<Note>> = emptyMap(),
     states: Map<Tile, TileState> = emptyMap(),
+    private val lastOpened: Map<String, Long> = emptyMap(),
     private val handles: Boolean = true,
     private val picture: (key: String, px: Int) -> Bitmap? = { _, _ -> null },
     private val peopleReady: CompletableDeferred<Unit>? = null,
@@ -54,6 +55,7 @@ internal class FakeHost(
     override val waiting = MutableStateFlow(waiting)
     override val contactsAllowed = MutableStateFlow(contactsAllowed)
     override fun likelihood(key: String) = 0.0
+    override suspend fun lastOpened() = lastOpened
     override suspend fun shortcuts() = shortcuts
     override suspend fun people(): List<ShortcutEntry> {
         peopleReady?.await()

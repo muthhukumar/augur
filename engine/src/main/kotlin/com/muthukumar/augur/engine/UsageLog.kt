@@ -101,14 +101,6 @@ class UsageLog(zone: ZoneId) {
         return UNLOCK
     }
 
-    /** How often [key] was opened in each hour of the day in the [Moment.WINDOW_MS] before [now]. */
-    fun hours(key: String, now: Long): List<Int> {
-        val counts = IntArray(24)
-        val i = indexOf(key)
-        if (i >= 0) for (n in before(now - Moment.WINDOW_MS) until size) if (app[n] == i) counts[hour[n].toInt()]++
-        return counts.asList()
-    }
-
     /** The launches of [keys] since [from], each as listening of no length. */
     internal fun opens(keys: Set<String>, from: Long): List<Listen> {
         val wanted = keys.mapNotNullTo(HashSet()) { index[it] }

@@ -31,11 +31,10 @@ import com.muthukumar.augur.core.data.HomeZone
 import dev.tint.PopupMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Instant
 
-/** The card or menu of whatever is held, growing out of where it is. */
+/** The menu of whatever is held, growing out of where it is. An app has a card instead ([GrownCard]). */
 @Composable
-internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions: HomeActions) {
+internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions: HomeActions, onSeeWallpaper: () -> Unit) {
     // The last one stays while its menu closes.
     var shown by remember { mutableStateOf(held) }
     if (held != null) shown = held
@@ -47,30 +46,24 @@ internal fun HeldMenu(vm: HomeViewModel, held: Held?, hands: HomeHands, actions:
     val at = it.at ?: Rect(Offset(window.width / 2f, window.height * .6f), Size.Zero)
     PopupMenu(
         expanded = held != null, onDismiss = { vm.hold(null) }, anchor = at.roundToIntRect(), alignEnd = false,
-        width = min(room, if (it is Held.App) 320.dp else 290.dp),
+        width = min(room, 290.dp),
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = with(density) { window.height.toDp() } * .7f).verticalScroll(rememberScrollState()).testTag("menu"),
-        ) { Menu(vm, it, hands, actions) }
+        ) { Menu(vm, it, hands, actions, onSeeWallpaper) }
     }
 }
 
 @Composable
-private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, actions: HomeActions) {
+private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, actions: HomeActions, onSeeWallpaper: () -> Unit) {
     val now by vm.now.collectAsStateWithLifecycle()
     val layout by vm.layout.collectAsStateWithLifecycle()
     when (held) {
-        is Held.App -> {
-            val waiting by vm.waiting.collectAsStateWithLifecycle()
-            val row by vm.row.collectAsStateWithLifecycle()
-            HoldCard(
-                held, waiting[held.app.pkg].orEmpty(), Instant.ofEpochMilli(now).atZone(vm.zone).hour, now,
-                placeName = row?.placeName, placeKnown = row?.ctx?.placeId != null, touch = hands, does = hands,
-            )
-        }
+        is Held.App -> Unit // it grows into a card of its own
 
         is Held.Home -> HomeMenu(
             layout,
+            onSeeWallpaper = { vm.hold(null); onSeeWallpaper() },
             onAddWidget = { vm.show(Cover.Widgets) },
             onShow = { vm.hold(null); vm.change(layout.withHidden(it, false)) },
             onWallpaper = { vm.hold(null); actions.open(Door.WALLPAPER) },

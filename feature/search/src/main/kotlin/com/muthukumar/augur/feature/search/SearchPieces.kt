@@ -29,6 +29,7 @@ import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.design.AppIcon
+import com.muthukumar.augur.core.design.faded
 import dev.tint.Avatar
 import dev.tint.CountBadge
 import dev.tint.Tint
@@ -53,11 +54,11 @@ internal class Bounds {
     fun now(): Rect? = at?.takeIf { it.isAttached }?.boundsInWindow()
 }
 
-/** [app]'s icon with how many notifications it has waiting. */
+/** [app]'s icon with how many notifications it has waiting; [dust] greys and fades the icon, not the badge. */
 @Composable
-internal fun AppFace(app: AppEntry, waiting: Map<String, List<Note>>, icons: SearchIcons, bounds: Bounds) {
+internal fun AppFace(app: AppEntry, waiting: Map<String, List<Note>>, icons: SearchIcons, bounds: Bounds, dust: Float = 0f) {
     Box {
-        AppIcon(app.key, ICON, bounds.track) { icons.app(app, it) }
+        AppIcon(app.key, ICON, bounds.track.faded(dust)) { icons.app(app, it) }
         CountBadge(waiting[app.pkg].orEmpty().count { it.ongoing == null }, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-5).dp))
     }
 }

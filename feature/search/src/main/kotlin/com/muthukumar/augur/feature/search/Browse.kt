@@ -1,6 +1,7 @@
 package com.muthukumar.augur.feature.search
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -60,6 +62,8 @@ internal fun Browse(
     people: List<ShortcutEntry>?,
     tiles: Map<Tile, TileState>,
     waiting: Map<String, List<Note>>,
+    lastOpened: Map<String, Long>?,
+    now: Long,
     icons: SearchIcons,
     onApp: (AppEntry, Rect?) -> Unit,
     onHold: (AppEntry, Rect?) -> Unit,
@@ -82,7 +86,11 @@ internal fun Browse(
             item(key = "actions") { Actions(tiles, onTile) }
             item(key = "apps") { Label("All apps", detail = az.apps.size.toString()) }
             itemsIndexed(az.apps, key = { _, app -> "app:${app.key}" }) { i, app ->
-                AppRow(app, first = i == 0, last = i == az.apps.lastIndex, waiting, icons, onApp, onHold)
+                val last = lastOpened?.get(app.pkg)
+                AppRow(
+                    app, first = i == 0, last = i == az.apps.lastIndex, waiting,
+                    dust = if (last == null) 0f else dust(last, now), icons, onApp, onHold,
+                )
             }
         }
         if (az.letters.size > 1) LetterColumn(
@@ -186,18 +194,20 @@ private fun DoTile(tile: Tile, state: TileState, minWidth: Dp, onTile: (Tile) ->
 @Composable
 private fun AppRow(
     app: AppEntry, first: Boolean, last: Boolean,
-    waiting: Map<String, List<Note>>, icons: SearchIcons, onApp: (AppEntry, Rect?) -> Unit, onHold: (AppEntry, Rect?) -> Unit,
+    waiting: Map<String, List<Note>>, dust: Float, icons: SearchIcons, onApp: (AppEntry, Rect?) -> Unit, onHold: (AppEntry, Rect?) -> Unit,
 ) {
     val bounds = remember { Bounds() }
+    val c = Tint.colors
+    val shade by animateFloatAsState(dust, Tint.motion.page(), label = "dust")
     Row(
         Modifier.padding(top = if (first) 0.dp else 3.dp).fillMaxWidth()
             .pressable(scale = .98f, onLongClick = { onHold(app, bounds.now()) }) { onApp(app, bounds.now()) }
-            .clip(stackShape(first, last)).background(Tint.colors.surface)
+            .clip(stackShape(first, last)).background(c.surface)
             .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        AppFace(app, waiting, icons, bounds)
-        Text(app.label, Modifier.weight(1f), Tint.type.row)
+        AppFace(app, waiting, icons, bounds, dust = shade)
+        Text(app.label, Modifier.weight(1f), Tint.type.row, color = lerp(c.ink, c.ink2, shade))
     }
 }
 

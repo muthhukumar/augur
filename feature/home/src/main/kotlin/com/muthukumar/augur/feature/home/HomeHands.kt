@@ -12,6 +12,7 @@ import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.context.Tile
+import com.muthukumar.augur.core.context.Waiter
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.TileSource
@@ -27,12 +28,13 @@ internal class HomeHands(
     private val haptics: AugurHaptics,
     private val drag: DockDrag,
     private val onMoving: (Boolean) -> Unit,
-) : HomeTouch, NowTouch, HoldTouch, WidgetTouch {
+) : HomeTouch, NowTouch, HoldTouch, PeopleTouch, WidgetTouch {
 
     /** You feel it when it didn't work; the now line says why. */
     fun attempt(work: suspend () -> Boolean) { vm.viewModelScope.launch { if (!work()) haptics.reject() } }
 
     override suspend fun icon(app: AppEntry, px: Int): Bitmap? = vm.icon(app, px)
+    override suspend fun sign(app: AppEntry, px: Int): Bitmap? = vm.sign(app, px)
     override suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap? = vm.icon(shortcut, px)
 
     // ---- home's parts
@@ -60,7 +62,12 @@ internal class HomeHands(
         vm.land(carried, slot)
     }
 
-    // ---- the now line
+    // ---- who is waiting
+
+    override suspend fun face(w: Waiter, px: Int): Bitmap? = vm.face(w, px)
+    override fun open(w: Waiter) = attempt { vm.open(w.note) }
+
+    // ---- what is going on now
 
     override fun open(now: Now) = when (now) {
         is Now.Said -> vm.dismiss(now)
@@ -70,6 +77,10 @@ internal class HomeHands(
         is Now.Playing -> attempt { vm.openPlayer(now.music.pkg) }
         is Now.Listen -> attempt { vm.openPlayer(now.app.pkg) }
         is Now.New -> attempt { vm.open(now.app, LaunchSource.ONGOING) }
+        is Now.Before -> attempt { vm.open(now.back.app, LaunchSource.ONGOING) }
+        is Now.Paying -> attempt { now.scan?.let { vm.open(it, LaunchSource.ONGOING) } ?: vm.open(now.app, LaunchSource.ONGOING) }
+        is Now.Night -> use(Tile.ALARM, null)
+        is Now.Battery -> attempt { actions.start(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
         is Now.Gap -> actions.open(Door.LOG)
         is Now.NamePlace -> actions.open(Door.PLACES)
         Now.Settling -> actions.open(Door.LEARNED)
@@ -95,6 +106,7 @@ internal class HomeHands(
     override suspend fun facts(app: AppEntry, entry: RowEntry?): AppFacts = vm.facts(app, entry)
     override fun open(note: Note) { vm.homePressed(); attempt { vm.open(note) } }
     override fun open(action: ShortcutEntry) { vm.homePressed(); attempt { vm.open(action, LaunchSource.PEEK) } }
+    override fun limit(app: AppEntry, most: Int?) = vm.limit(app, most)
     override fun notNow(entry: RowEntry) { haptics.confirm(); vm.notNow(entry) }
     override fun neverHere(entry: RowEntry) { haptics.confirm(); vm.neverHere(entry) }
     /** From search too: it closes, so you see the app arrive. */
@@ -126,6 +138,7 @@ internal class HomeHands(
 
         override fun likelihood(key: String) = vm.likelihood(key)
         override suspend fun shortcuts() = vm.shortcuts()
+        override suspend fun lastOpened() = vm.lastOpened()
         override suspend fun people() = vm.recentPeople()
         override suspend fun contacts() = vm.contacts()
         override fun askForContacts() = actions.askForContacts()

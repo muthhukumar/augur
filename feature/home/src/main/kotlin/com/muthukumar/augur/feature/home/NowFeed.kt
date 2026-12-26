@@ -3,6 +3,7 @@ package com.muthukumar.augur.feature.home
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.EventIngestor
 import com.muthukumar.augur.core.context.InstallWatcher
+import com.muthukumar.augur.core.context.Moments
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.MusicPlayer
 import com.muthukumar.augur.core.context.NotificationStore
@@ -34,7 +35,7 @@ import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Everything the now line could say at this moment, most pressing first, without what you swiped away. */
+/** Everything home could say at this moment, most pressing first, without what you swiped away. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class NowFeed @Inject constructor(
@@ -48,6 +49,7 @@ class NowFeed @Inject constructor(
     private val zone: ZoneId,
     private val player: MusicPlayer,
     private val predictor: Predictor,
+    private val moments: Moments,
 ) {
     private val said = MutableStateFlow<String?>(null)
     private val away = MutableStateFlow<Set<Any>>(emptySet())
@@ -72,9 +74,36 @@ class NowFeed @Inject constructor(
         }
         val apps = combine(installs.installing, installs.fresh(now)) { arriving, fresh -> arriving.map(Now::Arriving) to fresh.map(Now::New) }
         val questions = combine(log.gaps(), places.places(), settings.data, now) { gaps, places, s, t -> listOfNotNull(gap(gaps, s, t), place(places, s), settling(s, t)) }
-        return combine(urgent, doing, apps, questions, away) { first, busy, (arriving, fresh), last, gone -> (first + arriving + busy + fresh + last).filter { it.id !in gone } }
+        val habits = combine(paying(now), before(now), night(now), battery(now)) { pay, back, night, power -> Known(listOfNotNull(pay), listOfNotNull(back, night), listOfNotNull(power)) }
+        return combine(combine(urgent, habits, ::Pair), doing, apps, questions, away) { (first, known), busy, (arriving, fresh), last, gone ->
+            (first + known.first + arriving + busy + known.then + fresh + known.last + last).filter { it.id !in gone }
+        }
             .distinctUntilChanged()
     }
+
+    /** What Augur alone knows about this moment, by how pressing it is. */
+    private class Known(val first: List<Now>, val then: List<Now>, val last: List<Now>)
+
+    private fun paying(now: Flow<Long>): Flow<Now?> = combine(moments.pay(now), now) { p, t -> p?.let { Now.Paying(it.app, it.scan, day(t)) } }.onStart { emit(null) }
+
+    private fun before(now: Flow<Long>): Flow<Now?> =
+        combine(moments.back(now), now) { b, t -> b?.let { Now.Before(it, ((t - it.leftTs) / MINUTE_MS).toInt().coerceAtLeast(1)) } }.onStart { emit(null) }
+
+    /** The night is drawn from ten, when home starts to count down, to the alarm. */
+    private fun night(now: Flow<Long>): Flow<Now?> = combine(moments.sleep(now), now) { s, t ->
+        s?.takeIf { it.alarmTs > t }?.let {
+            val at = Instant.ofEpochMilli(t).atZone(zone)
+            val ten = at.toLocalDate().minusDays(if (at.hour < 12) 1 else 0).atTime(22, 0).atZone(zone).toInstant().toEpochMilli()
+            Now.Night(it.alarmTs, ((it.alarmTs - t) / MINUTE_MS).toInt(), ((it.alarmTs - t).toFloat() / (it.alarmTs - ten)).coerceIn(0f, 1f), time(ten, TIME), time(it.alarmTs, TIME))
+        }
+    }.onStart { emit(null) }
+
+    /** To the nearest five minutes: Android's estimate isn't better than that. */
+    private fun battery(now: Flow<Long>): Flow<Now?> = combine(moments.power(now), now) { p, t ->
+        p?.let { Now.Battery(it, time((it.untilTs + FIVE_MS / 2) / FIVE_MS * FIVE_MS, TIME), day(t)) }
+    }.onStart { emit(null) }
+
+    private fun day(t: Long): Long = Instant.ofEpochMilli(t).atZone(zone).toLocalDate().toEpochDay()
 
     /** What plays, and for a while what stopped, to go back to. */
     private fun music(now: Flow<Long>): Flow<Now?> = combine(player.music, musicAway, now) { m, left, t ->
@@ -109,7 +138,7 @@ class NowFeed @Inject constructor(
             is Now.Ongoing -> tasksAway.update { it + now.note.key }
             is Now.Playing -> musicAway.value = now.music.startedTs
             is Now.Listen -> quietUntil.value = clock.millis() + QUIET_MS
-            is Now.Needs, is Now.Arriving, is Now.New -> away.update { it + now.id }
+            is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Paying, is Now.Night, is Now.Battery -> away.update { it + now.id }
             is Now.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(now.ts).build() }
             is Now.NamePlace -> answered(now.placeId)
             Now.Settling -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }
@@ -147,6 +176,8 @@ class NowFeed @Inject constructor(
     private fun time(ts: Long, format: DateTimeFormatter) = format.withZone(zone).format(Instant.ofEpochMilli(ts))
 
     private companion object {
+        const val MINUTE_MS = 60_000L
+        const val FIVE_MS = 5 * MINUTE_MS
         const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
         const val PLACE_VISITS = 5
         /** The suggested apps are ranked on the way home; what you usually listen to is looked up after that. */

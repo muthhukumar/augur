@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -12,25 +13,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muthukumar.augur.core.context.AppDays
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Limit
 import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Playback
 import com.muthukumar.augur.core.context.Position
+import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.design.AugurTheme
+import com.muthukumar.augur.core.design.Grounds
+import com.muthukumar.augur.core.design.rememberAugurHaptics
+import dev.tint.Tint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,34 +61,47 @@ class HomePartsTest {
 
     private fun at(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
-    private fun suggestions(row: () -> LiveRow?, touch: HomeTouch = FakeTouch(), visit: () -> Int = { 0 }) = compose.setContent {
-        AugurTheme { Suggestions(row(), HomeLayout.DEFAULT, visit(), 9, { 0 }, null, canCarry = true, touch) }
+    private fun suggestions(row: () -> LiveRow?, touch: HomeTouch = FakeTouch(), facts: (RowEntry) -> TileFacts = { TileFacts() }) = compose.setContent {
+        AugurTheme { Suggestions(row(), HomeLayout.DEFAULT, facts, null, canCarry = true, touch) }
     }
 
     // ------------------------------------------------------------ the suggested apps
 
-    @Test fun `an app that stands out gets the biggest tile`() {
-        suggestions({ row("a", "b", "c", "d", "e", "f", "g", "h", first = .5) })
-        assertTrue(at("tile:a").height > at("tile:b").height * 1.8f)
-        assertTrue(at("tile:b").width > at("tile:c").width * 1.8f)
+    @Test fun `only the few he probably wants are in colour`() {
+        assertEquals(setOf("a"), row("a", "b", "c", "d", p = listOf(.7, .1, .05, .05)).lit())
+        assertEquals(setOf("a", "b", "c"), row("a", "b", "c", "d", "e", p = listOf(.2, .15, .12, .08, .08)).lit())
+        assertEquals("never more than four", 4, row("a", "b", "c", "d", "e", "f", "g", "h", p = List(8) { .1 }).lit().size)
+        assertEquals("an app he hardly wants stays dark", setOf("a"), row("a", "b", "c", p = listOf(.06, .04, .04)).lit())
+        assertEquals("the likeliest one, not the first one", setOf("b"), row("a", "b", p = listOf(.1, .6)).lit())
+        assertEquals(emptySet<String>(), row(null, null).lit())
     }
 
-    @Test fun `when none does, the first four share the room`() {
-        suggestions({ row("a", "b", "c", "d", "e", "f", "g", "h", first = .2) })
-        assertEquals(1, listOf("a", "b", "c", "d").map { at("tile:$it").size }.distinct().size)
+    @Test fun `all tiles are the same size`() {
+        suggestions({ row("a", "b", "c", "d", "e", "f", "g", "h", p = listOf(.6)) })
+        assertEquals(1, "abcdefgh".map { at("tile:$it").size }.distinct().size)
     }
 
-    @Test fun `coming home shows the tiles in their new places at once`() {
+    @Test fun `coming home slides the tiles to their new places`() {
         var row by mutableStateOf(row("a", "b", "c", "d", "e", "f", "g", "h"))
-        var visit by mutableStateOf(0)
         compose.mainClock.autoAdvance = false
-        suggestions({ row }, visit = { visit })
+        suggestions({ row })
         compose.mainClock.advanceTimeByFrame()
         val first = at("tile:a")
-        compose.runOnUiThread { row = row("b", "a", "c", "d", "e", "f", "g", "h"); visit = 1; Snapshot.sendApplyNotifications() }
-        compose.mainClock.advanceTimeByFrame()
-        compose.mainClock.advanceTimeByFrame()
+        val second = at("tile:b")
+        compose.runOnUiThread { row = row("b", "a", "c", "d", "e", "f", "g", "h"); Snapshot.sendApplyNotifications() }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue(at("tile:b").left > first.left && at("tile:b").left < second.left)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
         assertEquals(first, at("tile:b"))
+    }
+
+    @Test fun `a tile says how much of his limit is used, and how far past it he is`() {
+        var opens by mutableStateOf(15)
+        suggestions({ row("a", "b") }, facts = { if (it.key == "a") TileFacts(Limit("a", 20, opens)) else TileFacts() })
+        compose.onNodeWithTag("tile:a", useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Opened 15 of 20 times today"))
+        opens = 23
+        compose.onNodeWithTag("tile:a", useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Opened 23 of 20 times today"))
     }
 
     // ------------------------------------------------------------ holding and carrying
@@ -109,35 +137,41 @@ class HomePartsTest {
         assertEquals(listOf("hold", "carry", "cancel"), touch.did)
     }
 
-    // ------------------------------------------------------------ the now line
+    // ------------------------------------------------------------ what is going on now
 
     private class FakeNow : NowTouch {
         val gone = mutableListOf<Now>()
         val did = mutableListOf<String>()
         override suspend fun icon(app: AppEntry, px: Int) = null
-        override fun open(now: Now) = Unit
+        override suspend fun sign(app: AppEntry, px: Int) = null
+        override fun open(now: Now) { did += "open ${now.id}" }
         override fun dismiss(now: Now) { gone += now }
-        override fun name(place: Now.NamePlace, name: String) = Unit
+        override fun name(place: Now.NamePlace, name: String) { did += "name $name" }
         override fun play(now: Now) { did += "play" }
         override fun skip(ahead: Boolean) { did += if (ahead) "next" else "previous" }
         override fun seek(ms: Long) { did += "seek ${ms / 1000}" }
     }
 
-    @Test fun `swiping the now line away brings the next thing in, on the screen`() {
+    private fun things(list: () -> List<Now>, touch: NowTouch = FakeNow(), room: Dp = 400.dp) =
+        compose.setContent { AugurTheme { Box(Modifier.fillMaxWidth()) { Things(list(), room, touch) } } }
+
+    @Test fun `swiping a thing away brings the next one up, open`() {
         val touch = FakeNow()
-        var things by mutableStateOf(listOf(Now.Said("First"), Now.Said("Second")))
-        compose.setContent { AugurTheme { Box(Modifier.fillMaxWidth()) { NowLine(things, touch) } } }
+        var list by mutableStateOf(listOf(Now.Said("First"), Now.Said("Second")))
+        things({ list }, touch)
+        val small = at("now:Second").height
         compose.onNodeWithTag("now:First").performTouchInput { swipeLeft() }
         compose.waitForIdle()
-        assertEquals(listOf(Now.Said("First")), touch.gone)
-        things = things.drop(1)
+        assertEquals(listOf<Now>(Now.Said("First")), touch.gone)
+        list = list.drop(1)
         compose.waitForIdle()
         assertTrue(at("now:Second").left in 0f..50f)
+        assertTrue(at("now:Second").height > small)
     }
 
-    @Test fun `a short swipe leaves the now line where it was`() {
+    @Test fun `a short swipe leaves a thing where it was`() {
         val touch = FakeNow()
-        compose.setContent { AugurTheme { Box(Modifier.fillMaxWidth()) { NowLine(listOf(Now.Said("First")), touch) } } }
+        things({ listOf(Now.Said("First")) }, touch)
         val left = at("now:First").left
         compose.onNodeWithTag("now:First").performTouchInput { down(center); repeat(5) { moveBy(Offset(-12f, 0f), 120) }; advanceEventTime(300); up() }
         compose.waitForIdle()
@@ -145,11 +179,85 @@ class HomePartsTest {
         assertEquals(left, at("now:First").left, 1f)
     }
 
-    @Test fun `a mark beside the now line comes forward when tapped`() {
-        compose.setContent { AugurTheme { NowLine(listOf(Now.Said("First"), Now.Settling), FakeNow()) } }
-        compose.onNodeWithText("First").assertExists()
-        compose.onNodeWithTag("mark:settling").performTouchInput { click() }
-        compose.onNodeWithText("Suggestions settle in this week").assertExists()
+    @Test fun `home shows at most three things, and fewer where there is no room`() {
+        var room by mutableStateOf(400.dp)
+        val four = listOf("1", "2", "3", "4").map(Now::Said)
+        compose.setContent { AugurTheme { Things(four, room, FakeNow()) } }
+        fun shown() = four.filter { compose.onAllNodesWithTag("now:${it.text}").fetchSemanticsNodes().isNotEmpty() }.map { it.text }
+        assertEquals(listOf("1", "2", "3"), shown())
+        room = 210.dp
+        compose.waitForIdle()
+        assertEquals(listOf("1", "2"), shown())
+        room = 60.dp
+        compose.waitForIdle()
+        assertEquals(listOf("1"), shown())
+    }
+
+    @Test fun `a tap on a waiting thing does it, and a question opens instead`() {
+        val touch = FakeNow()
+        things({ listOf(Now.Said("First"), Now.New(app("signal", "Signal")), Now.NamePlace(1, 6)) }, touch)
+        compose.onNodeWithTag("now:new:signal").performTouchInput { click() }
+        assertEquals(listOf("open new:signal"), touch.did)
+        compose.onNodeWithTag("now:place:1").performTouchInput { click() }
+        compose.onNodeWithText("Office").performTouchInput { click() }
+        assertEquals(listOf("open new:signal", "name Office"), touch.did)
+    }
+
+    @Test fun `times are said the way people say them`() {
+        assertEquals(listOf("5 min", "1 h", "7 h 35", "8 h 05"), listOf(5, 60, 455, 485).map(::span))
+    }
+
+    // ------------------------------------------------------------ his limit
+
+    private fun days(vararg opens: Int) = AppDays(List(3) { 600 }, opens.map { n -> List(n) { 480 + it * 10 } })
+
+    @Test fun `the card says what a limit would have meant`() {
+        val d = days(10, 30, 20)
+        assertEquals("Each bar is a day. Usually it is 20 times. Drag the line to set a limit.", meaning(d, null))
+        assertEquals("You went past this on all 3 days, usually at 08:40.", meaning(d, 5))
+        assertEquals("You stayed under this on all 3 days.", meaning(d, 30))
+        assertTrue(meaning(d, 15), meaning(d, 15).startsWith("You went past this on 2 of 3 days"))
+        assertEquals("Augur doesn't know a whole day of this app yet.", meaning(days(), 5))
+    }
+
+    @Test fun `touching the chart sets the limit once, when the finger lets go`() {
+        var most by mutableStateOf<Int?>(null)
+        var done = 0
+        compose.setContent { AugurTheme { LimitChart(days(100, 100), most, Grounds.paper, { most = it }, { done++ }) } }
+        compose.onNodeWithTag("limit").performTouchInput { down(Offset(centerX, height * .2f)); moveTo(Offset(centerX, height * .5f)); }
+        assertEquals(0, done)
+        compose.onNodeWithTag("limit").performTouchInput { up() }
+        assertEquals(1, done)
+        assertEquals(55f, most!!.toFloat(), 2f)
+    }
+
+    // ------------------------------------------------------------ out of the wallpaper's way
+
+    @Test fun `a pinch makes home small and a touch brings it back`() {
+        lateinit var aside: Aside
+        var opened = 0
+        compose.setContent {
+            AugurTheme {
+                aside = rememberAside(Tint.motion, rememberAugurHaptics())
+                Box(Modifier.size(300.dp).testTag("page").pinchedAside(aside) {}) { Box(Modifier.size(300.dp).testTag("app").holdable({ opened++ }, {})) }
+            }
+        }
+        fun pinch(from: Float, to: Float) = compose.onNodeWithTag("page").performTouchInput {
+            pinch(center - Offset(width * from, 0f), center - Offset(width * to, 0f), center + Offset(width * from, 0f), center + Offset(width * to, 0f), 300)
+        }
+        pinch(.45f, .42f)
+        compose.waitForIdle()
+        assertEquals("a small pinch goes back", 0f, aside.progress, .01f)
+        pinch(.45f, .15f)
+        compose.waitForIdle()
+        assertEquals(1f, aside.progress, .01f)
+        assertTrue(aside.isSmall)
+        assertEquals("the app under the fingers didn't open", 0, opened)
+        compose.runOnUiThread { aside.settle(small = false) }
+        compose.waitForIdle()
+        assertEquals(0f, aside.progress, .01f)
+        compose.onNodeWithTag("app").performTouchInput { click() }
+        assertEquals(1, opened)
     }
 
     // ------------------------------------------------------------ the music
@@ -190,15 +298,15 @@ class HomePartsTest {
     }
 
     @Test fun `the music is a card where there is room and a line where there isn't`() {
-        var room by mutableStateOf(300.dp)
+        var room by mutableStateOf(320.dp)
         compose.setContent { AugurTheme { NowStack(listOf(song(), Now.Said("First")), room, FakeNow()) } }
         compose.onNodeWithTag("music").assertExists()
         compose.onNodeWithTag("now:First").assertExists()
-        room = 100.dp
+        room = 220.dp
         compose.waitForIdle()
         compose.onNodeWithTag("music").assertDoesNotExist()
         compose.onNodeWithTag("now:music").assertExists()
-        compose.onNodeWithTag("mark:First").assertExists()
+        compose.onNodeWithTag("now:First").assertExists()
     }
 
     // ------------------------------------------------------------ how home stacks up
@@ -223,6 +331,29 @@ class HomePartsTest {
         assertTrue(at("WIDGETS").bottom > at("line").top)
         assertEquals("the widgets got more than the height left", 0f, at("WIDGETS").top, 1f)
         assertTrue(at("WIDGETS").bottom < at("ROW").top)
+    }
+
+    @Test fun `faces are shown over the wallpaper, never over a widget or a card`() {
+        var widgets by mutableIntStateOf(0)
+        compose.setContent {
+            Box(Modifier.size(300.dp, 600.dp)) {
+                HomeStack(HomeZone.entries, searchOnTop = false, top = 0, moving = false, HomeMeasure(), people = { Box(Modifier.size(50.dp).testTag("people")) }, now = { Box(Modifier.height(130.dp).testTag("line")) }) { z ->
+                    Box(Modifier.height(if (z == HomeZone.WIDGETS) widgets.dp else 60.dp).testTag(z.name))
+                }
+            }
+        }
+        for (height in 0..400 step 20) {
+            widgets = height
+            compose.waitForIdle()
+            val shown = compose.onAllNodesWithTag("people").fetchSemanticsNodes().firstOrNull { it.layoutInfo.isPlaced }?.boundsInRoot ?: continue
+            assertTrue("widgets of $height", shown.bottom < minOf(at("line").top, if (height > 0) at("WIDGETS").top else Float.MAX_VALUE))
+        }
+        widgets = 40
+        compose.waitForIdle()
+        compose.onNodeWithTag("people").assertIsDisplayed()
+        widgets = 400
+        compose.waitForIdle()
+        compose.onNodeWithTag("people").assertIsNotDisplayed()
     }
 
     // ------------------------------------------------------------ the bare wallpaper

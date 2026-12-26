@@ -12,16 +12,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.core.graphics.scale
 import dev.tint.Tint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.hypot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Icons already loaded once, so they are there on the first frame (search opening, a list scrolling back). */
 object IconMemo {
@@ -46,6 +49,12 @@ fun AppIcon(key: Any, size: Dp, modifier: Modifier = Modifier, load: suspend (si
     val b = bitmap
     if (b != null) Image(b.asImageBitmap(), contentDescription = null, modifier = modifier.size(size))
     else Box(modifier.size(size).clip(CircleShape).background(Tint.colors.surface2))
+}
+
+/** Takes the colour out of an icon and dims it, by [part] from 0 to 1: for an app that isn't meant to stand out. */
+fun Modifier.faded(part: Float): Modifier = if (part == 0f) this else graphicsLayer {
+    alpha = 1f - .58f * part
+    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - part) })
 }
 
 /** The hue an app's things are drawn in: its icon's own. */

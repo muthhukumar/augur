@@ -2,6 +2,7 @@ package com.muthukumar.augur.feature.home
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.rememberAugurHaptics
-import dev.tint.CountBadge
 import dev.tint.Icon
 import dev.tint.Icons
 import dev.tint.Text
@@ -95,7 +95,8 @@ private fun DockApp(app: AppEntry, slot: Int, size: Dp, waiting: Int, carried: B
             .graphicsLayer { alpha = if (carried) .4f else 1f },
     ) {
         AppIcon(app.key, size) { touch.icon(app, it) }
-        CountBadge(waiting, Modifier.align(Alignment.TopEnd).offset(5.dp, (-4).dp))
+        // Which app it is about; who it is, home says with their faces.
+        if (waiting > 0) Dot(Tint.colors.ink, Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).border(2.dp, Tint.colors.bg, CircleShape))
     }
 }
 

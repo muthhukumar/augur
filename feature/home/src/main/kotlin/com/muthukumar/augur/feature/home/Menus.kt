@@ -65,12 +65,13 @@ internal fun MenuTitle(title: String, detail: String? = null) {
 /** The wallpaper was held: what can be added, what is hidden, and where to go for the rest. */
 @Composable
 internal fun ColumnScope.HomeMenu(
-    layout: HomeLayout, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
+    layout: HomeLayout, onSeeWallpaper: () -> Unit, onAddWidget: () -> Unit, onShow: (HomeZone) -> Unit, onWallpaper: () -> Unit, onLearned: () -> Unit, onSettings: () -> Unit,
 ) {
     MenuTitle("Home", "Hold a part of home to change it")
+    MenuItem("See the wallpaper", Icons.Eye, trailing = "Or pinch", onClick = onSeeWallpaper)
     MenuItem("Add a widget", Icons.Plus, onClick = onAddWidget)
     for (z in HomeZone.entries.filter(layout::isHidden)) MenuItem("Show the ${z.title.lowercase()}", Icons.Eye) { onShow(z) }
-    MenuItem("Wallpaper", AugurIcons.Image, onClick = onWallpaper)
+    MenuItem("Change the wallpaper", AugurIcons.Image, onClick = onWallpaper)
     MenuDivider()
     MenuItem("What Augur learned", Icons.Spark, onClick = onLearned)
     MenuItem("Settings", AugurIcons.Gear, onClick = onSettings)
@@ -82,14 +83,13 @@ internal fun ColumnScope.PartMenu(
     zone: HomeZone, layout: HomeLayout, quickActions: Boolean, onChange: (HomeLayout) -> Unit, onQuickActions: (Boolean) -> Unit, onHide: () -> Unit,
 ) {
     MenuTitle(zone.title, when (zone) {
-        HomeZone.ROW -> "A tile is as big as Augur is sure of it"
+        HomeZone.ROW -> "In colour: the ones you probably want now"
         HomeZone.DOCK -> "It never changes on its own"
         else -> null
     })
     when (zone) {
         HomeZone.ROW -> {
             MenuChoice("Apps", (1..HomeLayout.MAX_LINES).map { "${layout.copy(rowLines = it).rowSlots}" }, layout.rowLines - 1) { onChange(layout.copy(rowLines = it + 1)) }
-            Toggle("Names", layout.rowLabels) { onChange(layout.copy(rowLabels = it)) }
         }
         HomeZone.DOCK -> {
             Steps("Apps", layout.dockSlots, 1..HomeLayout.MAX_DOCK) { onChange(layout.copy(dockSlots = it)) }

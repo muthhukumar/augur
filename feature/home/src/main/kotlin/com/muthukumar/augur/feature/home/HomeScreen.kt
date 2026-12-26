@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -38,7 +40,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.design.AppIcon
@@ -56,7 +61,6 @@ import com.muthukumar.augur.core.design.rememberAugurHaptics
 import com.muthukumar.augur.feature.search.SearchScreen
 import dev.tint.Tint
 import kotlinx.coroutines.delay
-import java.time.Instant
 import kotlin.math.roundToInt
 
 /** Home and what covers it. Home suits the wallpaper ([tone]); search and the pickers are pages, so they follow the system. */
@@ -81,8 +85,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     }
 
     HomeTheme(tone) {
-        HomePage(vm, actions, hands, drag, tone, visit, moving)
-        if (cover != Cover.Search) HeldMenu(vm, held, hands, actions)
+        val aside = rememberAside(Tint.motion, haptics)
+        LaunchedEffect(visit) { aside.reset() }
+        HomePage(vm, actions, hands, drag, aside, tone, visit, moving)
+        HeldMenu(vm, held.takeIf { it !is Held.App && cover != Cover.Search }, hands, actions, onSeeWallpaper = { aside.settle(small = true) })
     }
     AugurTheme {
         val motion = Tint.motion
@@ -91,14 +97,15 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
             enter = slideInVertically(motion.page()) { it / 5 } + fadeIn(motion.page()),
             exit = slideOutVertically(motion.page()) { it / 5 } + fadeOut(motion.page()),
         ) { SearchScreen(hands.search, open = transition.targetState != EnterExitState.PostExit, covered = held != null) }
-        if (cover == Cover.Search) HeldMenu(vm, held, hands, actions)
+        HeldMenu(vm, held.takeIf { it !is Held.App && cover == Cover.Search }, hands, actions, onSeeWallpaper = {})
+        HeldApp(vm, held as? Held.App, hands)
         WidgetPicker(vm, visible = cover == Cover.Widgets, onAdd = actions::addWidget, onClose = { vm.show(Cover.None) })
         DockAppPicker(vm, slot = (cover as? Cover.DockApp)?.slot, onClose = { vm.show(Cover.None) })
     }
 }
 
 @Composable
-private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, tone: HomeTone, visit: Int, moving: Boolean) {
+private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, tone: HomeTone, visit: Int, moving: Boolean) {
     val layout by vm.layout.collectAsStateWithLifecycle()
     val ranked by vm.row.collectAsStateWithLifecycle()
     val row = remember(ranked, layout.rowSlots) { ranked?.fitted(layout.rowSlots) }
@@ -110,7 +117,16 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     val grid by vm.widgets.grid.collectAsStateWithLifecycle()
     val tileStates by vm.tileStates.collectAsStateWithLifecycle()
     val tiles by vm.tileSettings.collectAsStateWithLifecycle()
+    val limits by vm.limits.collectAsStateWithLifecycle()
+    val justLeft by vm.justLeft.collectAsStateWithLifecycle()
+    val waiters by vm.waiters.collectAsStateWithLifecycle()
+    val cameHome = remember(visit) { now }
     val counts: (String) -> Int = { waiting[it]?.size ?: 0 }
+    val facts: (RowEntry) -> TileFacts = { e ->
+        // Only an app he had left for a while when he came home: the one he came from isn't news.
+        val left = justLeft[e.app.pkg]?.takeIf { cameHome - it >= MINUTE_MS }
+        TileFacts(limits[e.app.pkg], left?.let { ((now - it) / MINUTE_MS).toInt() }, counts(e.app.pkg))
+    }
 
     val density = LocalDensity.current
     val measured = remember { HomeMeasure() }
@@ -130,7 +146,8 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             .pointerInput(vm) {
                 awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) vm.onTouch() }
             }
-            .shade(tone)
+            .shade(tone) { 1f - aside.progress }
+            .pinchedAside(aside, onStart = { vm.hold(null) })
             .swipes(onUp = hands::search, onDown = actions::showNotifications)
             .emptyTaps(doubleTap = !tiles.doubleTapOff, onDoubleTap = vm::lock, onHold = { vm.hold(Held.Home(Rect(it, Size.Zero))) })
             .semantics {
@@ -143,18 +160,24 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     ) {
         HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = WindowInsets.statusBars.getTop(density) + with(density) { 6.dp.roundToPx() },
-            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            moving, measured, Modifier.graphicsLayer { with(aside) { shrink() } }.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) },
         ) { zone ->
             when (zone) {
                 HomeZone.WIDGETS -> grid?.let { WidgetGridZone(vm.widgets, vm.widgetHost::createView, groups, it, visit, hands) }
                 HomeZone.ROW -> Gaps(zone, hands) {
-                    Suggestions(row, layout, visit, Instant.ofEpochMilli(now).atZone(vm.zone).hour, counts, drag.item, canCarry = layout.dockSlots > 0, hands)
+                    Suggestions(row, layout, facts, drag.item, canCarry = layout.dockSlots > 0, hands)
                 }
                 HomeZone.DOCK -> Gaps(zone, hands) { Dock(dock, layout.dockLabels, counts, drag, hands) }
                 HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands)
             }
         }
+        // While home is small, a touch anywhere brings it back.
+        if (aside.isSmall) Box(
+            Modifier.fillMaxSize().pointerInput(aside) { awaitEachGesture { awaitFirstDown().consume(); aside.settle(small = false) } }
+                .semantics { contentDescription = "Home is out of the way"; onClick("Bring it back") { aside.settle(small = false); true } }.testTag("aside"),
+        )
         drag.item?.let { carried ->
             val size = 58.dp
             val half = with(density) { size.toPx() / 2 }
@@ -164,9 +187,23 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
                     .graphicsLayer { scaleX = 1.08f; scaleY = 1.08f },
             ) {
                 val entry = carried.entry
-                if (entry != null) EntryIcon(entry, size, 0, hands) else AppIcon(carried.app.key, size) { hands.icon(carried.app, it) }
+                if (entry != null) EntryIcon(entry, size, hands) else AppIcon(carried.app.key, size) { hands.icon(carried.app, it) }
             }
         }
+    }
+}
+
+private const val MINUTE_MS = 60_000L
+
+/** The card of the app he holds, on home or in search. */
+@Composable
+private fun HeldApp(vm: HomeViewModel, held: Held.App?, hands: HomeHands) {
+    val now by vm.now.collectAsStateWithLifecycle()
+    val waiting by vm.waiting.collectAsStateWithLifecycle()
+    val limits by vm.limits.collectAsStateWithLifecycle()
+    val row by vm.row.collectAsStateWithLifecycle()
+    GrownCard(held, ground = { cardGround(it.app, hands) }, onDismiss = { vm.hold(null) }) {
+        HoldCard(it, limits[it.app.pkg], waiting[it.app.pkg].orEmpty(), now, row?.placeName, placeKnown = row?.ctx?.placeId != null, cardGround(it.app, hands), touch = hands, does = hands)
     }
 }
 
@@ -184,11 +221,11 @@ private fun Gaps(zone: HomeZone, hands: HomeHands, content: @Composable () -> Un
 
 /** The wallpaper darkens (or lightens) behind home's lower half, as much as its colours need. */
 @Composable
-private fun Modifier.shade(tone: HomeTone): Modifier {
+private fun Modifier.shade(tone: HomeTone, strength: () -> Float): Modifier {
     val color = (if (tone.lightText) Color.Black else Color.White).copy(alpha = tone.scrimAlpha)
     return drawBehind {
         val top = size.height * .5f
-        drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to color, 1f to color, startY = top, endY = size.height), Offset(0f, top))
+        drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to color, 1f to color, startY = top, endY = size.height), Offset(0f, top), alpha = strength())
     }
 }
 
