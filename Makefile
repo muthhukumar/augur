@@ -6,7 +6,10 @@ export JAVA_HOME
 # Tint is built from the checkout beside this repo (../tint); LOCAL=1 forces -PtintLocal.
 TINT := $(if $(LOCAL),-PtintLocal,)
 
-# Prints only what went wrong; one module or test: ./gradlew :feature:home:testDebugUnitTest --tests '*Home*'
+# Locally use the kit wrapper when it is installed; public users fall back to ./gradlew.
+GW := $(shell command -v kit >/dev/null 2>&1 && echo "kit gw" || echo "./gradlew")
+
+# Prints only what went wrong; one module or test: kit gw :feature:home:testDebugUnitTest --tests '*Home*'
 
 .PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
@@ -27,13 +30,13 @@ install:          ## Debug build installed on the emulator (no version bump)
 	./gradlew :app:installDebug -PnoBump $(TINT)
 
 apk:              ## Debug APK
-	./gradlew :app:assembleDebug -PnoBump $(TINT)
+	$(GW) :app:assembleDebug -PnoBump $(TINT)
 
 release:          ## Signed release APK (bumps version.properties)
 	./gradlew :app:assembleRelease $(TINT)
 
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
-	./gradlew :engine:test :eval:test testDebugUnitTest $(TINT)
+	$(GW) :engine:test :eval:test testDebugUnitTest $(TINT)
 
 replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
 	./gradlew :eval:run -q $(TINT) --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"

@@ -110,7 +110,7 @@ Gradle builds against the Tint checkout in `../tint` when it is present (`-Ptint
 it). Without that checkout it falls back to the published `dev.tint:tint` package on GitHub
 Packages, which needs a token with `read:packages`.
 
-To look at home without a phone: `make sim LOCAL=1`, with your own history as `DB=augur.db`.
+To look at home without a phone, `tools/sim.py --help` describes the local simulator helper (it uses the apksim tool and is not needed to build or use Augur).
 
 Release build, signed with **your** key — create a git-ignored `keystore.properties`:
 
