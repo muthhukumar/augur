@@ -76,6 +76,9 @@ data class Launch(
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }
 
+/** The screen going off, or the phone being unlocked: [type] is one of [UsageEventType]. */
+data class LockEvent(val ts: Long, val type: Int)
+
 /**
  * One screen session (SCREEN_INTERACTIVE → SCREEN_NON_INTERACTIVE). Its id doubles as
  * [UsageEvent.sessionId]. `unlockTs` is filled once, when the session's KEYGUARD_HIDDEN arrives;

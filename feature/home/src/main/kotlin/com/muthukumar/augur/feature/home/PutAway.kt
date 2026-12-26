@@ -113,11 +113,11 @@ internal fun Modifier.painted(code: String, set: RuntimeShader.(Size) -> Unit): 
 }
 
 /**
- * Seconds of hovering. They only pass while the bubble is there and home is in front, and not at all when animations
- * are turned off on the phone. About sixty steps a second are enough for something this slow.
+ * Seconds for what moves by itself. They only pass while it is there ([on]) and home is in front, and not at all when
+ * animations are turned off on the phone. Something this slow doesn't need every frame: one [every] so many nanoseconds.
  */
 @Composable
-private fun rememberDrift(on: Boolean): State<Float> {
+internal fun rememberDrift(on: Boolean, every: Long = STEP_NS): State<Float> {
     val time = remember { mutableFloatStateOf(0f) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(on, lifecycle) {
@@ -127,7 +127,7 @@ private fun rememberDrift(on: Boolean): State<Float> {
             while (true) withInfiniteAnimationFrameNanos { now ->
                 val step = now - last
                 if (last == 0L) last = now
-                else if (step >= STEP_NS) { time.floatValue = (time.floatValue + (step / 1e9f).coerceAtMost(.1f)) % DAY_S; last = now }
+                else if (step >= every) { time.floatValue = (time.floatValue + (step / 1e9f).coerceAtMost(.1f)) % DAY_S; last = now }
             }
         }
     }

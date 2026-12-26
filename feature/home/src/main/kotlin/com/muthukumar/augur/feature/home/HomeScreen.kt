@@ -1,6 +1,5 @@
 package com.muthukumar.augur.feature.home
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -103,11 +101,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
         val layout by vm.layout.collectAsStateWithLifecycle()
         val now by vm.now.collectAsStateWithLifecycle()
         val aside = rememberAside(haptics, layout.formOn(dayOf(now)), layout.putAway, onChange = vm::putAway)
-        // His wish: it starts put away, a tap opens it, and it goes back by itself: when something was opened, on Back and on the home button.
+        // His wish: it starts put away and a tap opens it. Then it stays open, whatever he does, until he has left the phone
+        // alone for a while: it goes back in the dark, before he sees it.
         val starts by rememberUpdatedState(layout.startsAway)
-        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (starts) aside.rest() }
-        LaunchedEffect(aside) { vm.pressed.collect { if (starts) aside.settle(away = true) } }
-        BackHandler(starts && !aside.isAway && cover == Cover.None && held == null) { aside.settle(away = true) }
+        LaunchedEffect(aside) { vm.longBreaks.collect { if (starts) aside.rest() } }
         // Search stands on the wallpaper itself, so home makes room for it.
         val here by animateFloatAsState(if (cover == Cover.Search) 0f else 1f, Tint.motion.page(), label = "here")
         val covered by remember { derivedStateOf { here == 0f } }
@@ -189,7 +186,10 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             }
             .testTag("home"),
     ) {
-        HomeStack(
+        // What fills the disc of an app with a daily limit, or of one that is being installed, moves while he can see it.
+        val filling = limits.values.any { it.part > 0f && it.part < 1f } || things.any { it is Now.Arriving }
+        val water = rememberWater(on = filling && !aside.isGone && !covered, visit)
+        CompositionLocalProvider(LocalWater provides water) { HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
             moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
             people = { People(waiters, now, hands) },
@@ -204,7 +204,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
                 HomeZone.DOCK -> Gaps(zone, hands) { Dock(dock, lit, news, drag, hands) }
                 HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands, alone = layout.search == SearchPosition.TOP)
             }
-        }
+        } }
         // Who wrote, and who to call: it lights up for them, and TalkBack says who.
         val called = remember(waiters, callers) { buildSet { waiters.forEach { add("${it.name} is waiting") }; callers.forEach { if (it.missedTs != null) add("${it.friend.name} called") else if (it.due) add("${it.friend.name}, about when you usually talk") } } }
         if (!covered) PutAway(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) }, onHold = { vm.hold(Held.Away(it)) })

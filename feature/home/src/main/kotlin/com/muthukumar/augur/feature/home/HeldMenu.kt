@@ -72,7 +72,7 @@ private fun ColumnScope.Menu(vm: HomeViewModel, held: Held, hands: HomeHands, ac
             onSettings = { vm.hold(null); actions.open(Door.SETTINGS) },
         )
 
-        is Held.Away -> AwayMenu(layout, today = layout.formOn(dayOf(now)), onChange = vm::change)
+        is Held.Away -> AwayMenu(layout, today = layout.formOn(dayOf(now)), breakAfter = vm.breakAfter.collectAsStateWithLifecycle().value, onChange = vm::change)
 
         is Held.Person -> PersonMenu(held.friend, onWrite = { vm.hold(null); hands.write(held.friend) }, onChoose = { vm.show(Cover.People) }, onDrop = { vm.hold(null); vm.dropCaller(held.friend.key) })
 
