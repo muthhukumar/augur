@@ -3,7 +3,8 @@ package com.muthukumar.augur.feature.search
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import androidx.activity.compose.BackHandler
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,18 +17,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.ShortcutEntry
@@ -54,9 +58,10 @@ private class Found(val query: String, val index: SearchIndex, val results: List
  * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one
  * always right above the field: it is the closest to the thumb, and it stays put while the rest changes.
  * Return does that one. With nothing typed: people, the built-in actions, then every app A–Z.
+ * [open] is false while the page leaves; [covered] while something else is over it and takes Back.
  */
 @Composable
-fun SearchScreen(host: SearchHost, onClose: () -> Unit = host::close) {
+fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = false, onClose: () -> Unit = host::close) {
     val apps by host.apps.collectAsStateWithLifecycle()
     val tiles by host.tileStates.collectAsStateWithLifecycle()
     val waiting by host.waiting.collectAsStateWithLifecycle()
@@ -151,7 +156,7 @@ fun SearchScreen(host: SearchHost, onClose: () -> Unit = host::close) {
         }
     }
 
-    BackHandler(onBack = onClose)
+    BackBeforeKeyboard(enabled = open && !covered, onClose)
     val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
     val pull = rememberPullToClose(onClose)
     Box(Modifier.fillMaxSize().background(Tint.colors.bg)) {
@@ -174,9 +179,22 @@ fun SearchScreen(host: SearchHost, onClose: () -> Unit = host::close) {
                     )
                 }
             }
-            SearchField(field, onGo = ::go, onClear = { field.clearText() })
+            SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }
         NoticeHost(notices)
+    }
+}
+
+/** Android gives Back to the keyboard first, so closing search took two. This asks before the keyboard does. */
+@Composable
+private fun BackBeforeKeyboard(enabled: Boolean, onBack: () -> Unit) {
+    val back by rememberUpdatedState(onBack)
+    val view = LocalView.current
+    if (enabled) DisposableEffect(view) {
+        val dispatcher = view.findOnBackInvokedDispatcher()
+        val callback = OnBackInvokedCallback { back() }
+        dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+        onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
     }
 }
 

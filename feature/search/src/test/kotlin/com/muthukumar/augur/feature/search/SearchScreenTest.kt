@@ -4,9 +4,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -163,11 +168,36 @@ class SearchScreenTest {
         show(FakeHost(alphabet))
         rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Letters")).fetchSemanticsNodes().isNotEmpty() }
         val letters = rule.onNodeWithContentDescription("Letters")
-        letters.performTouchInput { down(center); moveBy(Offset(0f, 2f)) }
+        letters.performTouchInput { down(center); moveBy(Offset(0f, viewConfiguration.touchSlop + 2f)) }
         // Half way down 26 letters.
         rule.onNodeWithText("N one").assertExists()
         rule.onNodeWithText("L two").assertDoesNotExist()
         letters.performTouchInput { up() }
+    }
+
+    @Test fun `a swipe in from the letters' edge is left to Android, a tap goes to the letter`() {
+        show(FakeHost(alphabet))
+        waitFor("All apps")
+        val letters = rule.onNodeWithContentDescription("Letters")
+        letters.performTouchInput { down(center); repeat(5) { moveBy(Offset(-20f, 2f)) }; up() }
+        rule.onNodeWithText("A one").assertExists()
+        letters.performTouchInput { down(center); moveBy(Offset(0f, 4f)); cancel() }
+        rule.onNodeWithText("A one").assertExists()
+        letters.performTouchInput { click(center) }
+        rule.onNodeWithText("N one").assertExists()
+        rule.onNodeWithText("A one").assertDoesNotExist()
+    }
+
+    @Test fun `the field lets the keyboard go as soon as search closes`() {
+        var open by mutableStateOf(true)
+        rule.setContent { TintTheme { SearchScreen(FakeHost(), open = open) } }
+        field.assertIsFocused()
+        open = false
+        rule.waitForIdle()
+        field.assertIsNotFocused()
+        open = true
+        rule.waitForIdle()
+        field.assertIsFocused()
     }
 
     @Test fun `holding an app opens its card and holding an action does nothing`() {

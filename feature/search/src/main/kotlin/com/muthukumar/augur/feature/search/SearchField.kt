@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -31,12 +33,17 @@ import dev.tint.Icons
 import dev.tint.Text
 import dev.tint.Tint
 
-/** Where you type; it takes the keyboard as soon as it is there. */
+/** Where you type. The keyboard comes with it, and leaves as soon as search closes ([open]), not when its page is gone. */
 @Composable
-internal fun SearchField(state: TextFieldState, onGo: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchField(state: TextFieldState, open: Boolean, onGo: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
     val c = Tint.colors
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val focuses = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(open) {
+        if (open) focus.requestFocus()
+        else { keyboard?.hide(); focuses.clearFocus() }
+    }
     Row(
         modifier.padding(horizontal = Tint.spacing.page, vertical = 8.dp).fillMaxWidth().heightIn(min = 54.dp)
             .clip(Tint.shapes.field).background(c.elevated).border(1.dp, c.line, Tint.shapes.field)
