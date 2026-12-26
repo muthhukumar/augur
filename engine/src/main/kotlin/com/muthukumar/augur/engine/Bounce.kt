@@ -1,6 +1,10 @@
 package com.muthukumar.augur.engine
 
 /**
+ * Bounce detection: a predicted app that was tapped and left almost at once (home is back within
+ * [BOUNCE_MS] of the tap). [BOUNCE_MS] is the ~2.5 s resumed-to-paused window plus the open and
+ * close animations. One quick return is ordinary (a glance at a message); the same app twice within
+ * [REPEAT_MS] means "not this, not now".
  */
 object Bounce {
     const val BOUNCE_MS = 3_000L

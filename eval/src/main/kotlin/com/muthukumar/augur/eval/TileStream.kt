@@ -5,9 +5,11 @@ import com.muthukumar.augur.engine.HourOfWeek
 import com.muthukumar.augur.engine.TileModel
 import java.time.ZoneId
 
+/** One `TileUse` row. */
 data class RTile(val id: Long, val ts: Long, val tile: String, val screenOnId: Long)
 
 /**
+ * Feeds launches and tile uses to a [TileModel] in time order.
  *
  * - A home app launch counts for [TileModel.APP]; a tile use for its tile; other launches only move `prev`.
  * - `prev` is the previous app launched in the screen session (any source), as for the app row.
@@ -17,6 +19,8 @@ class TileStream(private val zone: ZoneId) {
     val model = TileModel()
     private val prev = HashMap<Long, String>()
 
+    /** [contexts] must cover the sessions in [launches] and [tiles]. */
+    fun feed(launches: List<RLaunch>, tiles: List<RTile>, contexts: Map<Long, RContext>) {
         val events = launches.map { Event(it.ts, 0, it.id, it, null) } + tiles.map { Event(it.ts, 1, it.id, null, it) }
         for (e in events.sortedWith(compareBy<Event> { it.ts }.thenBy { it.kind }.thenBy { it.id })) {
             val session = e.launch?.screenOnId ?: e.tile!!.screenOnId
@@ -29,6 +33,7 @@ class TileStream(private val zone: ZoneId) {
         }
     }
 
+    private fun ctx(ts: Long, c: RContext?, prevPkg: String?) = Ctx(
         ts = ts,
         hourOfWeek = HourOfWeek.of(ts, zone),
         isWeekend = HourOfWeek.isWeekend(ts, zone),

@@ -1,3 +1,4 @@
+package com.muthukumar.augur.feature.search
 
 import java.text.Normalizer
 
@@ -27,8 +28,14 @@ object SearchMatcher {
     /** Folds [label] once; reuse the result for every query. */
     fun prepare(label: String): Prepared {
         val (folded, from) = foldMapped(label)
+        return prepared(label, folded, from, label, from)
+    }
+
+    /** [folded] was folded from [source] (which starts at [sourceFrom]); [from] maps it back to [label]. */
+    private fun prepared(label: String, folded: String, from: IntArray, source: String, sourceFrom: IntArray): Prepared {
         val starts = ArrayList<Int>()
         for (i in 1 until folded.length) {
+            if (sourceFrom[i] != sourceFrom[i - 1] && isWordStart(source, sourceFrom[i])) starts += i
         }
         return Prepared(label, folded, from, starts.toIntArray())
     }
@@ -119,17 +126,39 @@ object SearchMatcher {
     class PreparedAction internal constructor(
         val label: String,
         internal val labelPrepared: Prepared,
+        /** [label] without punctuation, when it has any ("Wi-Fi" matches "wifi"). */
+        internal val plainPrepared: Prepared?,
         internal val keywords: List<String>,
     )
 
     fun prepareAction(label: String, keywords: String): PreparedAction =
+        PreparedAction(label, prepare(label), preparePlain(label), keywords.split(' ').map { fold(it) })
+
+    /** [label] with punctuation dropped, its characters mapped back to [label] for highlighting. */
+    private fun preparePlain(label: String): Prepared? {
+        val kept = ArrayList<Int>(label.length)
+        val plain = buildString {
+            label.forEachIndexed { i, c -> if (c.isLetterOrDigit()) { append(c); kept += i } }
+        }
+        if (plain.length == label.length) return null
+        val (folded, inPlain) = foldMapped(plain)
+        val from = IntArray(inPlain.size) { kept[inPlain[it]] }
+        return prepared(label, folded, from, plain, inPlain)
+    }
 
     /**
+     * A built-in action: its name, or its name without punctuation ("wifi" for Wi-Fi), by prefix
+     * or word start; or a [PreparedAction.keywords] word by prefix from 2 letters ("torch" finds
+     * Flashlight; nothing in the name is bold then). No fuzzy: an action shouldn't crowd app
+     * results.
      */
     fun matchAction(prepared: PreparedAction, foldedQuery: String): Match? {
         val q = foldedQuery
         if (q.isEmpty()) return null
         matchPrepared(prepared.labelPrepared, q)?.takeIf { it.kind != MatchKind.FUZZY }?.let { return it }
+        prepared.plainPrepared?.let { plain ->
+            matchPrepared(plain, q)?.takeIf { it.kind != MatchKind.FUZZY }?.let { return it }
+        }
         if (q.length < 2) return null
         return if (prepared.keywords.any { it.startsWith(q) }) Match(MatchKind.WORD_START, emptyList()) else null
     }
