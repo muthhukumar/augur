@@ -102,6 +102,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
         watchWallpaperColors()
         setContent {
             val done by onboarded.collectAsStateWithLifecycle()
+            val ready by vm.ready.collectAsStateWithLifecycle()
             val colors by wallColors.collectAsStateWithLifecycle()
             val choice by textChoice.collectAsStateWithLifecycle()
             val cover by vm.cover.collectAsStateWithLifecycle()
@@ -125,7 +126,7 @@ class HomeActivity : ComponentActivity(), HomeActions {
             when (done) {
                 null -> Unit
                 false -> AugurTheme { OnboardingFlow(onboarding, onDone = vm::onResume) }
-                true -> HomeScreen(vm, this, tone)
+                true -> if (ready) HomeScreen(vm, this, tone)
             }
         }
     }

@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.provider.AlarmClock
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
@@ -30,9 +34,12 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.muthukumar.augur.core.context.Tile
 import dev.tint.TintTheme
+import java.time.Duration
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -44,8 +51,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.Duration
-import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], qualifiers = "w411dp-h914dp-xhdpi")
@@ -87,7 +92,7 @@ class SearchScreenTest {
         field.performImeAction()
         rule.runOnIdle { assertTrue(host.started.isEmpty()) }
         field.performTextInput("0")
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Set")).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Set it", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         field.performImeAction()
         rule.waitUntil(5_000) { host.started.isNotEmpty() }
         val alarm = host.started.single()
@@ -174,10 +179,10 @@ class SearchScreenTest {
     }
 
     @Test fun `typing on after scrolling shows the best result again`() {
-        show(FakeHost((1..25).map { app("Map %02d".format(it)) }))
+        showSmall(FakeHost((1..25).map { app("Map %02d".format(it)) }))
         field.performTextInput("m")
         waitFor("Map 01")
-        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(15)
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
         rule.onNodeWithText("Map 01").assertDoesNotExist()
         field.performTextInput("a")
         waitFor("Map 01")
@@ -185,7 +190,7 @@ class SearchScreenTest {
     }
 
     @Test fun `dragging along the letters brings each one to the top`() {
-        show(FakeHost(alphabet))
+        showSmall(FakeHost(alphabet))
         rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Letters")).fetchSemanticsNodes().isNotEmpty() }
         val letters = rule.onNodeWithContentDescription("Letters")
         letters.performTouchInput { down(center); moveBy(Offset(0f, viewConfiguration.touchSlop + 2f)) }
@@ -197,7 +202,7 @@ class SearchScreenTest {
 
     @Test fun `a swipe in from the letters' edge is left to Android, a tap goes to the letter`() {
         show(FakeHost(alphabet))
-        waitFor("All apps")
+        waitFor("A one")
         val letters = rule.onNodeWithContentDescription("Letters")
         letters.performTouchInput { down(center); repeat(5) { moveBy(Offset(-20f, 2f)) }; up() }
         rule.onNodeWithText("A one").assertExists()
@@ -244,7 +249,7 @@ class SearchScreenTest {
     @Test fun `pulling down at the top closes, a scroll that ends there doesn't`() {
         val host = FakeHost(alphabet)
         show(host)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("All apps")).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("A one")).fetchSemanticsNodes().isNotEmpty() }
         val page = rule.onNode(hasScrollToIndexAction())
         page.performTouchInput { swipe(center, center.copy(y = center.y - 200f), 600) }
         page.performTouchInput { swipe(center, center.copy(y = bottom - 10f), 600) }
@@ -298,7 +303,7 @@ class SearchScreenTest {
         assertTrue(top(hasText("Pancake")) > top(hasText("Look in Seal")))
     }
 
-    @Test fun `a late answer doesn't move the first result`() {
+    @Test fun `a late answer moves neither the first result nor the apps it came from`() {
         val maps = app("Maps")
         val northstar = app("Northstar")
         val gate = CompletableDeferred<Unit>()
@@ -318,10 +323,63 @@ class SearchScreenTest {
         waitTag("asked:${northstar.pkg}")
         rule.onNode(hasContentDescription("Northstar, looking")).assertExists()
         val before = top(hasText("Maps"))
+        val app = top(hasTestTag("asked:${northstar.pkg}"))
         rule.runOnIdle { gate.complete(Unit) }
         pass()
         waitFor("Update PAN address")
         assertEquals(before, top(hasText("Maps")), 0.5f)
+        assertEquals(app, top(hasTestTag("asked:${northstar.pkg}")), 0.5f)
+    }
+
+    /** The space that is left above a keyboard. */
+    private fun showSmall(host: FakeHost) = rule.setContent { TintTheme { Box(Modifier.size(360.dp, 400.dp)) { SearchScreen(host) } } }
+
+    @Test fun `an answer that comes first is in sight, however long the list is`() {
+        val seal = app("Seal")
+        val gate = CompletableDeferred<Unit>()
+        val host = FakeHost(
+            listOf(seal), contacts = (1L..8L).map { contact(it, "Anu Pan $it") }, shortcuts = (1..12).map { shortcut("Japan $it", "Notes") },
+            answers = { flow { gate.await(); emit(listOf(Asked(seal, null, locked = true, likely = true))) } },
+        )
+        showSmall(host)
+        field.performTextInput("pan")
+        pass()
+        rule.runOnIdle { gate.complete(Unit) }
+        pass()
+        waitFor("Look in Seal")
+        val row = rule.onNodeWithTag("locked:${seal.pkg}").fetchSemanticsNode()
+        assertEquals("all of it, not a sliver", row.size.height.toFloat(), row.boundsInRoot.height, 0.5f)
+        field.performImeAction()
+        rule.runOnIdle { assertEquals(listOf("lookIn Seal pan"), host.did) }
+    }
+
+    @Test fun `an answer leaves him where he scrolled to`() {
+        val northstar = app("Northstar")
+        val gate = CompletableDeferred<Unit>()
+        val host = FakeHost(
+            listOf(northstar), shortcuts = (1..12).map { shortcut("Japan $it", "Notes") },
+            answers = { flow { gate.await(); emit(listOf(Asked(northstar, listOf(Find("f1", "Update PAN address", "A task, for Friday"))))) } },
+        )
+        showSmall(host)
+        field.performTextInput("japan")
+        pass()
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
+        val before = rule.onNodeWithText("Japan 7").fetchSemanticsNode().boundsInRoot.top
+        rule.runOnIdle { gate.complete(Unit) }
+        pass(600)
+        assertEquals(before, rule.onNodeWithText("Japan 7").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+    }
+
+    @Test fun `typing keeps the line above the field where it is`() {
+        val northstar = app("Northstar")
+        show(FakeHost(listOf(northstar), answers = { flowOf(listOf(Asked(northstar, null))) }))
+        waitFor("Northstar")
+        val before = top(hasContentDescription(Tile.LOCK.label, substring = true))
+        field.performTextInput("pan")
+        pass(600)
+        waitTag("asked:${northstar.pkg}")
+        assertEquals(before, top(hasTestTag("asked:${northstar.pkg}")), 0.5f)
+        rule.onNode(hasContentDescription(Tile.LOCK.label, substring = true)).assertDoesNotExist()
     }
 
     @Test fun `new text removes old finds at once and the lineup stays`() {
@@ -409,7 +467,7 @@ class SearchScreenTest {
         val northstar = app("Northstar")
         val find = Find("f1", "Update PAN address", "A task, for Friday")
         val host = FakeHost(apps + northstar, answers = { flowOf(listOf(Asked(northstar, listOf(find)))) })
-        show(host)
+        showSmall(host)
         field.performTextInput("map")
         pass()
         waitFor("Map 01")

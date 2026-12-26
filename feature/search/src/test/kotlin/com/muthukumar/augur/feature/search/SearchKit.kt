@@ -49,7 +49,6 @@ internal class FakeHost(
     private val picture: (key: String, px: Int) -> Bitmap? = { _, _ -> null },
     private val peopleReady: CompletableDeferred<Unit>? = null,
     private val answers: (query: String) -> Flow<List<Asked>> = { flowOf(emptyList()) },
-    private val signs: (key: String, px: Int) -> Bitmap? = { _, _ -> null },
 ) : SearchHost {
     val did = ArrayList<String>()
     val started = ArrayList<Intent>()
@@ -75,7 +74,6 @@ internal class FakeHost(
     override fun open(app: AppEntry, find: Find) { did += "find ${app.label} ${find.id}" }
     override fun lookIn(app: AppEntry, query: String) { did += "lookIn ${app.label} $query" }
     override suspend fun icon(app: AppEntry, px: Int) = picture(app.label, px)
-    override suspend fun sign(app: AppEntry, px: Int) = signs(app.label, px)
     override suspend fun icon(shortcut: ShortcutEntry, px: Int) = picture(shortcut.label, px)
     override suspend fun photo(contact: Contact): Bitmap? = null
     override fun open(app: AppEntry, source: LaunchSource, bounds: Rect?) { did += "open ${app.label} $source" }

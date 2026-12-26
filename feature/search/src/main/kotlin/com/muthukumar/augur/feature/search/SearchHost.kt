@@ -57,8 +57,6 @@ interface SearchHost {
     fun lookIn(app: AppEntry, query: String)
 
     suspend fun icon(app: AppEntry, px: Int): Bitmap?
-    /** The app's sign in one colour, or null when its icon has no clean one. */
-    suspend fun sign(app: AppEntry, px: Int): Bitmap?
     suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap?
     suspend fun photo(contact: Contact): Bitmap?
 

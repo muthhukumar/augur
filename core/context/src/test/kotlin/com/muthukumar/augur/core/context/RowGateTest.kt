@@ -72,6 +72,24 @@ class RowGateTest {
         assertEquals(listOf("a", "q", "c", null), gate.row.value!!.keys)
     }
 
+    @Test fun `what stays in the row stays where it is on the second look`() {
+        var ranking = row("a", "b", "c", "d")
+        val gate = gate(beforeRefine = { ranking = row("d", "a", "x", "b") }) { ranking }
+        gate.onHidden()
+        gate.onShown()
+        assertEquals("only c left, and x takes its slot", listOf("a", "b", "x", "d"), gate.row.value!!.keys)
+        assertEquals(listOf(1, 2, 3, 4), gate.row.value!!.slots.map { it!!.slot })
+    }
+
+    @Test fun `after an unlock nothing changes under his eyes`() {
+        var ranking = row("a", "b", "c", "d")
+        val gate = gate(beforeRefine = { ranking = row("x", "a", "b", "c") }) { ranking }
+        gate.onHidden()
+        gate.onShown(unlocked = true)
+        assertEquals(listOf("a", "b", "c", "d"), gate.row.value!!.keys)
+        assertEquals("search knows better", listOf("x", "a", "b", "c"), gate.latest!!.keys)
+    }
+
     @Test fun `a log that is being read when home shows doesn't leave the row empty`() {
         var busy = 3 // read by one after the other
         val gate = RowGate(CoroutineScope(Dispatchers.Unconfined), { t0 }, prepare = { { row("a").takeIf { busy == 0 } } }, settle = { busy-- })

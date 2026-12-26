@@ -209,7 +209,6 @@ internal class HomeHands(
         override fun ask(query: String) = vm.ask(query)
         override fun open(app: AppEntry, find: Find) { start(if (app.pkg == Northstar.PKG) vm.northstar.intent(find.id) else vm.atlas.intent(find.id.substringAfter(':'), note = find.id.startsWith("note:"))) }
         override fun lookIn(app: AppEntry, query: String) { start(Seal.intent(query)) }
-        override suspend fun sign(app: AppEntry, px: Int) = vm.sign(app, px)
         override suspend fun icon(app: AppEntry, px: Int) = vm.icon(app, px)
         override suspend fun icon(shortcut: ShortcutEntry, px: Int) = vm.icon(shortcut, px)
         override suspend fun photo(contact: Contact) = vm.photo(contact)

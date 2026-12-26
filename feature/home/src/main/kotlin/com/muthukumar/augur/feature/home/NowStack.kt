@@ -2,6 +2,8 @@ package com.muthukumar.augur.feature.home
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColorAsState
@@ -130,9 +132,12 @@ internal fun NowStack(things: List<Now>, room: Dp, touch: NowTouch) {
     val shown = remember { Leaving() }
     if (music != null) shown.now = music
     val motion = Tint.motion
+    val here = LocalArrival.current.isNow
     Column(Modifier.fillMaxWidth()) {
         AnimatedVisibility(
-            card, enter = fadeIn(motion.page()) + expandVertically(motion.page(), Alignment.Bottom), exit = fadeOut(motion.page()) + shrinkVertically(motion.page(), Alignment.Bottom),
+            card,
+            enter = if (here) EnterTransition.None else fadeIn(motion.page()) + expandVertically(motion.page(), Alignment.Bottom),
+            exit = if (here) ExitTransition.None else fadeOut(motion.page()) + shrinkVertically(motion.page(), Alignment.Bottom),
         ) {
             shown.now?.let { MusicCard(it, touch, Modifier.padding(bottom = if (rest.isEmpty()) 0.dp else 8.dp).onSizeChanged { height = with(density) { it.height.toDp() } }) }
         }
@@ -158,18 +163,19 @@ internal fun Things(things: List<Now>, room: Dp, touch: NowTouch, front: Any?, o
     val rows = ((room - height) / ROW_HEIGHT).toInt().coerceIn(0, MOST - 1)
     val shown = listOf(open) + things.filter { it.id != open.id }.take(rows)
     val motion = Tint.motion
+    val arrival = LocalArrival.current
     OnGround {
         LookaheadScope {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 shown.forEachIndexed { i, now ->
                     key(now.id) {
                         val there = remember { Animatable(0f) }
-                        LaunchedEffect(Unit) { there.animateTo(1f, motion.page()) }
+                        LaunchedEffect(Unit) { there.animateTo(1f, arrival.spec(motion.page())) }
                         val top = if (i == 0) 24.dp else 7.dp
                         val bottom = if (i == shown.lastIndex) 24.dp else 7.dp
                         val shape = RoundedCornerShape(top, top, bottom, bottom)
                         SwipeAway(
-                            Modifier.fillMaxWidth().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> motion.page() }).graphicsLayer { alpha = there.value },
+                            Modifier.fillMaxWidth().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> arrival.spec(motion.page()) }).graphicsLayer { alpha = there.value },
                             onAway = { touch.dismiss(now) },
                         ) { if (i == 0) Box(Modifier.onSizeChanged { s -> if (now is Now.Do) height = with(density) { s.height.toDp() }.takeIf { it > OPEN_HEIGHT + GROWN } ?: OPEN_HEIGHT }) { OpenThing(now, shape, room, touch) } else ThingRow(now, shape, touch) { onFront(now.id) } }
                     }

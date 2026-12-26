@@ -1,66 +1,54 @@
 package com.muthukumar.augur.feature.search
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.ShortcutEntry
-import com.muthukumar.augur.core.context.Tile
-import com.muthukumar.augur.core.context.TileNeed
-import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.design.AppIcon
-import com.muthukumar.augur.core.design.Label
-import dev.tint.Icon
-import dev.tint.SkeletonLine
-import dev.tint.Text
 import dev.tint.Tint
-import dev.tint.pressable
 
-/** What there is before anything is typed: people, the built-in actions, every app, and the letters to jump to. */
+/** How much is left of the other apps while a letter is held. */
+private const val OTHERS = .2f
+
+/**
+ * What there is before anything is typed: the people he wrote to lately and every app A–Z, side by side in one grid
+ * on the wallpaper. Along the letters at the edge, the apps of the one under his finger stay lit and the rest dim.
+ */
 @Composable
 internal fun Browse(
     apps: List<AppEntry>,
     people: List<ShortcutEntry>?,
-    tiles: Map<Tile, TileState>,
     waiting: Map<String, List<Note>>,
     lastOpened: Map<String, Long>?,
     now: Long,
@@ -68,148 +56,63 @@ internal fun Browse(
     onApp: (AppEntry, Rect?) -> Unit,
     onHold: (AppEntry, Rect?) -> Unit,
     onPerson: (ShortcutEntry, Rect?) -> Unit,
-    onTile: (Tile) -> Unit,
 ) {
-    val list = rememberLazyListState()
+    val grid = rememberLazyGridState()
     val az = remember(apps) { AzList(apps) }
-    // Everything above the first app: people (or their place while they load), the actions, and the heading.
-    val hasPeople = people == null || people.isNotEmpty()
-    val before = if (hasPeople) 3 else 2
-    val here by remember(az, before) { derivedStateOf { az.appLetterAt(list.firstVisibleItemIndex - before) } }
+    val before = if (people == null || people.isNotEmpty()) 1 else 0
+    val here by remember(az, before) { derivedStateOf { az.letterAt(grid.firstVisibleItemIndex - before) } }
+    val pointed = remember { mutableStateOf<Int?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
+    HideKeyboardOnDrag(grid.interactionSource)
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(), list,
-            contentPadding = PaddingValues(start = Tint.spacing.page, end = LETTERS_WIDTH, bottom = 12.dp),
+        LazyVerticalGrid(
+            GridCells.Fixed(COLUMNS), Modifier.fillMaxSize(), grid,
+            contentPadding = PaddingValues(start = 10.dp, end = LETTERS_WIDTH, top = 6.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (hasPeople) item(key = "people") { People(people, icons, onPerson) }
-            item(key = "actions") { Actions(tiles, onTile) }
-            item(key = "apps") { Label("All apps", detail = az.apps.size.toString()) }
-            itemsIndexed(az.apps, key = { _, app -> "app:${app.key}" }) { i, app ->
+            if (before > 0) item(key = "people", span = { GridItemSpan(maxLineSpan) }) { People(people, icons, onPerson) }
+            itemsIndexed(az.apps, key = { _, app -> "app:${app.key}" }, contentType = { _, _ -> "app" }) { i, app ->
                 val last = lastOpened?.get(app.pkg)
-                AppRow(
-                    app, first = i == 0, last = i == az.apps.lastIndex, waiting,
-                    dust = if (last == null) 0f else dust(last, now), icons, onApp, onHold,
-                )
+                AppCell(app, waiting, if (last == null) 0f else dust(last, now), dim = pointed.value.let { it != null && it != az.letterAt(i) }, icons, onApp, onHold)
             }
         }
         if (az.letters.size > 1) LetterColumn(
-            az.letters, here,
+            az.letters, here, pointed,
             onStart = { keyboard?.hide() },
-            onLetter = { list.requestScrollToItem(before + az.appStarts[it]) },
+            onLetter = { grid.requestScrollToItem(before + az.starts[it]) },
             modifier = Modifier.align(Alignment.TopEnd),
         )
     }
 }
 
+/** Up to [COLUMNS] people, over the first apps. Their places are there before they are, so the apps don't move. */
 @Composable
 private fun People(people: List<ShortcutEntry>?, icons: SearchIcons, onPerson: (ShortcutEntry, Rect?) -> Unit) {
-    // Two caption lines: every slot has the same height, loaded or still loading, so app rows don't move.
-    val caption = with(LocalDensity.current) { Tint.type.caption.lineHeight.toDp() * 2 }
-    val slot = 52.dp + 6.dp + caption + 8.dp
-    Column {
-        Label("People lately")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (people == null) {
-                repeat(PEOPLE) {
-                    Column(
-                        Modifier.weight(1f).heightIn(min = slot).padding(vertical = 4.dp)
-                            .clearAndSetSemantics { contentDescription = "Loading people lately" },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Tint.colors.surface3))
-                        Column(
-                            Modifier.height(caption),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            SkeletonLine(Modifier.align(Alignment.CenterHorizontally), width = .62f, height = 9.dp)
-                            SkeletonLine(Modifier.align(Alignment.CenterHorizontally), width = .38f, height = 9.dp)
-                        }
-                    }
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        for (i in 0 until COLUMNS) {
+            val person = people?.getOrNull(i)
+            if (person != null) {
+                val bounds = remember { Bounds() }
+                Cell(person.label, { onPerson(person, bounds.now()) }, Modifier.weight(1f), words = "${person.label}, ${person.appLabel}") {
+                    AppIcon(person.key, CELL_ICON, bounds.track) { icons.shortcut(person, it) }
                 }
-            } else {
-                people.forEach { person ->
-                    val bounds = remember { Bounds() }
-                    Column(
-                        Modifier.weight(1f).heightIn(min = slot).pressable { onPerson(person, bounds.now()) }
-                            .semantics(mergeDescendants = true) { contentDescription = "${person.label}, ${person.appLabel}" }
-                            .padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        AppIcon(person.key, 52.dp, bounds.track) { icons.shortcut(person, it) }
-                        Text(
-                            person.label, Modifier.heightIn(min = caption), style = Tint.type.caption,
-                            maxLines = 2, align = TextAlign.Center,
-                        )
-                    }
+            } else if (people == null) {
+                Cell("", {}, Modifier.weight(1f).clearAndSetSemantics { contentDescription = "Loading people lately" }) {
+                    Box(Modifier.size(CELL_ICON).clip(CircleShape).background(Tint.colors.surface3))
                 }
-                repeat(PEOPLE - people.size) { Spacer(Modifier.weight(1f)) }
-            }
+            } else Spacer(Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun Actions(tiles: Map<Tile, TileState>, onTile: (Tile) -> Unit) {
-    val states = remember(tiles) {
-        Tile.entries.map { it to (tiles[it] ?: TileState(it)) }
-            .filter { it.second.need != TileNeed.NO_FLASH }
-            .sortedBy { it.second.need != null }
-    }
-    Column {
-        Label("Do")
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // On a narrow screen four tiles fill the row so only a sliver of the next icon hints at the scroll.
-            val min = if (maxWidth < 300.dp) 60.dp else 56.dp
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 4.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                states.forEach { (tile, state) -> DoTile(tile, state, min, onTile) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DoTile(tile: Tile, state: TileState, minWidth: Dp, onTile: (Tile) -> Unit) {
-    val c = Tint.colors
-    val on = state.on == true
-    val back by animateColorAsState(if (on) c.accent else c.surface2, label = "do")
-    val ink = if (on) c.onAccent else c.ink
-    Column(
-        Modifier.widthIn(min = minWidth)
-            .pressable(onLongClick = {}, onClick = { onTile(tile) })
-            .semantics(mergeDescendants = true) { contentDescription = "${tile.label}, ${state.words()}" }
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(back), contentAlignment = Alignment.Center) {
-            Icon(tile.icon(), tint = ink, size = 22.dp)
-        }
-        Text(tile.shortName, style = Tint.type.label, color = if (on) c.ink else c.ink2, maxLines = 1)
-    }
-}
-
-@Composable
-private fun AppRow(
-    app: AppEntry, first: Boolean, last: Boolean,
-    waiting: Map<String, List<Note>>, dust: Float, icons: SearchIcons, onApp: (AppEntry, Rect?) -> Unit, onHold: (AppEntry, Rect?) -> Unit,
-) {
+private fun AppCell(app: AppEntry, waiting: Map<String, List<Note>>, dust: Float, dim: Boolean, icons: SearchIcons, onApp: (AppEntry, Rect?) -> Unit, onHold: (AppEntry, Rect?) -> Unit) {
     val bounds = remember { Bounds() }
-    val c = Tint.colors
-    val shade by animateFloatAsState(dust, Tint.motion.page(), label = "dust")
-    Row(
-        Modifier.padding(top = if (first) 0.dp else 3.dp).fillMaxWidth()
-            .pressable(scale = .98f, onLongClick = { onHold(app, bounds.now()) }) { onApp(app, bounds.now()) }
-            .clip(stackShape(first, last)).background(c.surface)
-            .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        AppFace(app, waiting, icons, bounds, dust = shade)
-        Text(app.label, Modifier.weight(1f), Tint.type.row, color = lerp(c.ink, c.ink2, shade))
-    }
+    val motion = Tint.motion
+    val shade by animateFloatAsState(dust, motion.page(), label = "dust")
+    val there by animateFloatAsState(if (dim) OTHERS else 1f, motion.page(), label = "there")
+    Cell(
+        app.label, { onApp(app, bounds.now()) }, Modifier.graphicsLayer { alpha = there },
+        color = lerp(Tint.colors.ink, Tint.colors.ink2, shade), onLongClick = { onHold(app, bounds.now()) },
+    ) { AppFace(app, CELL_ICON, waiting, icons, bounds, dust = shade) }
 }
-
-/** Home gives up to this many people; fewer keep the same places. */
-private const val PEOPLE = 4

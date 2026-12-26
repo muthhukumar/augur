@@ -59,15 +59,16 @@ internal val ToCall.wants: Boolean get() = due || missedTs != null
 internal fun CallRow(people: List<ToCall>, touch: CallTouch, modifier: Modifier = Modifier) {
     if (people.isEmpty()) return
     val motion = Tint.motion
+    val arrival = LocalArrival.current
     val open = people.firstOrNull { it.wants }
     val shown = listOfNotNull(open) + people.filter { it !== open }.take(AT_ONCE - if (open == null) 0 else 1)
     LookaheadScope {
         Row(modifier.fillMaxWidth().height(56.dp).testTag("callers"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (open == null) 0.dp else 8.dp)) {
             for (p in shown) key(p.friend.key) {
                 val there = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { there.animateTo(1f, motion.page()) }
+                LaunchedEffect(Unit) { there.animateTo(1f, arrival.spec(motion.page())) }
                 Box(
-                    (if (open == null || p === open) Modifier.weight(1f) else Modifier).gathered().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> motion.page() }).graphicsLayer { alpha = there.value },
+                    (if (open == null || p === open) Modifier.weight(1f) else Modifier).gathered().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> arrival.spec(motion.page()) }).graphicsLayer { alpha = there.value },
                     contentAlignment = Alignment.Center,
                 ) { if (p === open) OpenCaller(p, touch) else Caller(p.friend, small = open != null, touch) }
             }
