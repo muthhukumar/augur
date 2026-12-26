@@ -10,6 +10,9 @@ enum class HomeZone(val title: String) {
 
 enum class SearchPosition { BOTTOM, TOP, HIDDEN }
 
+/** What home turns into when it is put away. */
+enum class AwayForm(val title: String) { BUBBLE("Bubble"), HOLE("Black hole"), CAT("Cat") }
+
 /**
  * How home is laid out. Each part's own menu changes it. [order] holds every [HomeZone] once, top to
  * bottom; [HomeZone.SEARCH] is drawn there only while [search] is BOTTOM. [dockSlots] 0 turns the dock off.
@@ -22,11 +25,18 @@ data class HomeLayout(
     val rowHidden: Boolean = false,
     /** How many lines of tiles the suggested apps take. */
     val rowLines: Int = MAX_LINES,
-    /** Home is gathered into its bubble, out of the wallpaper's way. */
+    /** Home is out of the wallpaper's way. */
     val putAway: Boolean = false,
+    /** What it is then; null is another one every day. */
+    val awayForm: AwayForm? = AwayForm.BUBBLE,
+    /** Home is put away whenever he comes home, until he taps it. */
+    val startsAway: Boolean = false,
 ) {
     /** How many apps the row shows. */
     val rowSlots: Int get() = if (rowHidden) 0 else rowLines * TILES_IN_LINE
+
+    /** What home put away is on [day], counted from 1970. */
+    fun formOn(day: Long): AwayForm = awayForm ?: AwayForm.entries[Math.floorMod(day, AwayForm.entries.size)]
 
     /** The zones drawn in the bottom stack, in order (hidden ones left out). */
     val visible: List<HomeZone>
@@ -77,6 +87,8 @@ data class HomeLayout(
         .setRowHidden(rowHidden)
         .setRowLinesOfTiles(rowLines)
         .setPutAway(putAway)
+        .setAwayForm(awayForm?.ordinal ?: AwayForm.entries.size)
+        .setStartsAway(startsAway)
         .build()
 
     companion object {
@@ -99,6 +111,8 @@ data class HomeLayout(
             rowHidden = p.rowHidden,
             rowLines = if (p.rowLinesOfTiles == 0) MAX_LINES else p.rowLinesOfTiles,
             putAway = p.putAway,
+            awayForm = AwayForm.entries.getOrNull(p.awayForm),
+            startsAway = p.startsAway,
         ).normalized()
     }
 }

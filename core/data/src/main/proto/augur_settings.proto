@@ -80,6 +80,8 @@ message AugurSettings {
   int64 night_until_ts = 42;
   // Epoch day of the last evening he closed, or didn't want to: it isn't asked twice.
   int64 day_closed = 43;
+  // Updates he has seen on home: by package, when the update was. Older than a day are dropped.
+  map<string, int64> updates_seen = 44;
 }
 
 // When a task comes back: at a time, at a place, or on leaving one.
@@ -127,5 +129,7 @@ message HomeLayout {
   bool row_hidden = 10;
   int32 row_lines_of_tiles = 11;  // 1-2; 0 = the default, 2; 3 is from when tiles had sizes
   bool people_hidden = 12;
-  bool put_away = 13;      // home is gathered into its bubble
+  bool put_away = 13;      // home is out of the wallpaper's way
+  int32 away_form = 14;    // what it is then: 0 bubble, 1 black hole, 2 cat, 3 another one every day
+  bool starts_away = 15;   // it is put away whenever he comes home
 }

@@ -144,7 +144,13 @@ internal object Simulator {
     }
     private var star: String? = null
 
-    /** Northstar and Atlas aren't there: this answers for them, and remembers what it is told until it stops. */
+    private val words = mutableListOf(
+        listOf("ephemeral", "adjective", "Lasting only a very short time", "Fame on the internet is ephemeral.", "/ɪˈfemərəl/"),
+        listOf("reticent", "adjective", "Not willing to say much about what you think", "He was reticent about his plans.", "/ˈretɪsnt/"),
+    )
+    private var answered = 0
+
+    /** His own apps aren't there: this answers for them, and remembers what it is told until it stops. */
     fun door(context: Context, authority: String, method: String, arg: String?, extras: Bundle?): Bundle? {
         if (!samples(context)) return null
         Thread.sleep(120) // about what the real one takes
@@ -154,6 +160,18 @@ internal object Simulator {
         val readings = listOf(reading("tide", "Why tide tables are never wrong", "example.com", 6, 0f, true), reading("maps", "How paper maps were folded", "example.org", 9, .4f, false))
         val named = tasks.firstOrNull { it.id == arg }
         if (authority.startsWith(Atlas.PKG)) return bundleOf("ready" to true, "items" to ArrayList(if (method == "find") readings.filter { it.getString("title")!!.contains(arg!!, true) } else readings))
+        if (authority.startsWith(Braine.PKG)) return bundleOf("ready" to true, "id" to "QUEENS", "title" to "Queens", "line" to "One queen in every row, column and colour", "played" to false)
+        if (authority.startsWith(Parcel.PKG)) return bundleOf(
+            "ready" to true,
+            "items" to arrayListOf(
+                bundleOf("pkg" to context.packageName, "label" to "Augur", "version" to "0.1.0", "news" to "Home can go into a black hole now", "at" to System.currentTimeMillis() - 3_600_000),
+            ),
+        )
+        if (authority.startsWith(Fluency.PKG)) {
+            if (method != "word") { answered++; words += words.removeAt(0); return bundleOf("ready" to true, "ok" to true) }
+            val (word, pos, meaning, example, said) = words.first()
+            return bundleOf("ready" to true, "id" to word, "word" to word, "pos" to pos, "meaning" to meaning, "example" to example, "said" to said, "today" to answered)
+        }
         return when (method) {
             "today" -> {
                 val today = LocalDate.now().toEpochDay()

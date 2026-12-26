@@ -99,6 +99,8 @@ internal interface NowTouch : DayTouch {
     fun play(now: Now)
     fun skip(ahead: Boolean)
     fun seek(ms: Long)
+    /** He [knew] the word, or wants it again soon. */
+    fun answer(word: Now.Word, knew: Boolean)
 }
 
 /** About how high things are until they have been measured. */
@@ -106,7 +108,7 @@ private val MUSIC_HEIGHT = 114.dp
 internal val OPEN_HEIGHT = 136.dp
 private val ROW_HEIGHT = 61.dp
 private val CHOICE_HEIGHT = 48.dp
-/** This much more than usual, and a task has opened further. */
+/** This much more than usual, and a card has opened further. */
 private val GROWN = 32.dp
 /** He asked for at most three. */
 private const val MOST = 3
@@ -177,7 +179,7 @@ internal fun Things(things: List<Now>, room: Dp, touch: NowTouch, front: Any?, o
                         SwipeAway(
                             Modifier.fillMaxWidth().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> arrival.spec(motion.page()) }).graphicsLayer { alpha = there.value },
                             onAway = { touch.dismiss(now) },
-                        ) { if (i == 0) Box(Modifier.onSizeChanged { s -> if (now is Now.Do) height = with(density) { s.height.toDp() }.takeIf { it > OPEN_HEIGHT + GROWN } ?: OPEN_HEIGHT }) { OpenThing(now, shape, room, touch) } else ThingRow(now, shape, touch) { onFront(now.id) } }
+                        ) { if (i == 0) Box(Modifier.onSizeChanged { s -> if (now is Now.Do || now is Now.Word) height = with(density) { s.height.toDp() }.takeIf { it > OPEN_HEIGHT + GROWN } ?: OPEN_HEIGHT }) { OpenThing(now, shape, room, touch) } else ThingRow(now, shape, touch) { onFront(now.id) } }
                     }
                 }
             }
@@ -217,6 +219,9 @@ private fun appOf(now: Now): AppEntry? = when (now) {
     is Now.Do -> now.app
     is Now.Choose -> now.app
     is Now.Read -> now.app
+    is Now.Word -> now.app
+    is Now.Play -> now.app
+    is Now.Fresh -> now.app
     else -> null
 }
 
@@ -224,6 +229,8 @@ private fun appOf(now: Now): AppEntry? = when (now) {
 private fun source(now: Now): String = (if (now is Now.Choose) "Good morning" else appOf(now)?.label) ?: when (now) {
     is Now.Do -> "Northstar"
     is Now.Read -> "Atlas"
+    is Now.Word -> "Fluency"
+    is Now.Play -> "Braine"
     is Now.Close -> "Your day"
     is Now.Quiet -> "Good night"
     is Now.Night -> "Clock"
@@ -242,6 +249,7 @@ private fun OpenThing(now: Now, shape: Shape, room: Dp, touch: NowTouch) {
     if (now is Now.Close && now.closing != null) return Stage(now.closing, shape, room, touch)
     // When a task should come back is asked in its card.
     var asking by remember(now.id) { mutableStateOf(false) }
+    var turned by remember(now.id) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().pressable(
             enabled = now !is Now.Arriving && now !is Now.NamePlace && now !is Now.Choose && now !is Now.Quiet, scale = .98f,
@@ -258,10 +266,15 @@ private fun OpenThing(now: Now, shape: Shape, room: Dp, touch: NowTouch) {
             color = ground.ink, maxLines = 2, modifier = Modifier.padding(top = 8.dp, end = 4.dp),
         )
         Picture(now, ground, touch)
+        if (now is Now.Word) Meaning(turned || now.told != null, now.word, ground)
         if (now is Now.Do) GiveBack(asking && now.mark == null, now, ground, touch)
         Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(detail.orEmpty(), style = Tint.type.caption, color = ground.ink2, maxLines = 2, modifier = Modifier.weight(1f))
-            if (now is Now.Do) DoActions(now, ground, touch, asking) { asking = !asking } else Actions(now, ground, touch)
+            when (now) {
+                is Now.Do -> DoActions(now, ground, touch, asking) { asking = !asking }
+                is Now.Word -> WordActions(now, ground, touch, turned) { turned = true }
+                else -> Actions(now, ground, touch)
+            }
         }
     }
 }
@@ -278,10 +291,12 @@ private fun RowScope.Actions(now: Now, ground: Ground, touch: NowTouch) {
         is Now.NamePlace -> { Go("Home", ground) { touch.name(now, "Home") }; Go("Office", ground) { touch.name(now, "Office") } }
         is Now.Playing, is Now.Listen -> PlayButton(now, touch, 40.dp)
         is Now.Read -> Go("Read", ground) { touch.open(now) }
+        is Now.Play -> Go("Play", ground) { touch.open(now) }
+        is Now.Fresh -> if (now.app != null) Go("Open", ground) { touch.open(now) } else IconButton(Icons.Close, "Dismiss", { touch.dismiss(now) }, size = 40.dp, tint = ground.ink)
         is Now.Close -> Go("Close", ground) { touch.close(CloseTap.BEGIN) }
         is Now.Quiet -> Go("Colour back", ground) { touch.wake() }
         is Now.Said, is Now.Gap, Now.Settling -> IconButton(Icons.Close, "Dismiss", { touch.dismiss(now) }, size = 40.dp, tint = ground.ink)
-        is Now.Arriving, is Now.Ongoing, is Now.Battery, is Now.Do, is Now.Choose -> Unit
+        is Now.Arriving, is Now.Ongoing, is Now.Battery, is Now.Do, is Now.Word, is Now.Choose -> Unit
     }
 }
 
@@ -323,7 +338,7 @@ private fun ThingRow(now: Now, shape: Shape, touch: NowTouch, onOpen: () -> Unit
     val c = Tint.colors
     val (title, detail) = words(now)
     Row(
-        Modifier.fillMaxWidth().pressable(enabled = now !is Now.Arriving, scale = .98f) { if (now is Now.NamePlace || now is Now.Do || now is Now.Choose || now is Now.Close || now is Now.Quiet) onOpen() else touch.open(now) }
+        Modifier.fillMaxWidth().pressable(enabled = now !is Now.Arriving, scale = .98f) { if (now is Now.NamePlace || now is Now.Do || now is Now.Word || now is Now.Choose || now is Now.Close || now is Now.Quiet) onOpen() else touch.open(now) }
             .testTag("now:${now.id}").clip(shape).background(c.surface).heightIn(min = 58.dp).padding(start = 12.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -365,9 +380,9 @@ private fun Mark(now: Now, size: Dp, ink: Color, touch: NowTouch) {
         when (now) {
             is Now.Night, is Now.Close, is Now.Quiet -> AugurIcons.Moon
             is Now.Do, is Now.Choose -> Icons.Check
-            is Now.Read -> Icons.Book
+            is Now.Read, is Now.Word -> Icons.Book
             is Now.Battery -> AugurIcons.Battery
-            is Now.Arriving -> Icons.Package
+            is Now.Arriving, is Now.Fresh -> Icons.Package
             is Now.NamePlace -> AugurIcons.Place
             is Now.Gap -> Icons.Pulse
             is Now.Ongoing -> now.note.ongoing!!.icon
@@ -438,6 +453,15 @@ internal fun words(now: Now): Pair<String, String?> = when (now) {
     is Now.Read -> now.reading.title to listOfNotNull(
         if (now.reading.today) "Saved today" else null, now.reading.site.ifEmpty { null }, now.reading.minutes.takeIf { it > 0 }?.let { "$it min" + if (now.reading.progress > 0f) " left" else "" },
     ).joinToString(" · ").ifEmpty { null }
+    is Now.Word -> now.word.word to when (now.told) {
+        null -> listOf(now.word.pos, now.word.said).filter { it.isNotEmpty() }.joinToString(" · ")
+        Told.SAVING -> "Saving it in Fluency"
+        Told.KNEW -> "You knew it. Fluency asks again later"
+        Told.AGAIN -> "Fluency brings it back soon"
+        Told.FAILED -> "Fluency didn’t save it"
+    }
+    is Now.Play -> "Play ${now.game.title}" to now.game.line
+    is Now.Fresh -> "${now.update.label} was updated" to now.update.news.ifEmpty { "Version ${now.update.version}" }
     is Now.Close -> "Close the day" to listOfNotNull(
         "${now.done} done".takeIf { now.done > 0 }, "${now.left} left".takeIf { now.left > 0 }, now.alarm?.let { "alarm at $it" } ?: "no alarm yet",
     ).joinToString(", ").replaceFirstChar(Char::uppercase)

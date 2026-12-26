@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -51,6 +52,7 @@ class NowFeed @Inject constructor(
     private val predictor: Predictor,
     private val moments: Moments,
     private val today: DayFeed,
+    private val own: OwnFeed,
 ) {
     private val said = MutableStateFlow<String?>(null)
     private val away = MutableStateFlow<Set<Any>>(emptySet())
@@ -76,12 +78,14 @@ class NowFeed @Inject constructor(
         val apps = combine(installs.installing, installs.fresh(now)) { arriving, fresh -> arriving.map(Now::Arriving) to fresh.map(Now::New) }
         val questions = combine(log.gaps(), places.places(), settings.data, now) { gaps, places, s, t -> listOfNotNull(gap(gaps, s, t), place(places, s), settling(s, t)) }
         val habits = combine(usual(now), before(now), night(now), battery(now)) { app, back, night, power -> Known(listOfNotNull(app), listOfNotNull(back, night), listOfNotNull(power)) }
-        val day = today.things(now, visits, place)
-        return combine(combine(urgent, habits, day, ::Triple), doing, apps, questions, away) { (first, known, day), busy, (arriving, fresh), last, gone ->
+        val day = combine(today.things(now, visits, place), own.things(now, visits, today.nights.filterNotNull()).onStart { emit(Own()) }, ::Pair)
+        return combine(combine(urgent, habits, day, ::Triple), doing, apps, questions, away) { (first, known, his), busy, (arriving, fresh), last, gone ->
+            val (day, own) = his
             // Closing the day tells about the alarm itself, and is alone while it plays.
             if (day.first.any { it is Now.Close && it.closing != null }) return@combine day.first
             val then = if (day.first.any { it is Now.Close || it is Now.Quiet }) known.then.filter { it !is Now.Night } else known.then
-            (first + day.first + known.first + arriving + busy + day.then + then + fresh + known.last + last).filter { it.id !in gone }
+            // A word or a game comes after one task, or two of them would always keep it out of the list.
+            (first + day.first + known.first + arriving + busy + day.then.take(1) + own.then + day.then.drop(1) + then + fresh + own.last + known.last + last).filter { it.id !in gone }
         }
             .distinctUntilChanged()
     }
@@ -135,7 +139,7 @@ class NowFeed @Inject constructor(
     /** Something didn't work, said until the next return home. */
     fun say(text: String) { said.value = text }
 
-    fun onShown() { said.value = null; today.onShown() }
+    fun onShown() { said.value = null; today.onShown(); own.onShown() }
 
     suspend fun dismiss(now: Now) {
         when (now) {
@@ -144,7 +148,8 @@ class NowFeed @Inject constructor(
             is Now.Playing -> musicAway.value = now.music.startedTs
             is Now.Listen -> quietUntil.value = clock.millis() + QUIET_MS
             is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Habit, is Now.Night, is Now.Battery,
-            is Now.Do, is Now.Read, is Now.Quiet -> away.update { it + now.id }
+            is Now.Do, is Now.Read, is Now.Word, is Now.Play, is Now.Quiet -> away.update { it + now.id }
+            is Now.Fresh -> own.seen(now.update)
             is Now.Choose -> today.opened()
             is Now.Close -> today.leaveOpen(now.day)
             is Now.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(now.ts).build() }

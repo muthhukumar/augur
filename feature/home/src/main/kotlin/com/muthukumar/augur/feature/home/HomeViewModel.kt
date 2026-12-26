@@ -64,9 +64,12 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -115,6 +118,7 @@ class HomeViewModel @Inject constructor(
     private val limitsStore: Limits,
     private val moments: Moments,
     val day: DayFeed,
+    val own: OwnFeed,
     val northstar: Northstar,
     val atlas: Atlas,
     private val box: OneBox,
@@ -225,7 +229,11 @@ class HomeViewModel @Inject constructor(
 
     fun tick() { _now.value = clock.millis() }
 
-    fun homePressed() { _held.value = null; _cover.value = Cover.None }
+    private val _pressed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** The home button, while home was already in front. */
+    val pressed: SharedFlow<Unit> = _pressed.asSharedFlow()
+
+    fun homePressed() { _held.value = null; _cover.value = Cover.None; _pressed.tryEmit(Unit) }
 
     fun show(c: Cover) {
         _refused.value = null

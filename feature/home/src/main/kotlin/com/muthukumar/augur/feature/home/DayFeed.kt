@@ -25,6 +25,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -104,6 +106,8 @@ class DayFeed @Inject constructor(
     private val closing = MutableStateFlow<Closing?>(null)
     /** His nights, once some are known; before that, [ANYBODY]'s. */
     private val usual = MutableStateFlow<UsualNight?>(null)
+    /** His usual night, once it was looked up. */
+    val nights: StateFlow<UsualNight?> = usual.asStateFlow()
     private var running: Job? = null
     /** How long the scenes last, of what they do; a test doesn't look at them. */
     internal var pace = 1f
@@ -351,7 +355,7 @@ class DayFeed @Inject constructor(
 }
 
 /** What part of his own day it is. */
-internal data class Hours(val morning: Boolean, val reading: Boolean, val closing: Boolean) {
+internal data class Hours(val morning: Boolean, val evening: Boolean, val reading: Boolean, val closing: Boolean) {
     companion object {
         private const val DAY = 24 * 60
         /** Before he usually puts the phone away: time to close the day, and to read. */
@@ -360,12 +364,16 @@ internal data class Hours(val morning: Boolean, val reading: Boolean, val closin
         /** The morning starts before he usually gets up, and lasts until the question no longer helps. */
         private const val EARLY = 120
         private const val MORNING = 7 * 60
+        /** The evening starts this long after he gets up, and lasts until it is time to close the day. */
+        private const val WAKING = 11 * 60
 
         fun at(t: Long, usual: UsualNight, zone: ZoneId): Hours {
             fun since(minute: Int) = Math.floorMod(minutesPast(minute, t, zone), DAY)
             val length = Math.floorMod(usual.wake - usual.bed, DAY) - EARLY
+            val evening = usual.wake + WAKING
             return Hours(
                 morning = since(usual.wake - EARLY) < MORNING,
+                evening = since(evening) < Math.floorMod(usual.bed - CLOSE_BEFORE - evening, DAY),
                 reading = since(usual.bed - READ_BEFORE) < READ_BEFORE + length,
                 closing = since(usual.bed - CLOSE_BEFORE) < CLOSE_BEFORE + length,
             )
