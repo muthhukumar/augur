@@ -78,7 +78,8 @@ class AppCatalog @Inject constructor(
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val collator = Collator.getInstance()
-    private val icons = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    /** Room for every app at search's size and the few home shows; search keeps the same pictures in its own memory. */
+    private val icons = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val noSigns = Collections.synchronizedSet(HashSet<String>())

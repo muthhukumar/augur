@@ -4,22 +4,27 @@ package com.muthukumar.augur.feature.search
  * What a thing is on the search page. Everything there is one object from the moment the page opens: only what it is,
  * and with that its place and size, changes.
  */
-internal enum class Part {
+internal enum class Part(val size: Float) {
     /** An icon among all the others. */
-    FIELD,
+    FIELD(FieldPlan.ICON),
     /** The best result, right above the text field; Return does it. */
-    BEST,
+    BEST(ResultPlan.BEST),
     /** Another app that matches, with its name under it. */
-    BESIDE,
+    BESIDE(ResultPlan.BESIDE),
     /** Anything else that was found, with its words next to it. */
-    ROW,
+    ROW(ResultPlan.ROW);
+
+    /** Where a thing on a line of its own starts. */
+    val edge get() = SIDE + if (this == ROW) (ResultPlan.BEST - ResultPlan.ROW) / 2 else 0f
 }
 
 /**
  * Where a thing's picture is, in dp. In the field [y] counts from the field's top; for a result it is above the bottom
  * of the page, and so negative.
  */
-internal data class Spot(val part: Part, val x: Float, val y: Float, val size: Float)
+internal data class Spot(val part: Part, val x: Float, val y: Float) {
+    val size get() = part.size
+}
 
 /** Between the edge of the screen and what stands on the page. */
 internal const val SIDE = 18f
@@ -37,8 +42,8 @@ internal class FieldPlan(private val apps: Int, private val people: Boolean, pri
     private fun columns(end: Float) = ((width - SIDE - end + CLOSEST) / (ICON + CLOSEST)).toInt().coerceIn(2, MOST)
     private fun high(columns: Int) = ((if (people) 1 else 0) + (apps + columns - 1) / columns) * PITCH - GAP
 
-    fun app(i: Int) = Spot(Part.FIELD, SIDE + i % columns * step, line(i) * PITCH, ICON)
-    fun person(i: Int) = Spot(Part.FIELD, SIDE + i * step, 0f, ICON)
+    fun app(i: Int) = Spot(Part.FIELD, SIDE + i % columns * step, line(i) * PITCH)
+    fun person(i: Int) = Spot(Part.FIELD, SIDE + i * step, 0f)
     /** The line app [i] is on, from the top. */
     fun line(i: Int): Int = i / columns + if (people) 1 else 0
 
@@ -65,11 +70,11 @@ internal class ResultPlan(results: List<SearchResult>, width: Float) {
         var top = BOTTOM
         results.forEachIndexed { i, r ->
             when {
-                i == 0 -> { out[r.key] = Spot(Part.BEST, SIDE, -(top + BEST), BEST); top += BEST + 18f }
-                r !in besides -> { out[r.key] = Spot(Part.ROW, SIDE + (BEST - ROW) / 2, -(top + ROW), ROW); top += ROW + 14f }
+                i == 0 -> { out[r.key] = Spot(Part.BEST, Part.BEST.edge, -(top + BEST)); top += BEST + 18f }
+                r !in besides -> { out[r.key] = Spot(Part.ROW, Part.ROW.edge, -(top + ROW)); top += ROW + 14f }
                 r === besides.first() -> besides.chunked(BESIDES).forEach { line ->
                     top += NAME
-                    line.forEachIndexed { n, app -> out[app.key] = Spot(Part.BESIDE, SIDE + n * step, -(top + BESIDE), BESIDE) }
+                    line.forEachIndexed { n, app -> out[app.key] = Spot(Part.BESIDE, SIDE + n * step, -(top + BESIDE)) }
                     top += BESIDE + 16f
                 }
             }

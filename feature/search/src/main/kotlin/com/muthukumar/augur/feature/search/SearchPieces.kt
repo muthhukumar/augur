@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -31,10 +32,11 @@ import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.design.AppIcon
-import com.muthukumar.augur.core.design.faded
+import com.muthukumar.augur.core.design.IconMemo
 import dev.tint.Avatar
 import dev.tint.Tint
 import kotlin.math.abs
+import kotlinx.coroutines.flow.collectLatest
 
 /** Where search's pictures come from. */
 @Stable
@@ -43,6 +45,12 @@ internal class SearchIcons(
     val shortcut: suspend (ShortcutEntry, Int) -> Bitmap?,
     val photo: suspend (Contact) -> Bitmap?,
 )
+
+/** Loads the icons search opens with while home is at rest, so that they are there in its first frame. */
+suspend fun warmSearch(host: SearchHost, density: Density) {
+    val px = with(density) { PICTURE.roundToPx() }
+    host.apps.collectLatest { apps -> for (app in apps) host.icon(app, px)?.let { IconMemo.put(app.key, px, it) } }
+}
 
 /** Where something is in the window, asked for when it is tapped. */
 @Stable
@@ -54,9 +62,9 @@ internal class Bounds {
 
 /** [app]'s icon, with a dot while something [waits] in it; [dust] greys and fades the icon, not the dot. */
 @Composable
-internal fun AppFace(app: AppEntry, size: Dp, waiting: Map<String, List<Note>>, icons: SearchIcons, dust: Float = 0f, waits: Boolean = true) {
+internal fun AppFace(app: AppEntry, size: Dp, waiting: Map<String, List<Note>>, icons: SearchIcons, dust: () -> Float, waits: Boolean = true) {
     Box {
-        AppIcon(app.key, size, Modifier.faded(dust)) { icons.app(app, it) }
+        AppIcon(app.key, size, faded = dust) { icons.app(app, it) }
         if (waits && waiting[app.pkg].orEmpty().any { it.ongoing == null }) Waits(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp))
     }
 }
