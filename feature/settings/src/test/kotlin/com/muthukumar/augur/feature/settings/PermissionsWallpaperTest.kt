@@ -18,15 +18,17 @@ class PermissionsWallpaperTest {
         writeSettings: Boolean = true,
         calendar: Boolean = true,
         contacts: Boolean = true,
+        callLog: Boolean = true,
+        phone: Boolean = true,
     ) = PermissionState(
         usageAccess, activityRecognition, preciseLocation, notificationAccess, defaultHome,
-        lockService, dndAccess, writeSettings, calendar, contacts,
+        lockService, dndAccess, writeSettings, calendar, contacts, callLog, phone,
     )
 
     // ---------------------------------------------------------------- permissionWords
 
-    @Test fun `all permissions on is said as all ten`() {
-        assertEquals("All 10 are on", permissionWords(allOn()))
+    @Test fun `all permissions on is said as all eleven`() {
+        assertEquals("All 11 are on", permissionWords(allOn()))
     }
 
     @Test fun `a needed permission off is counted as needed`() {
@@ -38,14 +40,14 @@ class PermissionsWallpaperTest {
     }
 
     @Test fun `optional permissions off only reduce the count on`() {
-        assertEquals("5 of 10 on", permissionWords(PermissionState(true, true, true, true, true)))
-        assertEquals("8 of 10 on", permissionWords(allOn(calendar = false, contacts = false)))
+        assertEquals("5 of 11 on", permissionWords(PermissionState(true, true, true, true, true)))
+        assertEquals("9 of 11 on", permissionWords(allOn(calendar = false, contacts = false)))
     }
 
     @Test fun `needed permissions are reported before optional ones`() {
         assertEquals("1 that Augur needs is off", permissionWords(allOn(activityRecognition = false, calendar = false, contacts = false)))
         assertEquals("2 that Augur needs are off", permissionWords(allOn(defaultHome = false, preciseLocation = false, lockService = false)))
-        assertEquals("7 of 10 on", permissionWords(allOn(notificationAccess = false, calendar = false, contacts = false)))
+        assertEquals("8 of 11 on", permissionWords(allOn(notificationAccess = false, calendar = false, contacts = false)))
     }
 
     // ---------------------------------------------------------------- toneWords

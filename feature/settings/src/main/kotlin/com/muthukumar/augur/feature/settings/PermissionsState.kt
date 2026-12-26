@@ -14,6 +14,7 @@ enum class Grant(val title: String, val icon: TintIcon, val hue: Float, val use:
     NOTIFICATIONS("Notifications", Icons.Bell, 85f, "Shows counts and words on home, what's going on, and music with its controls. Kept: which app played music and when. Never the words or the song.", "home shows no counts, no music and nothing that's going on."),
     CALENDAR("Calendar", Icons.Calendar, 25f, "Shows your next event on home. Only when events start and end is logged, never their titles.", "home can't show your next event."),
     CONTACTS("Contacts", Icons.User, 320f, "Lets you call and write to people from search. Contacts are never stored.", "search finds no people to call."),
+    CALLS("Calls", AugurIcons.Call, 120f, "Lets home show who you usually talk to about now, and call them with one tap. Calls are read when needed, never stored.", "the people you chose stay in your order, and a tap only opens the dialler."),
     LOCK("Screen lock", Icons.Lock, 230f, "Locks the screen when you double-tap home. It reads nothing on screen.", "double-tap and the Lock screen action do nothing."),
     DND("Do Not Disturb", AugurIcons.Moon, 290f, "Lets the Do Not Disturb action switch it on and off.", "that action only opens this permission."),
     SYSTEM_SETTINGS("System settings", Icons.Sliders, 60f, "Lets the Auto-rotate and Brightness actions change them.", "those two actions only open this permission."),
@@ -27,6 +28,7 @@ internal fun PermissionState.has(grant: Grant): Boolean = when (grant) {
     Grant.NOTIFICATIONS -> notificationAccess
     Grant.CALENDAR -> calendar
     Grant.CONTACTS -> contacts
+    Grant.CALLS -> callLog && phone
     Grant.LOCK -> lockService
     Grant.DND -> dndAccess
     Grant.SYSTEM_SETTINGS -> writeSettings

@@ -64,6 +64,7 @@ internal fun PermissionsPage(vm: SettingsViewModel, onBack: () -> Unit) {
             )
             Grant.CALENDAR -> ask.launch(arrayOf(Manifest.permission.READ_CALENDAR))
             Grant.CONTACTS -> ask.launch(arrayOf(Manifest.permission.READ_CONTACTS))
+            Grant.CALLS -> ask.launch(arrayOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.CALL_PHONE))
             Grant.LOCK -> context.open(vm.lockIntent())
             Grant.DND -> context.open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             Grant.SYSTEM_SETTINGS -> context.open(context.ownPage(Settings.ACTION_MANAGE_WRITE_SETTINGS))

@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Search: "call amma". Asked for in search, never in onboarding. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Home: who you usually call. Read live, never stored. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Home: call a chosen person with one tap instead of opening the dialler. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <queries>
