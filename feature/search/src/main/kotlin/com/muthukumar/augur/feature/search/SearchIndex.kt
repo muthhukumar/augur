@@ -93,7 +93,8 @@ internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String
         byKey[key]?.let { a -> a.finds.orEmpty().map { SearchResult.Found(a.app, it) } }.orEmpty()
     }.distinctBy { it.key }
     val locked = asked.filter { it.locked && it.likely }.map { SearchResult.Locked(it.app, query) }
-    if (finds.isEmpty() && locked.isEmpty()) return this
+    // Nothing here has it: then a locked app may, after the web.
+    if (finds.isEmpty() && locked.isEmpty()) return if (none { it is SearchResult.Named || it is SearchResult.Do || it is SearchResult.Draft }) take(1) + asked.filter { it.locked }.map { SearchResult.Locked(it.app, query) } + drop(1) else this
     val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && it.match.kind == MatchKind.FUZZY }.let { if (it < 0) size else it }
     val at = if (firstOrNull() is SearchResult.Named) weaker.coerceAtLeast(1) else weaker
     val before = subList(0, at)

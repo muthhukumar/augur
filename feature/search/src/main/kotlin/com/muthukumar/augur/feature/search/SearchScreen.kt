@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
@@ -60,10 +59,9 @@ private class Found(val query: String, val index: SearchIndex, val results: List
 private class AskedNow(val query: String, val apps: List<Asked>, val order: List<String>)
 
 /**
- * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one always right
- * above it: closest to the thumb, and it stays put while the rest changes. Return does that one. With nothing typed: people and
- * every app A–Z. Between that and the field is the [Shelf]: what Augur can do, or the apps it asks. The page draws no
- * ground of its own: home puts the dimmed wallpaper behind it.
+ * Search or do. The field sits above the keyboard and everything else is one page, the [Sift]: all his apps, of which
+ * what matches comes down to the field. The best result is always right above it, closest to the thumb, and Return does
+ * that one. The page draws no ground of its own: home puts the dimmed wallpaper behind it.
  * [open] is false while the page leaves; [covered] while something else is over it and takes Back.
  */
 @Composable
@@ -97,7 +95,6 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     val field = rememberTextFieldState()
     val query = field.text.toString()
     val text = query.trim()
-    val list = rememberLazyListState()
     var found by remember { mutableStateOf<Found?>(null) }
     var askedNow by remember { mutableStateOf<AskedNow?>(null) }
     // The last search stays up (a frame at most) while the one for a new letter runs.
@@ -105,10 +102,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         val searched = index ?: return@LaunchedEffect
         if (query.isBlank()) { found = null; return@LaunchedEffect }
         val results = withContext(Dispatchers.Default) { searched.results(query, now, host::likelihood) }
-        val changed = found?.query != query || found?.index !== searched
         found = Found(query, searched, results)
-        // The list would hold on to the row that was first; the best one belongs by the field.
-        if (changed) list.requestScrollToItem(0)
     }
 
     // A new letter cancels the old question; his own apps are asked after the last one.
@@ -122,10 +116,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
                 .filter { key -> apps.any { it.app.key == key && !it.finds.isNullOrEmpty() } }
                 .toMutableList()
             for (a in apps) if (!a.finds.isNullOrEmpty() && a.app.key !in order) order += a.app.key
-            // What was first until now may not be any more, and the list would hold on to it. Unless he is further down.
-            val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
             askedNow = AskedNow(text, apps, order)
-            if (atTop) list.requestScrollToItem(0)
         }
         if (!spoke) askedNow = AskedNow(text, emptyList(), emptyList())
     }
@@ -196,43 +187,24 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
     val asking = askedNow?.takeIf { it.query == text }
     val shownResults = remember(found, asking, text) {
-        val f = found ?: return@remember emptyList<SearchResult>()
+        val f = found?.takeIf { text.isNotEmpty() } ?: return@remember null // nothing typed, or nothing looked up yet: all apps stay
         if (asking != null && f.query.trim() == text) f.results.withAsked(asking.apps, asking.order, text) else f.results
     }
-    val shownLines = remember(shownResults) { lines(shownResults) }
     val pull = rememberPullToClose(onClose)
 
-    fun tapAsked(asked: Asked, bounds: Bounds) {
-        val app = asked.app
-        when {
-            asked.locked -> host.lookIn(app, text)
-            asked.finds.isNullOrEmpty() -> host.open(app, LaunchSource.SEARCH, bounds.now())
-            else -> {
-                val at = shownLines.indexOfFirst { it is Line.One && it.result is SearchResult.Found && it.result.app.key == app.key }
-                if (at >= 0) list.requestScrollToItem(at)
-            }
-        }
-    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
-                if (query.isBlank()) {
-                    Browse(
-                        apps, people, waiting, lastOpened, now.toInstant().toEpochMilli(), icons,
-                        onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
-                        onHold = host::hold,
-                        onPerson = host::open,
-                    )
-                } else found?.let { f ->
-                    Results(
-                        f.query.trim(), shownLines, late = asking != null, list, tiles, waiting, icons, copied, topIcon,
-                        onAct = ::act,
-                        onReach = { how, number -> start(how.intent(number)) },
-                        onHold = host::hold,
-                    )
-                }
+                Sift(
+                    text, shownResults, apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons, copied, topIcon,
+                    onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
+                    onPerson = host::open,
+                    onTile = { haptics.confirm(); host.use(it) },
+                    onAct = ::act,
+                    onReach = { how, number -> start(how.intent(number)) },
+                    onHold = host::hold,
+                )
             }
-            Shelf(typing = query.isNotBlank(), askedNow?.apps, tiles, icons, onTile = { haptics.confirm(); host.use(it) }, onAsked = ::tapAsked)
             SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }
         NoticeHost(notices)

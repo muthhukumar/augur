@@ -44,8 +44,8 @@ permissions.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
-  every app, with an A–Z strip to scrub that lights the apps of one letter. It lies over your wallpaper, and the best
-  result is always right above the field.
+  every app. All your apps are there at once over your wallpaper; as you type, the ones that match come down to the
+  field and grow, the best one right above it.
   It asks your own apps too: what Northstar and Atlas find stands among the results, and what sounds like it is in
   Seal opens Seal, which looks for it behind your finger and tells Augur nothing.
 - **Hold an app** — it grows into a card: how often you opened it, your limit, its notifications, its

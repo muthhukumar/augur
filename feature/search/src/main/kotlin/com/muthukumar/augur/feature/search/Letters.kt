@@ -183,5 +183,5 @@ internal fun LetterColumn(letters: List<Char>, here: Int?, pointed: MutableState
     }
 }
 
-internal val LETTERS_WIDTH = 34.dp
+internal val LETTERS_WIDTH = FieldPlan.LETTERS.dp
 private val BUBBLE = 76.dp
