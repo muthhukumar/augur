@@ -30,6 +30,7 @@ import com.muthukumar.augur.engine.Habit
 import com.muthukumar.augur.engine.Habits
 import com.muthukumar.augur.engine.Listen
 import com.muthukumar.augur.engine.Listening
+import com.muthukumar.augur.engine.Nights
 import com.muthukumar.augur.engine.Ranked
 import com.muthukumar.augur.engine.RankedBy
 import com.muthukumar.augur.engine.Ranker
@@ -38,6 +39,7 @@ import com.muthukumar.augur.engine.Row
 import com.muthukumar.augur.engine.RowConfig
 import com.muthukumar.augur.engine.RowRanker
 import com.muthukumar.augur.engine.UsageLog
+import com.muthukumar.augur.engine.UsualNight
 import com.muthukumar.augur.engine.Usual
 import com.muthukumar.augur.eval.RLaunch
 import com.muthukumar.augur.eval.ReplayData
@@ -110,6 +112,9 @@ class Predictor @Inject constructor(
         val listens = db.logDao().musicSince(now - Listening.SPAN_MS).map { Listen(it.pkg, it.ts, it.untilTs, it.placeId) }
         return mutex.withLock { ranker?.log?.let { Listening.usual(listens, players, it, now, placeId, zone) } }
     }
+
+    /** When he usually sleeps, or null while Augur knows too few nights. */
+    suspend fun night(now: Long): UsualNight? = mutex.withLock { ranker?.log?.let { Nights.usual(it, now, zone) } }
 
     /** The app you usually open about [now], or null. It reads the launches kept for the last ranking. */
     suspend fun habit(now: Long): Habit? = mutex.withLock { ranker?.log?.let { Habits.now(it, now, zone) } }

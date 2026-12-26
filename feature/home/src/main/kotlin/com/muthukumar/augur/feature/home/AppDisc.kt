@@ -15,11 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
@@ -31,6 +28,7 @@ import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.AppSign
 import com.muthukumar.augur.core.design.Disc
 import com.muthukumar.augur.core.design.faded
+import com.muthukumar.augur.core.design.glassDisc
 import com.muthukumar.augur.core.design.rememberAppHue
 import dev.tint.Tint
 
@@ -63,7 +61,7 @@ internal fun AppDisc(app: AppEntry, entry: RowEntry?, lit: Boolean, limit: Limit
     Box(
         modifier.size(size).clearAndSetSemantics { }.drawBehind {
             if (limit != null) drawCircle(rest, this.size.minDimension * DISC_PART / 2)
-            if (hi.alpha > 0f) upTo(full) { colourDisc(hi, low) }
+            if (hi.alpha > 0f) upTo(full) { glassDisc(hi, low, this.size.minDimension * DISC_PART / 2) }
         },
         contentAlignment = Alignment.Center,
     ) {
@@ -92,16 +90,6 @@ private fun Sign(app: AppEntry, size: Dp, ink: Color, lit: Boolean, touch: HomeT
 private inline fun DrawScope.upTo(part: Float, draw: DrawScope.() -> Unit) {
     val r = size.minDimension * DISC_PART / 2
     if (part >= 1f) draw() else clipRect(top = center.y + r - 2 * r * part) { draw() }
-}
-
-/** A disc of glass in the app's colour: light on its upper left, a bright edge at the top. */
-private fun DrawScope.colourDisc(hi: Color, low: Color) {
-    val r = size.minDimension * DISC_PART / 2
-    val down = Offset(.42f * r, .91f * r)
-    drawCircle(Brush.linearGradient(0f to hi, .6f to low, start = center - down, end = center + down), r)
-    val line = 1.dp.toPx()
-    fun white(part: Float) = Color.White.copy(alpha = part * hi.alpha)
-    drawCircle(Brush.verticalGradient(0f to white(.6f), .3f to white(.24f), 1f to white(.2f), startY = center.y - r, endY = center.y + r), r - line / 2, style = Stroke(line))
 }
 
 /** A suggested app's icon, or a shortcut's with its app in the corner. */

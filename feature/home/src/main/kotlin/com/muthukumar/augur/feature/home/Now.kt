@@ -7,7 +7,9 @@ import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Power
+import com.muthukumar.augur.core.context.Reading
 import com.muthukumar.augur.core.context.ShortcutEntry
+import com.muthukumar.augur.core.context.Todo
 import com.muthukumar.augur.engine.Usual
 
 /** A permission Augur can't work without. */
@@ -50,6 +52,16 @@ sealed interface Now {
     data class Habit(val app: AppEntry, val scan: ShortcutEntry?, val days: Int, val of: Int, val day: Long) : Now {
         override val id get() = "usual:${app.pkg}:$day"
     }
+    /** A task for now. [says] is why it is here, [mark] what he did with it, [backs] when it could come back instead. */
+    data class Do(val task: Todo, val app: AppEntry?, val star: Boolean, val says: String, val mark: Mark?, val backs: List<BackWhen>) : Now { override val id get() = "task:${task.id}" }
+    /** The first look at the phone: which of today's [tasks] matters most? */
+    data class Choose(val tasks: List<Todo>, val app: AppEntry?, val day: Long) : Now { override val id get() = "open:$day" }
+    /** Something he saved to read, on the evening of [day]. */
+    data class Read(val reading: Reading, val app: AppEntry?, val day: Long) : Now { override val id get() = "read:${reading.id}:$day" }
+    /** Time to close the day: [done] tasks finished, [left] to move. [closing] is how far it has got. */
+    data class Close(val app: AppEntry?, val done: Int, val left: Int, val alarm: String?, val day: Long, val closing: Closing?) : Now { override val id get() = "close:$day" }
+    /** The day is closed: grey and quiet [until] his alarm, [left] from now. */
+    data class Quiet(val until: String, val left: String, val untilTs: Long) : Now { override val id get() = "quiet:$untilTs" }
     /** Late in the evening: how long he would sleep from now. [from] and [alarm] are the ends of the night, as times. */
     data class Night(val alarmTs: Long, val minutes: Int, val part: Float, val from: String, val alarm: String) : Now { override val id get() = "night:$alarmTs" }
     /** When the battery runs out, or is full. */

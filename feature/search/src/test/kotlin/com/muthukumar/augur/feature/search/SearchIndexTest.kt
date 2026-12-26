@@ -33,6 +33,8 @@ class SearchIndexTest {
         is SearchResult.Do -> "do"
         is SearchResult.Draft -> "draft"
         is SearchResult.AllowContacts -> "allow"
+        is SearchResult.Found -> "found ${r.app.label} ${r.find.id}"
+        is SearchResult.Locked -> "locked ${r.app.label}"
         is SearchResult.Web -> "web"
         is SearchResult.Store -> "store"
     }

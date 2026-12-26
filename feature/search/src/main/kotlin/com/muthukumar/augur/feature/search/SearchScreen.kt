@@ -43,6 +43,7 @@ import dev.tint.NoticeState
 import dev.tint.Tint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -53,6 +54,9 @@ import java.time.ZonedDateTime
 
 /** A finished search, and what it was for. */
 private class Found(val query: String, val index: SearchIndex, val results: List<SearchResult>)
+
+/** What search asked his own apps, for which text, and the order they answered with finds. */
+private class AskedNow(val query: String, val apps: List<Asked>, val order: List<String>)
 
 /**
  * Search or do. The field sits above the keyboard and what is found stacks up from it, the best one
@@ -90,8 +94,10 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
 
     val field = rememberTextFieldState()
     val query = field.text.toString()
+    val text = query.trim()
     val list = rememberLazyListState()
     var found by remember { mutableStateOf<Found?>(null) }
+    var askedNow by remember { mutableStateOf<AskedNow?>(null) }
     // The last search stays up (a frame at most) while the one for a new letter runs.
     LaunchedEffect(query, index, now) {
         val searched = index ?: return@LaunchedEffect
@@ -101,6 +107,22 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         found = Found(query, searched, results)
         // The list would hold on to the row that was first; the best one belongs by the field.
         if (changed) list.requestScrollToItem(0)
+    }
+
+    // A new letter cancels the old question; his own apps are asked after the last one.
+    LaunchedEffect(text) {
+        if (text.isEmpty()) { askedNow = null; return@LaunchedEffect }
+        delay(ASK_DELAY_MS)
+        var spoke = false
+        host.ask(text).collectLatest { apps ->
+            spoke = true
+            val order = askedNow?.takeIf { it.query == text }?.order.orEmpty()
+                .filter { key -> apps.any { it.app.key == key && !it.finds.isNullOrEmpty() } }
+                .toMutableList()
+            for (a in apps) if (!a.finds.isNullOrEmpty() && a.app.key !in order) order += a.app.key
+            askedNow = AskedNow(text, apps, order)
+        }
+        if (!spoke) askedNow = AskedNow(text, emptyList(), emptyList())
     }
 
     val context = LocalContext.current
@@ -135,6 +157,8 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         is SearchResult.Person -> start(result.how.intent(result.contact.number))
         is SearchResult.Do -> act(result.ask)
         is SearchResult.Draft -> Unit
+        is SearchResult.Found -> host.open(result.app, result.find)
+        is SearchResult.Locked -> host.lookIn(result.app, result.query)
         is SearchResult.AllowContacts -> host.askForContacts()
         is SearchResult.Web -> start(result.intent())
         is SearchResult.Store -> start(result.intent())
@@ -144,22 +168,46 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     fun go() {
         val typed = field.text.toString()
         if (typed.isBlank()) return
+        val trimmed = typed.trim()
+        fun merged(base: List<SearchResult>): List<SearchResult> {
+            val asking = askedNow?.takeIf { it.query == trimmed } ?: return base
+            return base.withAsked(asking.apps, asking.order, trimmed)
+        }
         val shown = found
         if (shown != null && shown.query == typed && shown.index === index) {
-            shown.results.firstOrNull()?.let { act(it, topIcon.now()) }
+            merged(shown.results).firstOrNull()?.let { act(it, topIcon.now()) }
             return
         }
         scope.launch {
             val top = snapshotFlow { index }.filterNotNull().mapNotNull {
-                withContext(Dispatchers.Default) { it.results(typed, ZonedDateTime.now(), host::likelihood).firstOrNull() }
+                val base = withContext(Dispatchers.Default) { it.results(typed, ZonedDateTime.now(), host::likelihood) }
+                merged(base).firstOrNull()
             }.first()
             act(top, null)
         }
     }
 
     BackBeforeKeyboard(enabled = open && !covered, onClose)
-    val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
+    val icons = remember(host) { SearchIcons(host::icon, host::sign, host::icon, host::photo) }
+    val asking = askedNow?.takeIf { it.query == text }
+    val shownResults = remember(found, asking, text) {
+        val f = found ?: return@remember emptyList<SearchResult>()
+        if (asking != null && f.query.trim() == text) f.results.withAsked(asking.apps, asking.order, text) else f.results
+    }
+    val lineup = askedNow
     val pull = rememberPullToClose(onClose)
+
+    fun tapAsked(asked: Asked, bounds: Bounds) {
+        val app = asked.app
+        when {
+            asked.locked -> host.lookIn(app, text)
+            asked.finds.isNullOrEmpty() -> host.open(app, LaunchSource.SEARCH, bounds.now())
+            else -> {
+                val at = shownResults.indexOfFirst { it is SearchResult.Found && it.app.key == app.key }
+                if (at >= 0) list.requestScrollToItem(at)
+            }
+        }
+    }
     Box(Modifier.fillMaxSize().background(Tint.colors.bg)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
@@ -173,12 +221,15 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
                     )
                 } else found?.let { f ->
                     Results(
-                        f.query.trim(), f.results, list, tiles, waiting, icons, copied, topIcon,
+                        f.query.trim(), shownResults, list, tiles, waiting, icons, copied, topIcon,
                         onAct = ::act,
                         onReach = { how, number -> start(how.intent(number)) },
                         onHold = host::hold,
                     )
                 }
+            }
+            if (query.isNotBlank() && lineup != null && lineup.apps.isNotEmpty()) {
+                Lineup(lineup.apps, icons, onTap = ::tapAsked)
             }
             SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }
@@ -200,4 +251,5 @@ private fun BackBeforeKeyboard(enabled: Boolean, onBack: () -> Unit) {
 }
 
 private const val MINUTE_MS = 60_000L
+private const val ASK_DELAY_MS = 120L
 private const val NO_APP_HUE = 25f

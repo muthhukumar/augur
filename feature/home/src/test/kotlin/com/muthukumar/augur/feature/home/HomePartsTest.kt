@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.muthukumar.augur.core.context.AppDays
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Todo
 import com.muthukumar.augur.core.context.Limit
 import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.Music
@@ -58,6 +61,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], qualifiers = "w411dp-h891dp")
@@ -161,10 +165,19 @@ class HomePartsTest {
         override fun play(now: Now) { did += "play" }
         override fun skip(ahead: Boolean) { did += if (ahead) "next" else "previous" }
         override fun seek(ms: Long) { did += "seek ${ms / 1000}" }
+        override fun finish(task: Now.Do) { did += "finish ${task.task.id}" }
+        override fun undo(task: Now.Do) { did += "undo ${task.task.id}" }
+        override fun back(task: Now.Do, at: BackWhen) { did += "back ${at.says}" }
+        override suspend fun choose(task: Todo): Boolean { did += "choose ${task.id}"; return true }
+        override fun close(tap: CloseTap) { did += "close $tap" }
+        override fun wake() { did += "wake" }
+        override fun loud(): List<Friend> = emptyList()
+        override fun hushed(): List<AppEntry> = emptyList()
+        override suspend fun photo(f: Friend, px: Int) = null
     }
 
     private fun things(list: () -> List<Now>, touch: NowTouch = FakeNow(), room: Dp = 400.dp) =
-        compose.setContent { AugurTheme { Box(Modifier.fillMaxWidth()) { Things(list(), room, touch) } } }
+        compose.setContent { AugurTheme { Box(Modifier.fillMaxWidth()) { var front by remember { mutableStateOf<Any?>(null) }; Things(list(), room, touch, front) { front = it } } } }
 
     @Test fun `swiping a thing away brings the next one up, open`() {
         val touch = FakeNow()
@@ -193,7 +206,7 @@ class HomePartsTest {
     @Test fun `home shows at most three things, and fewer where there is no room`() {
         var room by mutableStateOf(400.dp)
         val four = listOf("1", "2", "3", "4").map(Now::Said)
-        compose.setContent { AugurTheme { Things(four, room, FakeNow()) } }
+        compose.setContent { AugurTheme { Things(four, room, FakeNow(), null) { } } }
         fun shown() = four.filter { compose.onAllNodesWithTag("now:${it.text}").fetchSemanticsNodes().isNotEmpty() }.map { it.text }
         assertEquals(listOf("1", "2", "3"), shown())
         room = 210.dp
@@ -202,6 +215,44 @@ class HomePartsTest {
         room = 60.dp
         compose.waitForIdle()
         assertEquals(listOf("1"), shown())
+    }
+
+    private fun todo(id: String, title: String) = Todo(id, title, LocalDate.of(2026, 12, 21), null, false, "")
+    private fun doing(mark: Mark? = null) = Now.Do(todo("a", "Buy a charger"), null, false, "Today", mark, listOf(BackWhen("In an hour", "in an hour", untilTs = 1), BackWhen("Tomorrow", "tomorrow")))
+
+    /** What is open decides whether the music has a card, and that how much room is left for the rest. */
+    @Test fun `music and a tall card come to rest in any room`() {
+        var room by mutableStateOf(120.dp)
+        val choose = Now.Choose(listOf("a", "b", "c", "d").map { todo(it, "Task $it") }, null, 1)
+        compose.setContent { AugurTheme { NowStack(listOf(choose, song(), Now.Said("First")), room, FakeNow()) } }
+        for (r in 120..620 step 20) { room = r.dp; compose.waitForIdle() }
+        compose.onNodeWithTag("choose:a").assertExists()
+    }
+
+    @Test fun `a task can be done, and given back for later`() {
+        val touch = FakeNow()
+        var now by mutableStateOf(doing())
+        things({ listOf(now) }, touch)
+        compose.onNodeWithText("Tomorrow").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Give it back later").performClick()
+        compose.onNodeWithText("Tomorrow").performClick()
+        compose.onNodeWithText("Done").performClick()
+        now = doing(Mark.Done("14:12"))
+        compose.onNodeWithText("Done at 14:12, saved in Northstar").assertExists()
+        compose.onNodeWithText("Undo").performClick()
+        assertEquals(listOf("back tomorrow", "finish a", "undo a"), touch.did)
+    }
+
+    @Test fun `closing the day stops at a missing alarm and asks`() {
+        val touch = FakeNow()
+        var closing by mutableStateOf<Closing?>(null)
+        things({ listOf(Now.Close(null, 3, 1, null, 1, closing)) }, touch)
+        compose.onNodeWithText("3 done, 1 left, no alarm yet").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        closing = Closing(Scene.NO_ALARM, emptyList(), offer = "06:45")
+        compose.onNodeWithText("Set 06:45").performClick()
+        compose.onNodeWithText("No alarm").performClick()
+        assertEquals(listOf("close BEGIN", "close SET_ALARM", "close NO_ALARM"), touch.did)
     }
 
     @Test fun `a tap on a waiting thing does it, and a question opens instead`() {

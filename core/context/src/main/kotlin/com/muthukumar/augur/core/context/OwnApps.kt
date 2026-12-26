@@ -1,0 +1,158 @@
+package com.muthukumar.augur.core.context
+
+import android.content.Context
+import android.content.Intent
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * The door one of his own apps keeps for Augur: a provider that answers calls. The app names Augur's signing
+ * certificate in the permission that guards it, so the phone lets nobody else in. An app that is missing, signed out
+ * or too old to have a door just doesn't answer.
+ */
+internal class Door(private val context: Context, private val authority: String) {
+    suspend fun ask(method: String, arg: String? = null, extras: Bundle? = null): Bundle? = withContext(Dispatchers.IO) {
+        Simulator.door(context, authority, method, arg, extras) ?: runCatching { context.contentResolver.call(authority, method, arg, extras) }.getOrNull()
+    }
+
+    /** What [method] answers, or null when the app isn't ready to say. */
+    suspend fun read(method: String, arg: String? = null): Bundle? = ask(method, arg)?.takeIf { it.getBoolean("ready") }
+    /** Has the app do [method]. What it did is asked again at once. */
+    suspend fun does(method: String, arg: String? = null, extras: Bundle? = null): Boolean =
+        (ask(method, arg, extras)?.getBoolean("ok") == true).also { if (it) done.update { n -> n + 1 } }
+
+    private val done = MutableStateFlow(0)
+
+    /**
+     * What [read] gives, asked when [visits] says he came home, unless that was a moment ago, and whenever the app says
+     * that [path] changed. Asking starts the app, so it isn't done more often than it tells something new.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun <T> live(path: String, visits: Flow<Long>, read: suspend () -> T?): Flow<T?> {
+        var changed = 0
+        val told = callbackFlow {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) { trySend(++changed) }
+            }
+            val watching = runCatching { context.contentResolver.registerContentObserver(Uri.parse("content://$authority/$path"), true, observer) }.isSuccess
+            awaitClose { if (watching) context.contentResolver.unregisterContentObserver(observer) }
+        }.onStart { emit(0) }.conflate()
+        val changes = combine(told, done, ::Pair).distinctUntilChanged()
+        var last: T? = null
+        var asked = 0L
+        var seen: Pair<Int, Int>? = null
+        return combine(visits, changes, ::Pair).mapLatest { (visit, change) ->
+            if (last == null || change != seen || visit - asked >= FRESH_MS) {
+                read().let { last = it }
+                asked = visit
+                seen = change
+            }
+            last
+        }.onStart { emit(null) }.distinctUntilChanged()
+    }
+
+    private companion object {
+        /** What was asked less than this before he came home still holds. */
+        const val FRESH_MS = 10 * 60 * 1000L
+    }
+}
+
+@Suppress("DEPRECATION") // the typed one needs a Parcelable class; a list of Bundles is what crosses here
+private fun Bundle.items(key: String): List<Bundle> = getParcelableArrayList<Bundle>(key).orEmpty()
+
+/** A task in Northstar. [minute] is the time of day it is for, [place] its project or area. */
+data class Todo(val id: String, val title: String, val day: LocalDate?, val minute: Int?, val evening: Boolean, val place: String)
+
+/** Today in Northstar: how many are [done], and what is left, in his order. [star] is the one that matters most. */
+data class Tasks(val done: Int, val left: List<Todo>, val star: String?, val eveningFrom: Int)
+
+/** His tasks, asked from Northstar. Nothing of them is kept. */
+@Singleton
+class Northstar @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun today(visits: Flow<Long>): Flow<Tasks?> = door.live("today", visits) {
+        door.read("today")?.let { b -> Tasks(b.getInt("done"), b.items("tasks").map(::todo), b.getString("star"), b.getInt("eveningFrom", EVENING)) }
+    }
+
+    suspend fun finish(id: String): Boolean = door.does("finish", id)
+    suspend fun reopen(id: String): Boolean = door.does("reopen", id)
+    /** Makes [id] the one that matters most today. */
+    suspend fun star(id: String): Boolean = door.does("star", id)
+    suspend fun move(ids: List<String>, day: LocalDate, evening: Boolean = false): Boolean =
+        ids.isEmpty() || door.does("move", extras = Bundle().apply { putStringArray("ids", ids.toTypedArray()); putLong("day", day.toEpochDay()); if (evening) putBoolean("evening", true) })
+    suspend fun find(query: String): List<Todo>? = door.read("find", query)?.items("tasks")?.map(::todo)
+
+    fun intent(id: String?): Intent = Intent(Intent.ACTION_VIEW, Uri.parse("northstar://open")).setClassName(PKG, "$PKG.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .apply { if (id != null) putExtra("taskId", id) }
+
+    private fun todo(b: Bundle) = Todo(
+        b.getString("id").orEmpty(), b.getString("title").orEmpty(), b.getLong("day", Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay),
+        b.getInt("minute", -1).takeIf { it >= 0 }, b.getBoolean("evening"), b.getString("place").orEmpty(),
+    )
+
+    companion object {
+        const val PKG = "com.muthukumar.northstar"
+        private const val EVENING = 18 * 60
+    }
+}
+
+/** Something to read in Atlas. [minutes] is what is left of it, 0 when Atlas can't say. [today]: he saved it today. */
+data class Reading(val id: String, val title: String, val site: String, val minutes: Int, val progress: Float, val today: Boolean)
+
+/** Something Atlas found: [note] is his own, the rest he saved. */
+data class Kept(val id: String, val title: String, val detail: String, val kind: String, val note: Boolean)
+
+/** What he saved to read, asked from Atlas. */
+@Singleton
+class Atlas @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun tonight(visits: Flow<Long>): Flow<List<Reading>?> = door.live("tonight", visits) {
+        door.read("tonight")?.items("items")?.map { Reading(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("site").orEmpty(), it.getInt("minutes"), it.getFloat("progress"), it.getBoolean("today")) }
+    }
+
+    suspend fun find(query: String): List<Kept>? = door.read("find", query)?.items("items")
+        ?.map { Kept(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("detail").orEmpty(), it.getString("kind").orEmpty(), it.getBoolean("note")) }
+
+    fun intent(id: String, note: Boolean): Intent = Intent().setClassName(PKG, "$PKG.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(if (note) "noteId" else "sourceId", id)
+
+    companion object { const val PKG = "com.muthukumar.atlas" }
+}
+
+/**
+ * Seal is locked, so it is never asked: Augur only knows what kind of words belong there, and hands them over when he
+ * wants to look. His finger opens Seal, and what is found stays in Seal.
+ */
+object Seal {
+    const val PKG = "com.muthukumar.seal"
+    private val WORDS = setOf(
+        "pan", "aadhaar", "aadhar", "passport", "licence", "license", "driving", "voter", "epic", "visa", "account", "bank", "ifsc", "upi", "card", "debit", "credit", "cvv",
+        "address", "pincode", "insurance", "policy", "rc", "gst", "uan", "pf", "certificate", "id",
+    )
+
+    /** Whether [query] sounds like something he keeps there. */
+    fun likely(query: String): Boolean = query.lowercase().split(' ', '-', '.').any { it in WORDS }
+
+    fun intent(query: String): Intent = Intent("com.muthukumar.seal.action.FIND").setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("query", query)
+}

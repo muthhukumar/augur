@@ -71,6 +71,22 @@ message AugurSettings {
   map<string, int32> daily_limits = 37;
   // People chosen to appear on home: address-book lookup keys only, never a name or number.
   repeated string callers = 38;
+  // Tasks he wants back later ("give it back when..."), by their Northstar id. The task itself stays in Northstar.
+  map<string, Later> later = 39;
+  // Epoch day of the last morning he chose what matters most, or swiped the question away.
+  int64 day_opened = 40;
+  // The night's Do Not Disturb rule, and until when it lasts (0 = not on).
+  string night_rule = 41;
+  int64 night_until_ts = 42;
+  // Epoch day of the last evening he closed, or didn't want to: it isn't asked twice.
+  int64 day_closed = 43;
+}
+
+// When a task comes back: at a time, at a place, or on leaving one.
+message Later {
+  int64 until_ts = 1;
+  int64 place_id = 2;
+  bool leaving = 3;  // when he leaves place_id, not when he gets there
 }
 
 message RankerState {
