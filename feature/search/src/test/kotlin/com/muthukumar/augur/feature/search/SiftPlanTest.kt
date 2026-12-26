@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37])
 class SiftPlanTest {
-    private fun named(vararg names: String) = names.map { SearchResult.App(app(it), Match(MatchKind.PREFIX, listOf(0)), .1) }
+    private fun named(vararg names: String) = names.map { SearchResult.App(app(it), MatchKind.PREFIX, .1) }
     private val web = SearchResult.Web("ca")
 
     @Test fun `the best result is lowest, and nothing lies over anything else`() {

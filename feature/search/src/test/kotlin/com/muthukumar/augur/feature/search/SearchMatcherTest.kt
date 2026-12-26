@@ -11,15 +11,13 @@ class SearchMatcherTest {
         val ranked = SearchMatcher.rank(apps, "t", { it })
         // Prefix matches A–Z, then word-start ("Sleep Timer"), then fuzzy ("Settings", "Photos", "Podcasts", "Calculator").
         assertEquals(listOf("Tasks", "Team Chat", "Translate", "Sleep Timer"), ranked.take(4).map { it.first })
-        assertEquals(MatchKind.WORD_START, ranked[3].second.kind)
-        assertEquals(listOf(6), ranked[3].second.indices)
-        assertEquals(MatchKind.FUZZY, ranked.last().second.kind)
+        assertEquals(MatchKind.WORD_START, ranked[3].second)
+        assertEquals(MatchKind.FUZZY, ranked.last().second)
     }
 
     @Test fun fuzzyIsAnInOrderSubsequence() {
         val m = SearchMatcher.match("Podcasts", "pdcs")!!
-        assertEquals(MatchKind.FUZZY, m.kind)
-        assertEquals(listOf(0, 2, 3, 5), m.indices)
+        assertEquals(MatchKind.FUZZY, m)
         assertNull(SearchMatcher.match("Podcasts", "spd"))
     }
 
@@ -30,27 +28,25 @@ class SearchMatcherTest {
     }
 
     @Test fun caseAccentsAndCamelCase() {
-        assertEquals(MatchKind.PREFIX, SearchMatcher.match("Café", "cafe")!!.kind)
-        assertEquals(MatchKind.WORD_START, SearchMatcher.match("TeamChat", "chat")!!.kind)
+        assertEquals(MatchKind.PREFIX, SearchMatcher.match("Café", "cafe")!!)
+        assertEquals(MatchKind.WORD_START, SearchMatcher.match("TeamChat", "chat")!!)
         assertNull(SearchMatcher.match("Maps", ""))
     }
 
     @Test fun actionsMatchByNameOrKeywordButNotFuzzy() {
-        assertEquals(MatchKind.PREFIX, SearchMatcher.matchAction("Flashlight", "torch light lamp", "fla")!!.kind)
-        // A keyword finds it, with nothing in the name bold.
+        assertEquals(MatchKind.PREFIX, SearchMatcher.matchAction("Flashlight", "torch light lamp", "fla")!!)
+        // A keyword finds it.
         val torch = SearchMatcher.matchAction("Flashlight", "torch light lamp", "tor")!!
-        assertEquals(MatchKind.WORD_START, torch.kind)
-        assertEquals(emptyList<Int>(), torch.indices)
+        assertEquals(MatchKind.WORD_START, torch)
         // "fsh" would be a fuzzy match on the name: actions don't take fuzzy matches.
         assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "fsh"))
         // One letter matches the name only, never a keyword.
         assertNull(SearchMatcher.matchAction("Flashlight", "torch light lamp", "t"))
     }
 
-    @Test fun `an action matches its name without punctuation and bolds those letters`() {
+    @Test fun `an action matches its name without punctuation`() {
         val wifi = SearchMatcher.matchAction("Wi-Fi", "wireless network wlan", "wifi")!!
-        assertEquals(MatchKind.PREFIX, wifi.kind)
-        assertEquals(listOf(0, 1, 3, 4), wifi.indices)
+        assertEquals(MatchKind.PREFIX, wifi)
         // The name with punctuation isn't fuzzy-matched, even in its plain form.
         assertNull(SearchMatcher.matchAction("Wi-Fi", "wireless network wlan", "wf"))
     }

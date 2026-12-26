@@ -51,7 +51,7 @@ internal fun <T> rememberMatches(all: List<T>, filter: TextFieldState, name: (T)
     return remember(prepared, filter.text) {
         if (filter.text.isBlank()) return@remember all
         val typed = SearchMatcher.foldQuery(filter.text.toString())
-        prepared.mapNotNull { (item, label) -> SearchMatcher.matchPrepared(label, typed)?.let { item to it.kind } }.sortedBy { it.second.ordinal }.map { it.first }
+        prepared.mapNotNull { (item, label) -> SearchMatcher.matchPrepared(label, typed)?.let { item to it } }.sortedBy { it.second.ordinal }.map { it.first }
     }
 }
 

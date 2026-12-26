@@ -24,24 +24,6 @@ internal fun Ask.AlarmDraft.time(): String = "${hour.toString().padStart(2, '0')
 internal val Ask.AlarmDraft.missing: String
     get() = if (minute.isEmpty()) "Type the minutes (two digits)" else "One more digit for the minutes"
 
-/** The one-line name under a built-in action's icon in the Do row. */
-internal val Tile.shortName: String
-    get() = when (this) {
-        Tile.FLASHLIGHT -> "Torch"
-        Tile.LOCK -> "Lock"
-        Tile.DND -> "DND"
-        Tile.TIMER -> "Timer"
-        Tile.ALARM -> "Alarm"
-        Tile.NOW_PLAYING -> "Playing"
-        Tile.CALENDAR -> "Event"
-        Tile.WIFI -> "Wi-Fi"
-        Tile.BLUETOOTH -> "Bluetooth"
-        Tile.INTERNET -> "Internet"
-        Tile.ROTATION -> "Rotate"
-        Tile.BRIGHTNESS -> "Brightness"
-        Tile.CAPTURE -> "Capture"
-    }
-
 /** How a built-in action is right now, or what it does when it has no state of its own. */
 internal fun TileState.words(): String {
     need?.let { return it.title }
