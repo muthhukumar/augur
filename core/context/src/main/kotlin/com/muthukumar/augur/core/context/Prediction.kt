@@ -26,6 +26,8 @@ import com.muthukumar.augur.engine.Cand
 import com.muthukumar.augur.engine.ContextBucket
 import com.muthukumar.augur.engine.Ctx
 import com.muthukumar.augur.engine.Filters
+import com.muthukumar.augur.engine.Habit
+import com.muthukumar.augur.engine.Habits
 import com.muthukumar.augur.engine.Listen
 import com.muthukumar.augur.engine.Listening
 import com.muthukumar.augur.engine.Ranked
@@ -105,6 +107,9 @@ class Predictor @Inject constructor(
         val listens = db.logDao().musicSince(now - Listening.SPAN_MS).map { Listen(it.pkg, it.ts, it.untilTs, it.placeId) }
         return mutex.withLock { ranker?.log?.let { Listening.usual(listens, players, it, now, placeId, zone) } }
     }
+
+    /** The app you usually open about [now], or null. It reads the launches kept for the last ranking. */
+    suspend fun habit(now: Long): Habit? = mutex.withLock { ranker?.log?.let { Habits.now(it, now, zone) } }
 
     /** Reads the launches added since the last call. Call before [row] when there may be new ones. */
     suspend fun refresh() = mutex.withLock {

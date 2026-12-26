@@ -111,20 +111,6 @@ class MomentsTest {
         assertNull("before app left 31 minutes before start", backBefore(60 * min, listOf(stay(other, 0, 9 * min + 59_000), stay(app, 40 * min, 55 * min))))
     }
 
-    @Test fun `justLeft includes 4 minutes 59 seconds and not 5 minutes`() {
-        val now = 100 * min
-        val recent = now - 4 * min - 59_000
-        val old = now - 5 * min
-        assertEquals(mapOf("recent" to recent), justLeftOf(now, listOf(stay("recent", 0, recent), stay("old", 0, old))))
-    }
-
-    @Test fun `justLeft keeps the latest leave of an app`() {
-        val now = 100 * min
-        val earlier = now - 4 * min
-        val latest = now - min
-        assertEquals(mapOf(app to latest), justLeftOf(now, listOf(stay(app, 0, earlier), stay(app, 0, latest))))
-    }
-
     @Test fun `sleep is only late in the evening within 14 hours of the alarm`() {
         val nextMorning = at(6, 0, day = 27)
         assertEquals(Sleep(nextMorning), sleepAt(at(23, 0), nextMorning, zone))
@@ -152,13 +138,6 @@ class MomentsTest {
         assertNull(powerAt(now, 100, true, null, hour))
         assertNull(powerAt(now, 40, true, null, -1))
         assertNull(powerAt(now, 40, true, null, 0))
-    }
-
-    @Test fun `pay is only from 19_30 up to 20_30`() {
-        assertNull(payStart(at(19, 29), zone))
-        assertEquals(at(19, 30), payStart(at(19, 30), zone))
-        assertEquals(at(19, 30), payStart(at(20, 29), zone))
-        assertNull(payStart(at(20, 30), zone))
     }
 
     @Test fun `scan shortcut is one whose id or label says scan or qr`() {

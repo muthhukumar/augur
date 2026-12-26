@@ -175,13 +175,6 @@ interface LogDao {
     )
     suspend fun launchTimesOf(pkg: String, fromTs: Long, toTs: Long): List<Long>
 
-    /** True when [pkg] was opened at or after [fromTs]; non-launch packages left out. */
-    @Query(
-        "SELECT EXISTS(SELECT 1 FROM Launch WHERE pkg = :pkg AND ts >= :fromTs " +
-            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage))",
-    )
-    suspend fun launchedSince(pkg: String, fromTs: Long): Boolean
-
     /** Earliest launch in the log, minus non-launch packages; null on an empty log. */
     @Query("SELECT MIN(ts) FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage)")
     suspend fun firstLaunchTs(): Long?

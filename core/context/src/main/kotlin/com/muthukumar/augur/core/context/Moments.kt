@@ -13,10 +13,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,15 +30,15 @@ data class Sleep(val alarmTs: Long)
 /** When the battery runs out ([charging] false) or is full. Only what Android itself estimates. */
 data class Power(val percent: Int, val charging: Boolean, val untilTs: Long)
 
-/** The hour he usually pays: [scan] is the payment app's own way to its scanner, when it offers one. */
-data class Pay(val app: AppEntry, val scan: ShortcutEntry?)
+/** An app he usually opens about now: [scan] is the app's own way to its scanner, when it offers one. */
+data class UsualApp(val app: AppEntry, val scan: ShortcutEntry?, val days: Int, val of: Int)
 
 /** Someone whose message waits. [sinceTs] is their first one he hasn't seen. */
 data class Waiter(val key: String, val name: String, val sinceTs: Long, val note: Note)
 
 /**
- * The few true things home says that only Augur knows: what he left, the alarm, the battery, the payment
- * hour, the apps he just left, and whose messages wait. Reads only while collected; nothing is stored.
+ * The few true things home says that only Augur knows: what he left, the alarm, the battery, the app you
+ * usually open about now, and whose messages wait. Reads only while collected; nothing is stored.
  */
 @Singleton
 class Moments @Inject constructor(
@@ -47,6 +47,7 @@ class Moments @Inject constructor(
     private val log: dagger.Lazy<LogDao>,
     private val excluded: ExcludedPackages,
     private val store: NotificationStore,
+    private val predictor: Predictor,
     private val zone: ZoneId,
 ) {
     /** The app left for a long stay, if that stay ended less than 30 minutes ago and another app came before it. */
@@ -66,17 +67,19 @@ class Moments @Inject constructor(
     /** Android's own battery estimate: empty within 5 hours on battery, or while charging before full. */
     fun power(now: Flow<Long>): Flow<Power?> = now.map { t -> powerNow(t) }
 
-    /** From 19:30 to 20:30, PhonePe when installed and not opened since 19:30 today. */
-    fun pay(now: Flow<Long>): Flow<Pay?> =
-        now.combine(catalog.apps) { t, apps -> t to apps }.map { (t, apps) ->
-            val from = payStart(t, zone)
-            val app = apps.firstOrNull { it.pkg == PHONEPE }
-            if (from == null || app == null || log.get().launchedSince(PHONEPE, from)) null
-            else Pay(app, catalog.actionsOf(app).firstOrNull { looksLikeScan(it.id, it.label) })
-        }
-
-    /** The apps left less than five minutes ago, and when. */
-    fun justLeft(now: Flow<Long>): Flow<Map<String, Long>> = stays(now).map { justLeftOf(it.now, it.stays) }
+    /**
+     * The app he usually opens about now, with its own way to scan when it offers one. It reads the
+     * launches the ranker keeps and looks again when the log gets newer ones, so it goes once he opened it.
+     */
+    fun habit(now: Flow<Long>): Flow<UsualApp?> =
+        combine(now, catalog.apps, log.get().newestEvent()) { t, apps, _ -> t to apps }
+            .map { (t, apps) ->
+                predictor.refresh()
+                val habit = predictor.habit(t) ?: return@map null
+                val app = apps.firstOrNull { it.pkg == habit.pkg } ?: return@map null
+                UsualApp(app, catalog.actionsOf(app).firstOrNull { looksLikeScan(it.id, it.label) }, habit.days, habit.of)
+            }
+            .distinctUntilChanged()
 
     /** Who is waiting, longest first. */
     val waiters: Flow<List<Waiter>> = store.waiting.map { waitersOf(it.values.flatten()) }
@@ -103,10 +106,6 @@ class Moments @Inject constructor(
         val dischargeMs = if (charging) null else context.getSystemService(PowerManager::class.java).getBatteryDischargePrediction()?.toMillis()
         val chargeMs = if (charging) battery.computeChargeTimeRemaining() else null
         return powerAt(now, percent, charging, dischargeMs, chargeMs)
-    }
-
-    private companion object {
-        const val PHONEPE = "com.phonepe.app"
     }
 }
 
@@ -178,16 +177,6 @@ internal fun backBefore(now: Long, stays: List<Stay>): BackPair? {
     return BackPair(before, last)
 }
 
-/** Stays that ended less than [JUST_LEFT_MS] before [now], each package's latest leave. */
-internal fun justLeftOf(now: Long, stays: List<Stay>): Map<String, Long> {
-    val out = HashMap<String, Long>()
-    for (s in stays) {
-        val ago = now - s.to
-        if (ago >= 0 && ago < JUST_LEFT_MS && s.to > (out[s.pkg] ?: Long.MIN_VALUE)) out[s.pkg] = s.to
-    }
-    return out
-}
-
 /** From 22:00 to 04:00 local time, [alarmTs] when it rings within the next 14 hours. */
 internal fun sleepAt(now: Long, alarmTs: Long?, zone: ZoneId): Sleep? {
     val hour = Instant.ofEpochMilli(now).atZone(zone).toLocalTime().hour
@@ -207,14 +196,6 @@ internal fun powerAt(now: Long, percent: Int, charging: Boolean, dischargeMs: Lo
     }
     if (dischargeMs == null || dischargeMs <= 0 || dischargeMs > POWER_LEFT_MS) return null
     return Power(percent, false, now + dischargeMs)
-}
-
-/** Start of today's 19:30 when [now] is in the payment hour, else null. */
-internal fun payStart(now: Long, zone: ZoneId): Long? {
-    val at = Instant.ofEpochMilli(now).atZone(zone)
-    val time = at.toLocalTime()
-    if (time < PAY_FROM || time >= PAY_TO) return null
-    return at.toLocalDate().atTime(PAY_FROM).atZone(zone).toInstant().toEpochMilli()
 }
 
 internal fun looksLikeScan(id: String, label: String): Boolean =
@@ -248,8 +229,5 @@ private const val LONG_STAY_MS = 10 * MINUTE_MS
 private const val RECENT_LEAVE_MS = 30 * MINUTE_MS
 private const val LAST_OTHER_MS = 30 * MINUTE_MS
 private const val BEFORE_STAY_MS = MINUTE_MS
-private const val JUST_LEFT_MS = 5 * MINUTE_MS
 private const val POWER_LEFT_MS = 5 * HOUR_MS
 private const val SLEEP_RANGE_MS = 14 * HOUR_MS
-private val PAY_FROM = LocalTime.of(19, 30)
-private val PAY_TO = LocalTime.of(20, 30)

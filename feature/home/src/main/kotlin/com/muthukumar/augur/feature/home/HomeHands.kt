@@ -78,7 +78,7 @@ internal class HomeHands(
         is Now.Listen -> attempt { vm.openPlayer(now.app.pkg) }
         is Now.New -> attempt { vm.open(now.app, LaunchSource.ONGOING) }
         is Now.Before -> attempt { vm.open(now.back.app, LaunchSource.ONGOING) }
-        is Now.Paying -> attempt { now.scan?.let { vm.open(it, LaunchSource.ONGOING) } ?: vm.open(now.app, LaunchSource.ONGOING) }
+        is Now.Habit -> attempt { now.scan?.let { vm.open(it, LaunchSource.ONGOING) } ?: vm.open(now.app, LaunchSource.ONGOING) }
         is Now.Night -> use(Tile.ALARM, null)
         is Now.Battery -> attempt { actions.start(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
         is Now.Gap -> actions.open(Door.LOG)

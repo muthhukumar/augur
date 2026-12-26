@@ -188,7 +188,7 @@ private fun groundOf(now: Now, touch: NowTouch): Ground {
 
 private fun appOf(now: Now): AppEntry? = when (now) {
     is Now.Before -> now.back.app
-    is Now.Paying -> now.app
+    is Now.Habit -> now.app
     is Now.New -> now.app
     is Now.Ongoing -> now.app
     is Now.Playing -> now.app
@@ -233,7 +233,7 @@ private fun OpenThing(now: Now, shape: Shape, touch: NowTouch) {
 private fun RowScope.Actions(now: Now, ground: Ground, touch: NowTouch) {
     when (now) {
         is Now.Before -> Go("Back", ground) { touch.open(now) }
-        is Now.Paying -> Go(if (now.scan != null) "Scan" else "Open", ground) { touch.open(now) }
+        is Now.Habit -> Go(if (now.scan != null) "Scan" else "Open", ground) { touch.open(now) }
         is Now.New -> Go("Open", ground) { touch.open(now) }
         is Now.Needs -> Go("Fix", ground) { touch.open(now) }
         is Now.Night -> Go("Alarms", ground) { touch.open(now) }
@@ -386,8 +386,8 @@ internal fun words(now: Now): Pair<String, String?> = when (now) {
         (song.title ?: app ?: "Music") to (song.artist ?: app.takeIf { song.title != null })
     }
     is Now.Listen -> now.app.label to if (now.asked) "Starting the music" else habit(now.usual)
-    is Now.Before -> "Back to ${now.back.app.label}" to "You left it ${span(now.minutes)} ago, for ${now.back.after.label}"
-    is Now.Paying -> (if (now.scan != null) "Scan and pay" else "Pay with ${now.app.label}") to "You usually pay about now"
+    is Now.Before -> "Back to ${now.back.app.label}" to "You left it for ${now.back.after.label}"
+    is Now.Habit -> (if (now.scan != null) "Scan with ${now.app.label}" else "Open ${now.app.label}") to "You open it about now on most days"
     is Now.Night -> "${span(now.minutes)} until your alarm" to "If you sleep now"
     is Now.Battery -> (if (now.power.charging) "Full at about ${now.until}" else "Lasts until about ${now.until}") to "${now.power.percent}% now"
     is Now.New -> "${now.app.label} is new" to "You haven't opened it yet"

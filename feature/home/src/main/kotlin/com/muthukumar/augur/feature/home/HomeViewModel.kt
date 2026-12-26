@@ -133,8 +133,6 @@ class HomeViewModel @Inject constructor(
     val tileStates: StateFlow<Map<Tile, TileState>> = tiles.states
     /** The apps he set a daily limit for, with today's opens. */
     val limits: StateFlow<Map<String, Limit>> = limitsStore.today(_now).kept(emptyMap())
-    /** The apps he left in the last minutes, and when. */
-    val justLeft: StateFlow<Map<String, Long>> = moments.justLeft(_now).kept(emptyMap())
     /** Who is waiting for an answer. */
     val waiters: StateFlow<List<Waiter>> = moments.waiters.kept(emptyList())
     val things: StateFlow<List<Now>> = feed.things(_now, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
