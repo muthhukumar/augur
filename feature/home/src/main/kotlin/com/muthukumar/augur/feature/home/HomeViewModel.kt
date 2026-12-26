@@ -101,7 +101,7 @@ sealed interface HomeCard {
     /** ModeDetector found a routine: "Save this routine as a mode?" with its label ("Weekdays 09–11 · Office"). */
     data class ModeProposal(val modeId: Long, val label: String) : HomeCard
     /**
-     * Sunday evening: this week's top-4 hit rate as "N times in 10", the change from last week
+     * Sunday evening: how often your app was on the row, as "N times in 10", the change from last week
      * ([lastInTen] null when last week had too few launches) and this week's corrections.
      */
     data class Score(val weekStart: Long, val inTen: Int, val lastInTen: Int?, val corrections: Int) : HomeCard
@@ -148,7 +148,6 @@ data class EditState(
 
 private const val PEOPLE_LINE = 4
 private const val DOUBLE_LAUNCH_MS = 800L
-private val RowControllerVersion = com.muthukumar.augur.core.context.RowController.MODEL_VERSION
 
 data class ContextInfo(
     val readAt: String,
@@ -158,8 +157,9 @@ data class ContextInfo(
     val hourDetail: String,
     val motion: String,
     val motionDetail: String,
-    /** Rungs FlagController (or an override) has on; L0 until the first replay. */
-    val rungsOn: Set<String> = setOf("L0"),
+    /** What ranks the row now, and how the last weekly check went. */
+    val rankedBy: String,
+    val rankedDetail: String,
     val mode: String = "None",
     val modeDetail: String = "No routines detected yet",
 )
@@ -393,12 +393,12 @@ class HomeViewModel @Inject constructor(
         if (!scorecard.isSundayEvening(now + 60 * 60 * 1000L)) { score.value = null; return }
         viewModelScope.launch {
             val w = runCatching { scorecard.weeks(now) }.getOrNull() ?: return@launch
-            val rate = w.thisWeek.top4
-            score.value = if (rate == null || w.thisWeek.homeLaunches < com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES) null
+            val rate = w.thisWeek.onRow
+            score.value = if (rate == null || w.thisWeek.wanted < com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES) null
             else HomeCard.Score(
                 weekStart = w.thisWeekStart,
                 inTen = com.muthukumar.augur.core.context.Scorecard.inTen(rate),
-                lastInTen = w.lastWeek.top4?.takeIf { w.lastWeek.homeLaunches >= com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES }
+                lastInTen = w.lastWeek.onRow?.takeIf { w.lastWeek.wanted >= com.muthukumar.augur.core.context.Scorecard.MIN_LAUNCHES }
                     ?.let(com.muthukumar.augur.core.context.Scorecard::inTen),
                 corrections = w.thisWeek.corrections,
             )
@@ -476,7 +476,7 @@ class HomeViewModel @Inject constructor(
         return if (s != null) launch(s, bounds, opts, source, slot) else launch(e.app, source, slot, bounds, opts)
     }
 
-    /** Typed-search ties break by blended p (spec). */
+    /** Typed-search ties break by the row's ranking. */
     fun p(key: String): Double = rows.latest()?.p?.get(key) ?: 0.0
 
     /** Ranks 1–8 for this moment, for the zero-query grid (read when search opens). */
@@ -503,8 +503,6 @@ class HomeViewModel @Inject constructor(
 
     /** Place of the latest ranking, for "Never here". */
     fun placeNow(): Pair<Boolean, String?> = rows.latest().let { (it?.ctx?.placeId != null) to it?.placeName }
-
-    fun zeroQueryShown() = rows.zeroQueryShown()
 
     // ---------------------------------------------------------------- corrections (action sheet)
 
@@ -597,19 +595,6 @@ class HomeViewModel @Inject constructor(
                 .thenByDescending { heard[it.sender] ?: 0L }
                 .thenByDescending { it.shortcut.changedTs },
         ).take(PEOPLE_LINE).map { it.shortcut }
-    }
-
-    /** The People line was shown: logged like the zero-query grid (surface PEOPLE). */
-    fun peopleShown(list: List<ShortcutEntry>) {
-        if (list.isEmpty()) return
-        val p = rows.latest()?.p.orEmpty()
-        val mask = rows.latest()?.rungMask ?: 0
-        viewModelScope.launch {
-            val id = session.screenOnId()
-            log.insertShown(list.mapIndexed { i, s ->
-                com.muthukumar.augur.core.data.Shown(0, id, com.muthukumar.augur.core.data.ShownSurface.PEOPLE, i + 1, s.pkg, s.id, null, (p[s.candKey] ?: 0.0).toFloat(), mask, RowControllerVersion)
-            })
-        }
     }
 
     /** A peek (idea 6): the app held, from the row ([entry]) or the dock ([dockSlot]) or search, and where its icon is (window px). */
@@ -1095,7 +1080,8 @@ class HomeViewModel @Inject constructor(
             hourDetail = "Hour ${how + 1} of 168",
             motion = (ctx?.motion?.name ?: "UNKNOWN").lowercase().replaceFirstChar { it.uppercase() },
             motionDetail = motionSince,
-            rungsOn = com.muthukumar.augur.core.context.EngineFlags.live(s, clock.millis()).enabled.map { it.name }.toSet(),
+            rankedBy = if (rows.latest()?.rankedBy == com.muthukumar.augur.engine.RankedBy.HABIT) "Habit alone" else "What Augur learned",
+            rankedDetail = s.ranker.reason.ifEmpty { "Checked against habit every week" },
         )
     }
 

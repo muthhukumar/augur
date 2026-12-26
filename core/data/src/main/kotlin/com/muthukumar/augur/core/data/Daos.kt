@@ -15,7 +15,11 @@ interface LogDao {
     @Insert suspend fun insertLaunch(launch: Launch): Long
     @Insert suspend fun insertScreenOn(screenOn: ScreenOn): Long
     @Insert suspend fun insertContext(snapshot: ContextSnapshot): Long
-    @Insert suspend fun insertShown(rows: List<Shown>)
+    @Insert suspend fun insertPackageEvent(event: PackageEvent)
+
+    /** Gives the place to the context samples since [fromTs] that were taken before it was known. */
+    @Query("UPDATE ContextSnapshot SET placeId = :placeId WHERE placeId IS NULL AND ts >= :fromTs")
+    suspend fun fillPlace(placeId: Long, fromTs: Long): Int
     @Insert suspend fun insertFeedback(feedback: Feedback): Long
     @Insert suspend fun insertTileUse(use: TileUse): Long
 
@@ -60,17 +64,6 @@ interface LogDao {
     /** Fills `homeShownTs` once, the first time home is shown in a screen session. */
     @Query("UPDATE ScreenOn SET homeShownTs = :ts WHERE id = :id AND homeShownTs IS NULL")
     suspend fun setHomeShownTs(id: Long, ts: Long)
-
-    /**
-     * The launch before `(ts, id)` in the same screen session: L1's `prev`. The same ordering as
-     * `RebuildCountsUseCase`, so live and rebuilt counts agree.
-     */
-    @Query(
-        "SELECT pkg FROM Launch WHERE screenOnId = :screenOnId AND (ts < :ts OR (ts = :ts AND id < :id)) " +
-            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) " +
-            "ORDER BY ts DESC, id DESC LIMIT 1",
-    )
-    suspend fun prevLaunchPkg(screenOnId: Long, ts: Long, id: Long): String?
 
     /** Launches Augur performed that ingestion hasn't counted yet. */
     @Query("SELECT * FROM Launch WHERE homeOriginated = 1 AND id > :afterId ORDER BY ts, id")
@@ -143,6 +136,13 @@ interface LogDao {
     )
     suspend fun frequentShortcuts(min: Int): List<ShortcutKey>
 
+    /** How often each key was opened from each row slot since [fromTs] (slots that keep their place). */
+    @Query(
+        "SELECT pkg, shortcutId, slot, COUNT(*) AS n FROM Launch WHERE source = 'PREDICTION_ROW' AND slot BETWEEN 1 AND :maxSlot " +
+            "AND ts >= :fromTs GROUP BY pkg, shortcutId, slot",
+    )
+    suspend fun slotCounts(fromTs: Long, maxSlot: Int): List<SlotCount>
+
     /** Widget feedback in time order, with the context of the screen session it happened in. */
     @Query(
         "SELECT f.ts AS ts, f.kind AS kind, f.widgetId AS widgetId, c.placeId AS placeId, c.motion AS motion, " +
@@ -153,36 +153,19 @@ interface LogDao {
 
     @Query("SELECT COUNT(*) FROM Feedback") suspend fun feedbackCount(): Int
 
-    // ---- M5
-
-    /** The newest launch Augur performed (L3's reward: was it slot 4's pick, within 30 s?). */
-    @Query("SELECT * FROM Launch WHERE homeOriginated = 1 ORDER BY ts DESC, id DESC LIMIT 1")
-    suspend fun latestHomeLaunch(): Launch?
-
-    @Query("SELECT * FROM NotificationEvent WHERE ts >= :fromTs ORDER BY ts, id")
-    suspend fun notificationsSince(fromTs: Long): List<NotificationEvent>
-
-    @Query("SELECT * FROM NotificationEvent ORDER BY ts, id")
-    suspend fun allNotifications(): List<NotificationEvent>
+    /** When every app was launched since [fromTs], for the rhythm wallpaper. */
+    @Query("SELECT ts FROM Launch WHERE ts >= :fromTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
+    suspend fun launchTimesSince(fromTs: Long): List<Long>
 
     @Query("SELECT COUNT(*) FROM NotificationEvent") suspend fun notificationCount(): Int
-
-    /** Launches since [fromTs] (any source): the boost learns which senders' messages lead to opens. */
-    @Query("SELECT pkg, ts FROM Launch WHERE ts >= :fromTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
-    suspend fun launchTimesSince(fromTs: Long): List<PkgTs>
-
-    /** `Shown` ROW keys per screen session, for L4's shown-but-not-launched negatives. */
-    @Query("SELECT screenOnId, pkg, shortcutId FROM Shown WHERE surface = 'ROW' ORDER BY id")
-    suspend fun shownRowKeys(): List<ShownKey>
+    @Query("SELECT COUNT(*) FROM NotificationEvent WHERE isConversation = 1 AND senderKey IS NOT NULL") suspend fun messageCount(): Int
 
     // ---- launcher step 5
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertClip(c: ClipSeen): Long
 
-    @Query("SELECT * FROM ClipSeen ORDER BY ts, id") suspend fun allClips(): List<ClipSeen>
-
-    /** The newest clip seen at or before [ts]: the clip feature of a launch at [ts] (`engine.ClipFeature`). */
-    @Query("SELECT * FROM ClipSeen WHERE ts <= :ts ORDER BY ts DESC, id DESC LIMIT 1") suspend fun clipAt(ts: Long): ClipSeen?
+    /** The app of every launch from the clipboard chip. */
+    @Query("SELECT pkg FROM Launch WHERE source = 'CLIP'") suspend fun clipLaunches(): List<String>
 
     /** Row slots of home launches from the row since [fromTs], for the bounce rate per slot. */
     @Query("SELECT slot FROM Launch WHERE homeOriginated = 1 AND source = 'PREDICTION_ROW' AND slot IS NOT NULL AND ts >= :fromTs AND ts < :toTs")
@@ -192,14 +175,6 @@ interface LogDao {
     suspend fun bounceSlots(fromTs: Long, toTs: Long): List<Int>
 
     @Query("SELECT COUNT(*) FROM Feedback WHERE kind = :kind AND ts >= :fromTs AND ts < :toTs") suspend fun feedbackCount(kind: FeedbackKind, fromTs: Long, toTs: Long): Int
-
-    /** How often each key sat in each visible row slot, for sessions since [fromTs] (slots that keep their place). */
-    @Query(
-        "SELECT sh.pkg AS pkg, sh.shortcutId AS shortcutId, sh.slot AS slot, COUNT(*) AS n FROM Shown sh " +
-            "JOIN ScreenOn s ON s.id = sh.screenOnId WHERE sh.surface = 'ROW' AND sh.slot BETWEEN 1 AND :maxSlot " +
-            "AND s.ts >= :fromTs GROUP BY sh.pkg, sh.shortcutId, sh.slot",
-    )
-    suspend fun slotCounts(fromTs: Long, maxSlot: Int): List<SlotCount>
 
     /** Launch counts per shortcut key launched through Augur at least [min] times (people candidates). */
     @Query("SELECT pkg, shortcutId FROM Launch WHERE homeOriginated = 1 AND shortcutId IS NOT NULL AND pkg = :pkg GROUP BY shortcutId HAVING COUNT(*) >= :min")
@@ -272,35 +247,23 @@ interface LogDao {
     @Query("SELECT sessionId, ts, pkg FROM UsageEvent WHERE type = ${UsageEventType.ACTIVITY_RESUMED} AND ts >= :fromTs AND ts < :toTs ORDER BY ts, id")
     suspend fun resumesBetween(fromTs: Long, toTs: Long): List<ResumeRow>
 
-    /** Visible-slot `Shown` ROW entries from screen session [fromScreenOnId] on, in insertion order. */
-    @Query("SELECT id, screenOnId, slot, pkg, shortcutId FROM Shown WHERE surface = 'ROW' AND slot IS NOT NULL AND screenOnId >= :fromScreenOnId ORDER BY id")
-    suspend fun shownSlotsFrom(fromScreenOnId: Long): List<ShownSlot>
-
     @Query("SELECT * FROM Feedback WHERE kind IN ('NOT_NOW', 'NEVER_HERE') AND ts >= :fromTs AND ts < :toTs ORDER BY ts")
     suspend fun correctionsBetween(fromTs: Long, toTs: Long): List<Feedback>
-
-    @Query("SELECT MIN(id) FROM ScreenOn WHERE ts >= :fromTs")
-    suspend fun firstScreenOnFrom(fromTs: Long): Long?
 }
 
 data class ShortcutKey(val pkg: String, val shortcutId: String)
 data class SlotCount(val pkg: String, val shortcutId: String?, val slot: Int, val n: Int) {
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }
+
 data class SenderTs(val sender: String, val ts: Long)
 data class ShortcutTs(val pkg: String, val shortcutId: String, val ts: Long) {
     val key: String get() = "$pkg/$shortcutId"
 }
 
-data class PkgTs(val pkg: String, val ts: Long)
-
-/** A candidate key in a screen session (`Shown` or `Launch`). */
 data class ResumeRow(val sessionId: Long, val ts: Long, val pkg: String)
 
-data class ShownSlot(val id: Long, val screenOnId: Long, val slot: Int, val pkg: String, val shortcutId: String?) {
-    val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
-}
-
+/** A launched key in a screen session. */
 data class ShownKey(val screenOnId: Long, val pkg: String, val shortcutId: String?) {
     val key: String get() = if (shortcutId == null) pkg else "$pkg/$shortcutId"
 }
@@ -341,35 +304,10 @@ data class LaunchWithContext(
 )
 
 @Dao
-interface CountDao {
-    @Query("SELECT * FROM AppCount WHERE pkg = :pkg AND seeded = 0")
-    suspend fun appCount(pkg: String): AppCount?
-
-    @Upsert suspend fun upsertAppCount(count: AppCount)
-
-    @Query(
-        "INSERT INTO TransitionCount (prevPkg, nextPkg, count) VALUES (:prev, :next, :delta) " +
-            "ON CONFLICT(prevPkg, nextPkg) DO UPDATE SET count = count + :delta",
-    )
-    suspend fun addTransition(prev: String, next: String, delta: Double)
-
-    @Query(
-        "INSERT INTO FeatureCount (featureKey, pkg, count) VALUES (:key, :pkg, :delta) " +
-            "ON CONFLICT(featureKey, pkg) DO UPDATE SET count = count + :delta",
-    )
-    suspend fun addFeature(key: String, pkg: String, delta: Double)
-
-    /** Real counts only; seeds survive a rebuild. */
-    @Query("DELETE FROM AppCount WHERE seeded = 0") suspend fun clearAppCounts()
-    @Query("DELETE FROM AppCount WHERE seeded = 1") suspend fun clearSeeds()
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAppCounts(rows: List<AppCount>)
-    @Query("SELECT COUNT(*) FROM AppCount WHERE seeded = 1") suspend fun seedCount(): Int
-    @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()
-    @Query("DELETE FROM FeatureCount") suspend fun clearFeatures()
-
-    @Query("SELECT * FROM AppCount ORDER BY pkg, seeded") suspend fun allAppCounts(): List<AppCount>
-    @Query("SELECT * FROM TransitionCount ORDER BY prevPkg, nextPkg") suspend fun allTransitions(): List<TransitionCount>
-    @Query("SELECT * FROM FeatureCount ORDER BY featureKey, pkg") suspend fun allFeatures(): List<FeatureCount>
+interface SeedDao {
+    @Query("SELECT * FROM UsageSeed ORDER BY pkg") suspend fun all(): List<UsageSeed>
+    @Query("DELETE FROM UsageSeed") suspend fun clear()
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(rows: List<UsageSeed>)
 }
 
 @Dao
@@ -411,18 +349,9 @@ interface EvalDao {
     fun latestRun(): Flow<List<ReplayResult>>
 }
 
-/** M5: L3's trials and arms, L4's models, and modes. */
+/** The trained rankers, and modes. */
 @Dao
 interface LearnDao {
-    @Insert suspend fun insertTrial(t: BanditTrial)
-    @Query("SELECT * FROM BanditTrial ORDER BY ts, id") suspend fun allTrials(): List<BanditTrial>
-    @Query("SELECT COUNT(*) FROM BanditTrial") suspend fun trialCount(): Int
-
-    @Query("SELECT * FROM BanditArm") suspend fun arms(): List<BanditArm>
-    @Query("SELECT * FROM BanditArm WHERE pkg = :pkg AND contextBucket = :bucket") suspend fun arm(pkg: String, bucket: String): BanditArm?
-    @Upsert suspend fun upsertArm(a: BanditArm)
-    @Query("DELETE FROM BanditArm") suspend fun clearArms()
-
     @Insert suspend fun insertModel(m: LinearModelRow): Long
     @Query("SELECT * FROM LinearModel ORDER BY version DESC LIMIT 1") suspend fun latestModel(): LinearModelRow?
     @Query("SELECT version, trainedTs, replayTop4, examples FROM LinearModel ORDER BY version DESC LIMIT 1") fun latestModelInfo(): Flow<ModelInfo?>
@@ -442,13 +371,14 @@ interface LearnDao {
 
 /**
  * Settings → Data: event-log retention and "Erase all learning". Retention prunes the raw log by
- * time (the derived counts keep what they learned); erase empties everything learned from it.
+ * time; erase empties everything learned from it.
  */
 @Dao
 interface MaintenanceDao {
     @Query("DELETE FROM UsageEvent WHERE ts < :before") suspend fun pruneEvents(before: Long): Int
     @Query("DELETE FROM Launch WHERE ts < :before") suspend fun pruneLaunches(before: Long): Int
     @Query("DELETE FROM Shown WHERE screenOnId IN (SELECT id FROM ScreenOn WHERE ts < :before)") suspend fun pruneShown(before: Long): Int
+    @Query("DELETE FROM PackageEvent WHERE ts < :before") suspend fun prunePackageEvents(before: Long): Int
     @Query("DELETE FROM ScreenOn WHERE ts < :before") suspend fun pruneScreenOns(before: Long): Int
     @Query("DELETE FROM Feedback WHERE ts < :before") suspend fun pruneFeedback(before: Long): Int
     @Query("DELETE FROM ContextSnapshot WHERE ts < :before") suspend fun pruneContexts(before: Long): Int
@@ -464,18 +394,15 @@ interface MaintenanceDao {
     @Query("DELETE FROM ScreenOn") suspend fun clearScreenOns()
     @Query("DELETE FROM ContextSnapshot") suspend fun clearContexts()
     @Query("DELETE FROM Shown") suspend fun clearShown()
+    @Query("DELETE FROM PackageEvent") suspend fun clearPackageEvents()
     @Query("DELETE FROM Feedback") suspend fun clearFeedback()
     @Query("DELETE FROM NotificationEvent") suspend fun clearNotifications()
     @Query("DELETE FROM PlaceObservation") suspend fun clearObservations()
     @Query("DELETE FROM TileUse") suspend fun clearTileUses()
     @Query("DELETE FROM ClipSeen") suspend fun clearClips()
     @Query("DELETE FROM Place") suspend fun clearPlaces()
-    @Query("DELETE FROM AppCount") suspend fun clearAppCounts()
-    @Query("DELETE FROM TransitionCount") suspend fun clearTransitions()
-    @Query("DELETE FROM FeatureCount") suspend fun clearFeatures()
+    @Query("DELETE FROM UsageSeed") suspend fun clearSeeds()
     @Query("DELETE FROM ReplayResult") suspend fun clearReplays()
-    @Query("DELETE FROM BanditTrial") suspend fun clearTrials()
-    @Query("DELETE FROM BanditArm") suspend fun clearArms()
     @Query("DELETE FROM LinearModel") suspend fun clearModels()
     @Query("DELETE FROM Mode") suspend fun clearModes()
     /** "Never here" points at places, which are erased with everything else. */

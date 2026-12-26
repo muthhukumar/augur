@@ -108,19 +108,18 @@ sealed interface SearchResult {
 /**
  * Search: empty query shows ranks 1–8 for this moment as a grid ("Suggested"; focus-tagged apps
  * are left out during focus hours), then the A–Z list (the only app list). Typed query ranks
- * prefix > word-start > fuzzy over apps and shortcuts, ties broken by blended p; Enter launches
+ * prefix > word-start > fuzzy over apps and shortcuts, ties broken by the row's ranking; Enter launches
  * the top result. Back, Home, or a pull down at the list top closes it.
  */
 @Composable
 fun SearchScreen(vm: HomeViewModel, apps: List<AppEntry>, launchOptions: LaunchOptions, onTile: (com.muthukumar.augur.core.context.Tile) -> Unit, onClose: () -> Unit) {
     val shortcuts by produceState(emptyList<ShortcutEntry>()) { value = vm.shortcuts() }
     val suggested = remember { vm.suggested() } // read once: the grid doesn't change while search is open
-    val people by produceState(emptyList<ShortcutEntry>()) { value = vm.people().also(vm::peopleShown) }
+    val people by produceState(emptyList<ShortcutEntry>()) { value = vm.people() }
     val hiddenList = vm.tileSettings.collectAsState().value.hiddenList
     // Stable lists: a new instance would make SearchContent rebuild its folded search index.
     val hidden = remember(hiddenList) { hiddenList.toSet() }
     val tiles = remember(hidden) { com.muthukumar.augur.core.context.Tile.entries.filter { it.id !in hidden } }
-    LaunchedEffect(Unit) { vm.zeroQueryShown() }
     SearchContent(
         apps = apps,
         shortcuts = shortcuts,

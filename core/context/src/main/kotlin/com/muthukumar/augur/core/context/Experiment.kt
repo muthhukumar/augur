@@ -12,7 +12,6 @@ import com.muthukumar.augur.eval.MCorrection
 import com.muthukumar.augur.eval.MLaunch
 import com.muthukumar.augur.eval.MResume
 import com.muthukumar.augur.eval.MSession
-import com.muthukumar.augur.eval.MShown
 import com.muthukumar.augur.eval.MetricsData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -71,15 +70,11 @@ class MetricsSource @Inject constructor(private val db: AugurDatabase) {
         val until = toTs + SESSION_SLACK_MS
         val launches = log.launchesBetween(fromTs, until)
         val resumes = log.resumesBetween(fromTs, until)
-        // Churn compares the first row with the one shown before the window: start a day earlier.
-        val shownFrom = log.firstScreenOnFrom(fromTs - DAY_MS) ?: Long.MAX_VALUE
-        val shown = log.shownSlotsFrom(shownFrom)
         val corrections = log.correctionsBetween(fromTs, toTs)
         MetricsData(
             launches = launches.map { MLaunch(it.id, it.ts, it.pkg, it.source.name, it.slot, it.screenOnId, it.homeOriginated) },
-            sessions = sessions.map { MSession(it.id, it.ts, it.unlockTs, it.homeShownTs, it.experimentArm?.name) },
+            sessions = sessions.map { MSession(it.id, it.ts, it.unlockTs, it.homeShownTs, it.experimentArm?.name, it.rowSize ?: MSession.ROW_SIZE) },
             resumes = resumes.map { MResume(it.sessionId, it.ts, it.pkg) },
-            shown = shown.map { MShown(it.id, it.screenOnId, it.slot, it.key) },
             corrections = corrections.filter { it.kind == FeedbackKind.NOT_NOW || it.kind == FeedbackKind.NEVER_HERE }.map { MCorrection(it.ts) },
         )
     }

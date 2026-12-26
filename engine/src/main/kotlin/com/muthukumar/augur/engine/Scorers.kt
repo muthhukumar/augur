@@ -24,8 +24,6 @@ class L0Scorer(
         return beta * exp(-(now - last).coerceAtLeast(0).toDouble() / tauMs)
     }
 
-    override fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>) = Unit // shared Counts, updated by Engine
-
     override fun explain(ctx: Ctx, cand: Cand): Reason? {
         val last = counts.lastTs(cand.key) ?: return null
         if (recency(ctx.ts, cand.key) >= RECENT_TERM) return Reason.Recent((ctx.ts - last).coerceAtLeast(0))
@@ -54,8 +52,6 @@ class L1Scorer(private val counts: Counts, private val alpha: Double = 1.0) : Sc
         return DoubleArray(cands.size) { ln((n[it] + alpha) / denom) }
     }
 
-    override fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>) = Unit
-
     override fun explain(ctx: Ctx, cand: Cand): Reason? {
         val prev = ctx.prevPkg ?: Features.UNLOCK
         val times = counts.transition(prev, cand.key)
@@ -69,11 +65,11 @@ class L1Scorer(private val counts: Counts, private val alpha: Double = 1.0) : Sc
  * L2, naive Bayes over context features: `ln p(a) + Σ_f ln p(f | a)`, with
  * `p(f | a) = (n(f,a) + 1) / (n(a) + |V_f|)`. Normalised over the candidates.
  */
-class L2Scorer(private val counts: Counts, private val useClip: Boolean = true) : Scorer {
+class L2Scorer(private val counts: Counts) : Scorer {
     override val rung = Rung.L2
 
     override fun logProbs(ctx: Ctx, cands: List<Cand>): DoubleArray {
-        val keys = Features.forQuery(ctx, useClip)
+        val keys = Features.forQuery(ctx)
         val vocab = keys.map { vocab(Family.of(it)!!, ctx, cands.size) }
         val out = DoubleArray(cands.size)
         for (i in cands.indices) {
@@ -93,10 +89,7 @@ class L2Scorer(private val counts: Counts, private val useClip: Boolean = true) 
         Family.MOTION -> 6.0
         Family.PLACE -> (counts.placeKeys + Features.place(ctx.placeId)).size.toDouble()
         Family.PREV -> nCands + 1.0
-        Family.CLIP -> ClipKind.entries.size.toDouble()
     }
-
-    override fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>) = Unit
 
     /** The context feature with the largest log-likelihood ratio `ln p(f|a) − ln p(f)`. */
     override fun explain(ctx: Ctx, cand: Cand): Reason? {
@@ -107,7 +100,7 @@ class L2Scorer(private val counts: Counts, private val useClip: Boolean = true) 
         val nApps = counts.apps.size
         var best: Reason.Feature? = null
         var bestLlr = 0.0
-        for (key in Features.forQuery(ctx, useClip)) {
+        for (key in Features.forQuery(ctx)) {
             val family = Family.of(key)!!
             if (key in UNINFORMATIVE) continue
             val hits = counts.feature(key, a)

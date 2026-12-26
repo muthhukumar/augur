@@ -38,7 +38,8 @@ class AndroidUsageEventSource @Inject constructor(@ApplicationContext private va
         val out = ArrayList<RawUsageEvent>()
         val e = UsageEvents.Event()
         while (events.getNextEvent(e)) {
-            out += RawUsageEvent(e.timeStamp, e.packageName, e.className, e.eventType)
+            val detail = if (e.eventType == com.muthukumar.augur.core.data.UsageEventType.SHORTCUT_INVOCATION) e.shortcutId else e.className
+            out += RawUsageEvent(e.timeStamp, e.packageName, detail, e.eventType)
         }
         return out
     }

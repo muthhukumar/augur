@@ -1,7 +1,8 @@
 package com.muthukumar.augur.eval
 
-import com.muthukumar.augur.engine.Note
-import com.muthukumar.augur.engine.Rung
+import com.muthukumar.augur.engine.RankerModel
+import com.muthukumar.augur.engine.RankerTrainer
+import com.muthukumar.augur.engine.Signal
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
@@ -11,12 +12,13 @@ import kotlin.math.abs
 import kotlin.system.exitProcess
 
 /**
- * The replay CLI, on a database exported from the phone (Debug → Export database):
+ * The replay CLI, on a database exported from the phone (Settings → Data → Export):
  *
- *     ./gradlew :eval:run --args="--db augur.db --holdout 7d [--zone Asia/Kolkata]"
+ *     ./gradlew :eval:run --args="--db augur.db [--holdout 7d] [--slots 5] [--zone Asia/Kolkata]"
  *
- * Prints every configuration's results and the flag decision. If the database holds replay
- * results from the phone, it also re-runs the phone's latest window and checks the numbers match.
+ * Replays the weeks at the end of the log one by one, each with a ranker trained only on what came
+ * before it, then prints the weights fitted to everything (what `Signal.weight` ships). If the
+ * database holds the phone's own replay, it re-runs that window and checks the numbers match.
  */
 fun main(args: Array<String>) {
     val opts = args.toList().chunked(2).associate { it[0].removePrefix("--") to it.getOrElse(1) { "" } }
@@ -24,61 +26,48 @@ fun main(args: Array<String>) {
     if (!File(db).isFile) usage("no such file: $db")
     val holdoutMs = parseDuration(opts["holdout"] ?: "7d")
     val zone = opts["zone"]?.let(ZoneId::of) ?: ZoneId.systemDefault()
-    // Must match Settings → Intelligence → Advanced on the phone (default 7 days).
-    val halfLifeMs = parseDuration(opts["half-life"] ?: "7d")
 
     DriverManager.getConnection("jdbc:sqlite:$db").use { conn ->
         val data = SqliteSource.read(conn)
-        val run = ReplayRun(ReplayHarness(zone, halfLifeMs))
+        val slots = opts["slots"]?.toInt() ?: SqliteSource.rowSize(conn) ?: 4
         val end = data.launches.lastOrNull()?.ts ?: usage("no launches in $db")
-        println("Augur replay · ${data.launches.size} launches · ${data.notes.size} notifications · zone $zone · half-life ${halfLifeMs / 3_600_000} h")
-        val report = run.run(data, Window.endingAt(end, holdoutMs))
-        print(format(report, zone))
+        val firstWanted = data.launches.firstOrNull { it.wanted }?.ts ?: usage("no launches from home in $db")
+        val harness = ReplayHarness(zone)
+        val run = ReplayRun(harness)
+        println("Augur replay · ${data.launches.size} launches · row of $slots · zone $zone")
+        println("\n  %-13s %5s   %-21s %-21s %-21s".format("window from", "n", "on the row", "…without the favourite", "first in the row"))
+        println("  %-13s %5s   %-21s %-21s %-21s".format("", "", "learned habit  gain", "learned habit  gain", "learned habit  gain"))
+        val windows = generateSequence(Window.endingAt(end, holdoutMs)) { Window(it.start - holdoutMs, it.start - 1) }
+            .takeWhile { it.start - firstWanted >= holdoutMs }.toList().reversed()
+        val blank = RankerModel(DoubleArray(Signal.entries.size))
+        for (w in windows) {
+            val r = run.run(data, w, slots, prior = blank)
+            val a = r.metrics(ReplayRun.LEARNED)
+            val b = r.metrics(ReplayRun.HABIT)
+            fun cell(x: Double?, y: Double?) = if (x == null || y == null) "–" else "%5.1f%% %5.1f%% %+5.1f".format(x, y, x - y)
+            println("  %-13s %5d   %-21s %-21s %-21s".format(fmt(w.start, zone).take(10), a.n, cell(a.onRow, b.onRow), cell(a.rest, b.rest), cell(a.top1, b.top1)) + if (r.habitOnly) "  habit ranks" else "")
+        }
+
+        val all = harness.points(data, end - ReplayRun.TRAIN_WINDOW_MS, end)
+        val fitted = RankerTrainer.train(all.map { it.toChoice() }, prior = blank)
+        println("\nWeights fitted to all ${all.size} launches (shipped in brackets)")
+        for (s in Signal.entries) println("  %-16s %7.4f  (%.4f)".format(s.name, fitted.weights[s.ordinal], s.weight))
 
         val phone = SqliteSource.latestPhoneRun(conn)
-        if (phone.isEmpty()) {
-            println("\nNo replay results from the phone in this database; nothing to compare.")
-            return
-        }
+        if (phone.isEmpty()) return println("\nNo replay by this version of the phone app in the database; nothing to compare.")
         val w = phone.first().window
-        println("\nPhone run ${fmt(phone.first().runTs, zone)}, window ${fmt(w.start, zone)} → ${fmt(w.end, zone)}: re-running on this machine")
-        val again = run.run(data, w).rows.associateBy { it.scope to it.label }
-        var mismatches = 0
+        val again = run.run(data, w, slots)
+        println("\nPhone run ${fmt(phone.first().runTs, zone)}, window ${fmt(w.start, zone)} → ${fmt(w.end, zone)}")
+        var differ = 0
         for (p in phone) {
-            val mine = again[p.scope to p.label]
-            val same = mine != null && mine.metrics.n == p.metrics.n &&
-                close(mine.metrics.top1, p.metrics.top1) && close(mine.metrics.top4, p.metrics.top4) && close(mine.metrics.mrr, p.metrics.mrr)
-            if (!same) mismatches++
-            println("  %-5s %-34s phone %s | cli %s  %s".format(
-                p.scope, p.label, cells(p.metrics), mine?.let { cells(it.metrics) } ?: "missing", if (same) "match" else "DIFF",
-            ))
+            val m = again.rows.firstOrNull { it.label == p.label }?.metrics
+            val same = m != null && m.n == p.metrics.n && abs(m.onRow - p.metrics.onRow) < 1e-9 && abs(m.mrr - p.metrics.mrr) < 1e-9
+            if (!same) differ++
+            println("  %-8s phone %.1f%% n=%d | here %s  %s".format(p.label, p.metrics.onRow, p.metrics.n, m?.let { "%.1f%% n=%d".format(it.onRow, it.n) } ?: "missing", if (same) "match" else "DIFF"))
         }
-        println(if (mismatches == 0) "All ${phone.size} rows match." else "$mismatches of ${phone.size} rows differ.")
-        if (mismatches > 0) exitProcess(1)
+        if (differ > 0) exitProcess(1)
     }
 }
-
-private fun close(a: Double, b: Double) = abs(a - b) < 1e-9
-
-fun format(report: ReplayReport, zone: ZoneId): String = buildString {
-    val w = report.window
-    appendLine("Held-out window ${fmt(w.start, zone)} → ${fmt(w.end, zone)}")
-    for (scope in Scope.entries) {
-        val rows = report.rows.filter { it.scope == scope }
-        appendLine()
-        appendLine(if (scope == Scope.HOME) "Home-originated launches (spec; decides the flags)" else "All launches (home-originated or not; informational)")
-        appendLine("  %-34s %7s %7s %6s %6s".format("configuration", "top-1", "top-4", "MRR", "n"))
-        rows.forEach { appendLine("  %-34s %s".format(it.label, cells(it.metrics))) }
-    }
-    appendLine()
-    appendLine("Flags")
-    report.decision.rungs.forEach { appendLine("  ${it.rung} ${if (it.on) "on " else "off"}  ${it.reason}") }
-    val on = report.decision.enabled.sorted()
-    appendLine("  Live blend weights: " + on.filter { it != Rung.L3 }.joinToString("  ") { "%s %.2f".format(it, report.decision.weights[it]) })
-    appendLine("  L4 trained on ${report.l4Examples} examples (the 8 weeks before the window)")
-}
-
-private fun cells(m: Metrics) = "%6.1f%% %6.1f%% %6.3f %6d".format(m.top1, m.top4, m.mrr, m.n)
 
 private fun fmt(ts: Long, zone: ZoneId) = Instant.ofEpochMilli(ts).atZone(zone).toLocalDateTime().toString().replace('T', ' ').take(16)
 
@@ -92,12 +81,12 @@ private fun parseDuration(s: String): Long {
 }
 
 private fun usage(msg: String): Nothing {
-    System.err.println("$msg\nusage: ./gradlew :eval:run --args=\"--db augur.db --holdout 7d [--zone Area/City] [--half-life 7d]\"")
+    System.err.println("$msg\nusage: ./gradlew :eval:run --args=\"--db augur.db [--holdout 7d] [--slots 5] [--zone Area/City]\"")
     exitProcess(2)
 }
 
 /** A `ReplayResult` row the phone wrote. */
-data class PhoneRow(val runTs: Long, val label: String, val scope: Scope, val metrics: Metrics, val window: Window)
+data class PhoneRow(val runTs: Long, val label: String, val metrics: Metrics, val window: Window)
 
 /** Reads the raw tables from a plain (exported, decrypted) copy of `augur.db`. */
 object SqliteSource {
@@ -110,26 +99,11 @@ object SqliteSource {
         // Same rule as the phone's LogDao.allLaunches: launches of non-launch packages don't count.
         val skip = if (hasTable(conn, "NonLaunchPackage")) " WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage)" else ""
         conn.createStatement().use { st ->
-            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated, shortcutId FROM Launch$skip").use { r ->
-                while (r.next()) launches += RLaunch(r.getLong(1), r.getLong(2), r.getString(3), r.getLong(4), r.getInt(5) != 0, r.getString(6))
+            st.executeQuery("SELECT id, ts, pkg, screenOnId, homeOriginated, shortcutId, source FROM Launch$skip").use { r ->
+                while (r.next()) launches += RLaunch(r.getLong(1), r.getLong(2), r.getString(3), r.getLong(4), r.getInt(5) != 0, r.getString(6), r.getString(7))
             }
         }
         val contexts = HashMap<Long, RContext>()
-        val notes = ArrayList<Note>()
-        if (hasTable(conn, "NotificationEvent")) conn.createStatement().use { st ->
-            st.executeQuery("SELECT ts, pkg, isConversation, senderKey FROM NotificationEvent").use { r ->
-                while (r.next()) notes += Note(r.getLong(1), r.getString(2), r.getString(4), r.getInt(3) != 0)
-            }
-        }
-        val shown = HashMap<Long, MutableList<String>>()
-        if (hasTable(conn, "Shown")) conn.createStatement().use { st ->
-            st.executeQuery("SELECT screenOnId, pkg, shortcutId FROM Shown WHERE surface = 'ROW' ORDER BY id").use { r ->
-                while (r.next()) {
-                    val key = r.getString(3)?.let { "${r.getString(2)}/$it" } ?: r.getString(2)
-                    shown.getOrPut(r.getLong(1)) { ArrayList() } += key
-                }
-            }
-        }
         conn.createStatement().use { st ->
             st.executeQuery(
                 "SELECT s.id, c.placeId, c.motion, c.headphones, c.charging FROM ScreenOn s JOIN ContextSnapshot c ON c.id = s.contextId",
@@ -140,23 +114,25 @@ object SqliteSource {
                 }
             }
         }
-        return ReplayData(launches, contexts, notes, shown)
+        return ReplayData(launches, contexts)
+    }
+
+    /** The row size of the latest screen session that logged one. */
+    fun rowSize(conn: Connection): Int? = conn.createStatement().use { st ->
+        runCatching { st.executeQuery("SELECT rowSize FROM ScreenOn WHERE rowSize > 0 ORDER BY id DESC LIMIT 1").use { if (it.next()) it.getInt(1) else null } }.getOrNull()
     }
 
     fun latestPhoneRun(conn: Connection): List<PhoneRow> {
         if (!hasTable(conn, "ReplayResult")) return emptyList()
+        val labels = listOf(ReplayRun.LEARNED, ReplayRun.HABIT, ReplayRun.SHIPPED).joinToString { "'$it'" }
         val out = ArrayList<PhoneRow>()
         conn.createStatement().use { st ->
             st.executeQuery(
-                "SELECT runTs, rung, scope, top1, top4, mrr, nEvents, windowStart, windowEnd FROM ReplayResult " +
-                    "WHERE runTs = (SELECT MAX(runTs) FROM ReplayResult) ORDER BY id",
+                "SELECT runTs, rung, top1, top4, mrr, nEvents, windowStart, windowEnd FROM ReplayResult " +
+                    "WHERE rung IN ($labels) AND runTs = (SELECT MAX(runTs) FROM ReplayResult WHERE rung IN ($labels)) ORDER BY id",
             ).use { r ->
                 while (r.next()) {
-                    out += PhoneRow(
-                        r.getLong(1), r.getString(2), Scope.valueOf(r.getString(3)),
-                        Metrics(r.getDouble(4), r.getDouble(5), r.getDouble(6), r.getInt(7)),
-                        Window(r.getLong(8), r.getLong(9)),
-                    )
+                    out += PhoneRow(r.getLong(1), r.getString(2), Metrics(r.getDouble(3), r.getDouble(4), null, r.getDouble(5), r.getInt(6)), Window(r.getLong(7), r.getLong(8)))
                 }
             }
         }

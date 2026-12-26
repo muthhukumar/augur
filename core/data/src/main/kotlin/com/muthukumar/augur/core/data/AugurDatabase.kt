@@ -2,35 +2,57 @@ package com.muthukumar.augur.core.data
 
 import androidx.room.AutoMigration
 import androidx.room.Database
+import androidx.room.DeleteTable
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
+
+/**
+ * v12: the ranker reads the launch log itself, so its derived count tables go, and so do the models and
+ * results of the ladder it replaced: they can't be read as the new ranker's. Every raw table stays.
+ */
+@DeleteTable("AppCount")
+@DeleteTable("TransitionCount")
+@DeleteTable("FeatureCount")
+@DeleteTable("BanditTrial")
+@DeleteTable("BanditArm")
+internal class DropDerivedCounts : AutoMigrationSpec {
+    override fun onPostMigrate(connection: SQLiteConnection) {
+        connection.execSQL("DELETE FROM `LinearModel`")
+        connection.execSQL("DELETE FROM `ReplayResult`")
+    }
+}
 
 @Database(
-    version = 11,
+    version = 12,
     exportSchema = true,
     // v2 (M2): AppMeta and WidgetSlot. Adding tables is automatic; the M1 log is kept.
     // v3 (M3): ReplayResult. v4: NonLaunchPackage. v5 (M4): AppCount.seeded (part of the key).
     // v6 (M5): BanditTrial, BanditArm, LinearModel, Mode. v7 (M6): Shown.slot. v8: ScreenOn.rowSize.
     // v9 (launcher step 3): WidgetSlot grid columns. v10 (step 4): TileUse.
     // v11 (step 5): ClipSeen, PeekWidget, Feedback.slot.
+    // v12 (learned ranker): PackageEvent, UsageSeed, ReplayResult.rest, ContextSnapshot.bluetooth and its event times; the count and bandit tables go.
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12, spec = DropDerivedCounts::class),
     ],
     entities = [
         UsageEvent::class, Launch::class, ScreenOn::class, ContextSnapshot::class, Shown::class,
         Feedback::class, NotificationEvent::class, PlaceObservation::class,
-        AppCount::class, TransitionCount::class, FeatureCount::class,
+        UsageSeed::class, PackageEvent::class,
         Place::class, AppMeta::class, WidgetSlot::class, ReplayResult::class, NonLaunchPackage::class,
-        BanditTrial::class, BanditArm::class, LinearModelRow::class, Mode::class, TileUse::class,
+        LinearModelRow::class, Mode::class, TileUse::class,
         ClipSeen::class, PeekWidget::class,
     ],
 )
 @TypeConverters(Converters::class)
 abstract class AugurDatabase : RoomDatabase() {
     abstract fun logDao(): LogDao
-    abstract fun countDao(): CountDao
+    abstract fun seedDao(): SeedDao
     abstract fun placeDao(): PlaceDao
     abstract fun homeDao(): HomeDao
     abstract fun evalDao(): EvalDao
@@ -50,6 +72,8 @@ internal class Converters {
     @TypeConverter fun surface(v: String): ShownSurface = ShownSurface.valueOf(v)
     @TypeConverter fun feedback(v: FeedbackKind): String = v.name
     @TypeConverter fun feedback(v: String): FeedbackKind = FeedbackKind.valueOf(v)
+    @TypeConverter fun packageChange(v: PackageChange): String = v.name
+    @TypeConverter fun packageChange(v: String): PackageChange = PackageChange.valueOf(v)
     @TypeConverter fun tileSource(v: TileSource): String = v.name
     @TypeConverter fun tileSource(v: String): TileSource = TileSource.valueOf(v)
     @TypeConverter fun arm(v: ExperimentArm?): String? = v?.name

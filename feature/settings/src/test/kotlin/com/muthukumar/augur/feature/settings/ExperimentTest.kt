@@ -48,7 +48,7 @@ class ExperimentTest {
         val d = MetricsData(weeks.flatMap { it.second }, weeks.flatMap { it.first }, weeks.flatMap { it.third })
 
         val mid = s.weekStart(1) + 3 * 24 * 3_600_000L
-        val running = experimentState(s, Abab.evaluate(s, d, mid), mid, "L0, L1, L2", zone)
+        val running = experimentState(s, Abab.evaluate(s, d, mid), mid, zone)
         assertEquals("Running", running.status)
         assertEquals("Week 2 of 4 · Arm B", running.title)
         assertEquals("3.9 s", running.weeks[0].unlock)
@@ -68,13 +68,13 @@ class ExperimentTest {
         compose.onNodeWithText("Stop experiment").performScrollTo().performClick()
         assertTrue(stopped)
 
-        val done = experimentState(s, Abab.evaluate(s, d, s.endTs), s.endTs, "L0, L1, L2", zone)
+        val done = experimentState(s, Abab.evaluate(s, d, s.endTs), s.endTs, zone)
         assertEquals("Passed", done.status)
         assertTrue(done.canStart)
     }
 
     @Test fun notStarted() {
-        val st = experimentState(null, null, ms("2026-11-28"), "L0", zone)
+        val st = experimentState(null, null, ms("2026-11-28"), zone)
         assertEquals("Not running", st.status)
         assertTrue(st.canStart)
         assertTrue(st.weeks.isEmpty())

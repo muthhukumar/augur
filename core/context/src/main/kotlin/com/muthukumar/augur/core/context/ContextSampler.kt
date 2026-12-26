@@ -5,6 +5,8 @@ import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.LogDao
 import com.muthukumar.augur.core.data.PlaceObservation
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Clock
 import java.time.ZoneId
@@ -12,9 +14,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * `ContextSampler.snapshot()` (spec: Data collection → Context sampling). [snapshot] is the
- * main-path call (30 ms budget): it only reads cached or cheap signals, and refreshes a place older
- * than 10 minutes in the background. [sampleAndStore] awaits the place and stores the sample.
+ * What the phone is doing now. Nothing here waits for a location fix (it can take seconds, and the
+ * row waits for this sample): a sample is taken with the place known so far, and when the place is
+ * found a moment later it is written into the samples that lack it.
  */
 @Singleton
 class ContextSampler @Inject constructor(
@@ -28,34 +30,38 @@ class ContextSampler @Inject constructor(
     private val modes: ModeMatcher,
     private val clock: Clock,
     private val zone: ZoneId,
+    private val predictor: Predictor,
     @AppScope private val scope: CoroutineScope,
 ) : LiveSampler {
 
-    private data class CachedPlace(val placeId: Long?, val at: Long)
+    private data class CachedPlace(val placeId: Long, val at: Long)
     @Volatile private var cached: CachedPlace? = null
+    @Volatile private var finding: Job? = null
 
-    fun snapshot(prevPkg: String?): ContextSnapshot {
-        val now = clock.millis()
-        val place = cached?.takeIf { now - it.at < PLACE_CACHE_MS }
-        if (place == null) scope.launch { refreshPlace() }
-        return build(now, place?.placeId, prevPkg)
-    }
+    /** The place read less than 10 minutes ago, or null. */
+    fun place(now: Long = clock.millis()): Long? = cached?.takeIf { now - it.at < PLACE_CACHE_MS }?.placeId
 
-    /** The place now: the cached one if under 10 minutes old, else resolved (Wi-Fi, then a fix). */
-    suspend fun placeNow(): Long? {
-        val now = clock.millis()
-        return cached?.takeIf { now - it.at < PLACE_CACHE_MS }?.placeId ?: refreshPlace()
-    }
+    fun snapshot(prevPkg: String?): ContextSnapshot = build(clock.millis(), place(), prevPkg)
 
     override suspend fun sampleAndStore(): ContextSnapshot {
         val now = clock.millis()
-        val place = cached?.takeIf { now - it.at < PLACE_CACHE_MS }?.placeId ?: refreshPlace()
-        val snapshot = build(now, place, prevPkg = null)
+        val snapshot = build(now, place(now) ?: wifi.bssid?.let { refreshPlace() }, prevPkg = null)
+        if (snapshot.placeId == null) findPlace(now)
         return snapshot.copy(id = log.insertContext(snapshot))
     }
 
+    /** Looks for the place in the background and gives it to the samples taken since just before [since]. */
+    private fun findPlace(since: Long) {
+        if (!foreground() || finding?.isActive == true) return
+        finding = scope.launch {
+            delay(WIFI_SETTLE_MS) // home became visible a moment ago: the Wi-Fi callback says where we are, cheaper than a fix
+            val found = refreshPlace() ?: return@launch
+            if (log.fillPlace(found, since - SAME_VISIT_MS) > 0) predictor.invalidate()
+        }
+    }
+
     /** Wi-Fi first; a fused fix only while home is visible. */
-    suspend fun refreshPlace(): Long? {
+    private suspend fun refreshPlace(): Long? {
         val now = clock.millis()
         val bssid = wifi.bssid
         val placeId = if (bssid != null) {
@@ -93,5 +99,10 @@ class ContextSampler @Inject constructor(
 
     private fun foreground() = home.visible
 
-    private companion object { const val PLACE_CACHE_MS = 10 * 60 * 1000L }
+    private companion object {
+        const val PLACE_CACHE_MS = 10 * 60 * 1000L
+        const val WIFI_SETTLE_MS = 400L
+        /** A screen session starts shortly before home samples it, at the same place. */
+        const val SAME_VISIT_MS = 2 * 60 * 1000L
+    }
 }

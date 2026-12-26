@@ -191,7 +191,7 @@ private fun LaunchRow(l: LaunchWithContext, label: (String) -> String, zone: Zon
     }
 }
 
-/** M3: rung flags and reasons, the latest replay, and the row the ranker would build right now. */
+/** The ranker's weekly check, its numbers, and the row it would build right now. */
 @Composable
 private fun EnginePanel(
     e: EngineUi,
@@ -206,14 +206,9 @@ private fun EnginePanel(
     val t = Augur.type
     Column(verticalArrangement = Arrangement.spacedBy(AugurSpace.space2)) {
         Group {
-            KeyValue("Last replay", if (e.lastReplayTs == 0L) "never" else Instant.ofEpochMilli(e.lastReplayTs).atZone(zone).format(DAY))
-            if (e.rungs.isEmpty()) KeyValue("Rungs", "L0 on (no replay yet)")
-            e.rungs.forEach { r ->
-                Column(Modifier.padding(vertical = AugurSpace.space1)) {
-                    Text("${r.rung} ${if (r.on) "on" else "off"}" + if (r.on) " · w %.2f".format(r.weight) else "", style = t.bodyStrong, color = if (r.on) c.text else c.textSecondary)
-                    Text(r.reason, style = t.footnote, color = c.textSecondary)
-                }
-            }
+            KeyValue("Last check", if (e.ranker.checkedTs == 0L) "never" else Instant.ofEpochMilli(e.ranker.checkedTs).atZone(zone).format(DAY))
+            KeyValue("Ranked by", if (e.ranker.habitOnly) "habit alone" else "what Augur learned")
+            if (e.ranker.reason.isNotEmpty()) Text(e.ranker.reason, style = t.footnote, color = c.textSecondary)
             e.status?.let { KeyValue("Status", it) }
             ActionText("Run weekly job now (export is in Settings → Data)", onRunReplay)
             ActionText("Seed from usage stats (first-run state)", onSeed)
@@ -227,16 +222,13 @@ private fun EnginePanel(
                     "Held-out ${Instant.ofEpochMilli(w.windowStart).atZone(zone).format(DAY)} → ${Instant.ofEpochMilli(w.windowEnd).atZone(zone).format(DAY)}",
                     style = t.footnote, color = c.textSecondary, modifier = Modifier.padding(vertical = AugurSpace.space2),
                 )
-                for (scope in listOf("HOME", "ALL")) {
-                    Text(if (scope == "HOME") "Home-originated launches" else "All launches", style = t.caption, color = c.textTertiary)
-                    e.results.filter { it.scope == scope }.forEach { r ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Text(r.rung, style = t.footnote, color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("%5.1f  %5.1f  %.3f  %d".format(r.top1, r.top4, r.mrr, r.nEvents), style = t.mono, color = c.textSecondary)
-                        }
+                e.results.forEach { r ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(r.rung, style = t.footnote, color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("%5.1f  %5.1f  %.3f  %d".format(r.top1, r.top4, r.mrr, r.nEvents), style = t.mono, color = c.textSecondary)
                     }
                 }
-                Text("top-1 %  top-4 %  MRR  n", style = t.caption, color = c.textTertiary, modifier = Modifier.padding(bottom = AugurSpace.space2))
+                Text("first %  on row %  MRR  n", style = t.caption, color = c.textTertiary, modifier = Modifier.padding(bottom = AugurSpace.space2))
             }
         }
         e.live?.let { live ->
@@ -313,6 +305,7 @@ private fun typeName(type: Int) = when (type) {
     UsageEventType.SCREEN_INTERACTIVE -> "SCREEN_ON"
     UsageEventType.SCREEN_NON_INTERACTIVE -> "SCREEN_OFF"
     UsageEventType.KEYGUARD_HIDDEN -> "UNLOCK"
+    UsageEventType.SHORTCUT_INVOCATION -> "SHORTCUT"
     UsageEventType.GAP -> "GAP"
     else -> "type $type"
 }

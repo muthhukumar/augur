@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.core.DataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.muthukumar.augur.core.data.AppCount
 import com.muthukumar.augur.core.data.AppMeta
 import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.AugurSettingsSerializer
@@ -17,8 +16,10 @@ import com.muthukumar.augur.core.data.ScreenOn
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.UsageEvent
 import com.muthukumar.augur.core.data.UsageEventType.ACTIVITY_RESUMED
+import com.muthukumar.augur.core.data.UsageSeed
 import com.muthukumar.augur.core.data.WidgetSlot
 import com.muthukumar.augur.core.data.settings.FocusDay
+import com.muthukumar.augur.core.data.settings.RankerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,21 +104,20 @@ class DataControlsTest {
 
     @Test fun `erase empties the log and learning but keeps the dock, tags, widgets and focus hours`() = runBlocking {
         sessionAt(now - day)
-        db.countDao().upsertAppCount(AppCount("maps", 3.0, now - day))
+        db.seedDao().insert(listOf(UsageSeed("maps", 3.0, now - day)))
         val placeId = db.placeDao().insertPlace(Place(0, "Office", listOf("aa:bb"), null, null, 50f, 4))
         db.homeDao().upsertAppMeta(AppMeta("maps", "Maps", 0, 0, true, listOf(placeId)))
         db.homeDao().upsertWidget(WidgetSlot(7, "pkg/.W", 0, null))
         settings.updateData {
-            it.toBuilder().setLastIngestedTs(now - day).setLastReplayTs(now - day)
+            it.toBuilder().setLastIngestedTs(now - day).setRanker(RankerState.newBuilder().setHabitOnly(true).setCheckedTs(now - day))
                 .addFocusDays(FocusDay.newBuilder().setDay(0).setEnabled(true).setStartMin(540).setEndMin(780)).build()
         }
 
-        val bandit = BanditStore(db, clock)
-        LearningEraser(db, settings, Predictor(db, settings, ModelStore(db), bandit, clock), bandit, clock).erase()
+        LearningEraser(db, settings, Predictor(db, settings, ModelStore(db), clock, ZoneOffset.UTC), clock).erase()
 
         assertEquals(0, db.logDao().launchCount())
         assertEquals(0, db.logDao().eventCount())
-        assertTrue(db.countDao().allAppCounts().isEmpty())
+        assertTrue(db.seedDao().all().isEmpty())
         assertTrue(db.placeDao().allPlaces().isEmpty())
         val meta = db.homeDao().appMeta("maps")!!
         assertEquals(0, meta.pinnedSlot)
@@ -126,25 +126,7 @@ class DataControlsTest {
         assertEquals(1, db.homeDao().widgetList().size)
         val s = settings.data.first()
         assertEquals(now, s.lastIngestedTs) // the system's history isn't pulled back in
-        assertEquals(0L, s.lastReplayTs)
+        assertEquals(RankerState.getDefaultInstance(), s.ranker)
         assertEquals(1, s.focusDaysCount)
-    }
-
-    @Test fun `rebuilding counts after a prune keeps working when a session straddles the cutoff`() = runBlocking {
-        // A screen session that began just before the cutoff, with a launch just after it: the
-        // session row is pruned, the launch is kept. A rebuild (on a half-life change) used to throw.
-        val cut = now - 90 * day
-        val log = db.logDao()
-        val ctx = log.insertContext(ContextSnapshot(0, cut - 60_000, 0, false, null, Motion.STILL, false, false, 2, null, null))
-        val so = log.insertScreenOn(ScreenOn(0, cut - 60_000, cut - 60_000, cut - 60_000, ctx, null))
-        log.insertLaunch(Launch(0, cut + 60_000, "maps", null, LaunchSource.PREDICTION_ROW, 1, so, true))
-        sessionAt(now - day) // a whole session well inside the window
-        LogRetention(db, settings, clock).set(90)
-
-        com.muthukumar.augur.core.data.RebuildCountsUseCase(db, com.muthukumar.augur.core.data.CountUpdater(ZoneOffset.UTC))()
-
-        // The kept session still counts; the orphaned launch is skipped, not fatal.
-        val maps = db.countDao().allAppCounts().filter { it.pkg == "maps" && !it.seeded }
-        assertTrue("the whole session wasn't counted", maps.isNotEmpty())
     }
 }

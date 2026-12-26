@@ -14,6 +14,9 @@ import android.os.UserHandle
 import android.os.UserManager
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
+import com.muthukumar.augur.core.data.LogDao
+import com.muthukumar.augur.core.data.PackageChange
+import com.muthukumar.augur.core.data.PackageEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
+import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -63,6 +67,9 @@ data class ShortcutEntry(
 @Singleton
 class AppCatalog @Inject constructor(
     @ApplicationContext private val context: Context,
+    /** Lazy: opening the encrypted database must not hold up the app list. */
+    private val log: dagger.Lazy<LogDao>,
+    private val clock: Clock,
     @AppScope private val scope: CoroutineScope,
 ) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
@@ -83,9 +90,11 @@ class AppCatalog @Inject constructor(
     init {
         launcherApps.registerCallback(
             object : LauncherApps.Callback() {
-                override fun onPackageRemoved(packageName: String, user: UserHandle) = refresh()
-                override fun onPackageAdded(packageName: String, user: UserHandle) = refresh()
-                override fun onPackageChanged(packageName: String, user: UserHandle) = refresh()
+                override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(packageName, PackageChange.REMOVED)
+                override fun onPackageAdded(packageName: String, user: UserHandle) = changed(packageName, PackageChange.ADDED)
+                // Also called when an app switches one of its own parts on or off: only a fresh update counts as one.
+                override fun onPackageChanged(packageName: String, user: UserHandle) =
+                    if (updatedJustNow(packageName)) changed(packageName, PackageChange.UPDATED) else refresh()
                 override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
                 override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
                 override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
@@ -98,6 +107,16 @@ class AppCatalog @Inject constructor(
         )
         refresh()
     }
+
+    private fun changed(pkg: String, change: PackageChange) {
+        val now = clock.millis()
+        scope.launch { runCatching { log.get().insertPackageEvent(PackageEvent(0, now, pkg, change)) } }
+        refresh()
+    }
+
+    private fun updatedJustNow(pkg: String): Boolean = runCatching {
+        clock.millis() - context.packageManager.getPackageInfo(pkg, 0).lastUpdateTime < UPDATE_WINDOW_MS
+    }.getOrDefault(false)
 
     @Volatile private var shortcutCache: List<ShortcutEntry>? = null
     @Volatile private var peopleCache: List<ShortcutEntry>? = null
@@ -113,7 +132,7 @@ class AppCatalog @Inject constructor(
 
     private fun load(): List<AppEntry> = userManager.userProfiles.flatMap { user ->
         launcherApps.getActivityList(null, user).mapNotNull { it.toEntry() }
-    }.filter { it.pkg != context.packageName }
+    }.ifEmpty { Simulator.apps(context) }.filter { it.pkg != context.packageName }
         .sortedWith { a, b -> collator.compare(a.label, b.label) }
 
     private fun LauncherActivityInfo.toEntry(): AppEntry? = runCatching {
@@ -129,7 +148,7 @@ class AppCatalog @Inject constructor(
         return withContext(Dispatchers.IO) {
             runCatching {
                 val info = launcherApps.resolveActivity(android.content.Intent().setComponent(app.component), app.user)
-                info.getBadgedIcon(0).toBitmap(sizePx, sizePx)
+                (Simulator.icon(app) ?: info.getBadgedIcon(0)).toBitmap(sizePx, sizePx)
             }.getOrNull()?.also { icons.put(key, it) }
         }
     }
@@ -192,12 +211,15 @@ class AppCatalog @Inject constructor(
         launcherApps.getApplicationInfo(app.pkg, 0, app.user).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
     }.getOrDefault(false)
 
-    internal fun startApp(app: AppEntry, bounds: Rect?, opts: Bundle?) =
-        launcherApps.startMainActivity(app.component, app.user, bounds, opts)
+    internal fun startApp(app: AppEntry, bounds: Rect?, opts: Bundle?) {
+        if (!Simulator.start(context, app)) launcherApps.startMainActivity(app.component, app.user, bounds, opts)
+    }
 
     internal fun startShortcut(s: ShortcutEntry, bounds: Rect?, opts: Bundle?) =
         launcherApps.startShortcut(s.pkg, s.id, bounds, opts, s.user)
 
     fun openAppInfo(app: AppEntry, bounds: Rect?) =
         launcherApps.startAppDetailsActivity(app.component, app.user, bounds, null)
+
+    private companion object { const val UPDATE_WINDOW_MS = 60_000L }
 }

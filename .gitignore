@@ -21,3 +21,6 @@ keystore.properties
 
 # Design gallery publish output
 design/.publish/
+
+# TasteLab's own session files
+.tastelab/sessions/

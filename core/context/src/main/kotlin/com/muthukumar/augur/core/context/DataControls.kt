@@ -14,8 +14,8 @@ import javax.inject.Singleton
 /**
  * Settings → Data → Event-log retention (spec default: keep forever). Pruning drops raw log rows
  * older than the window: usage events, launches, screen sessions and the rows that hang off them,
- * corrections, notifications and place observations. The derived tables (counts, places, arms,
- * models, modes) keep what they learned; a later count rebuild only sees what is left.
+ * corrections, notifications and place observations. Places, trained rankers and modes keep
+ * what they learned; the row learns from the last 8 weeks, which every choice here keeps.
  */
 @Singleton
 class LogRetention @Inject constructor(
@@ -39,7 +39,8 @@ class LogRetention @Inject constructor(
         val m = db.maintenanceDao()
         val n = db.withTransaction {
             m.pruneEvents(before) + m.pruneLaunches(before) + m.pruneShown(before) + m.pruneScreenOns(before) +
-                m.pruneFeedback(before) + m.pruneContexts(before) + m.pruneNotifications(before) + m.pruneObservations(before) + m.pruneTileUses(before) + m.pruneClips(before)
+                m.pruneFeedback(before) + m.pruneContexts(before) + m.pruneNotifications(before) + m.pruneObservations(before) +
+                m.pruneTileUses(before) + m.pruneClips(before) + m.prunePackageEvents(before)
         }
         settings.updateData { it.toBuilder().setLastPruneTs(now).build() }
         Log.i(TAG, "pruned $n rows older than ${s.retentionDays} d")
@@ -47,7 +48,7 @@ class LogRetention @Inject constructor(
     }
 
     companion object {
-        /** The choices besides "Keep forever". 90 days still covers L4's 8-week training window. */
+        /** The choices besides "Keep forever". 90 days still covers the 8 weeks the ranker trains on. */
         val OPTIONS = listOf(365, 180, 90)
         const val DAY_MS = 24L * 60 * 60 * 1000
         private const val TAG = "AugurRetention"
@@ -55,16 +56,15 @@ class LogRetention @Inject constructor(
 }
 
 /**
- * Settings → Data → Erase all learning. Empties the log and everything derived from it: counts
- * (seeded ones too), places, modes, replay results, L3 trials and arms, L4 models. Your own choices
- * stay: the dock, focus tags and hours, the widget stack and the thresholds. Ingestion restarts
+ * Settings → Data → Erase all learning. Empties the log and everything learned from it: the usage
+ * from before the log, places, modes, weekly checks and trained rankers. Your own choices
+ * stay: the dock, focus tags and hours, the widget stack and how steady the row is. Ingestion restarts
  * from now, so the system's usage history isn't pulled back in.
  */
 class LearningEraser @Inject constructor(
     private val db: AugurDatabase,
     private val settings: SettingsStore,
     private val predictor: Predictor,
-    private val bandit: BanditStore,
     private val clock: Clock,
 ) {
     suspend fun erase() = withContext(Dispatchers.IO) {
@@ -72,21 +72,19 @@ class LearningEraser @Inject constructor(
         db.withTransaction {
             m.clearShown(); m.clearFeedback(); m.clearLaunches(); m.clearEvents(); m.clearScreenOns(); m.clearContexts()
             m.clearNotifications(); m.clearObservations(); m.clearTileUses(); m.clearClips(); m.clearPlaces(); m.clearExcludedPlaces()
-            m.clearAppCounts(); m.clearTransitions(); m.clearFeatures()
-            m.clearReplays(); m.clearTrials(); m.clearArms(); m.clearModels(); m.clearModes()
+            m.clearPackageEvents(); m.clearSeeds(); m.clearReplays(); m.clearModels(); m.clearModes()
         }
         val now = clock.millis()
         settings.updateData {
             it.toBuilder()
                 .setLastIngestedTs(now)
                 .setLastCountedHomeLaunchId(0)
-                .clearRungs().setLastReplayTs(0).clearOverrideLog()
+                .clearRanker()
                 .clearPlacePrompted()
                 .clearModeSnoozed().clearModeDeclined().setModeDetectionTs(0).setModeDetectionSummary("")
                 .clearExperiment()
                 .build()
         }
-        bandit.rebuild()
         predictor.invalidate()
         Log.i("AugurErase", "erased all learning")
     }

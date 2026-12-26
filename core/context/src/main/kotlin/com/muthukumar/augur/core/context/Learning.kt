@@ -3,30 +3,21 @@ package com.muthukumar.augur.core.context
 import android.util.Log
 import androidx.room.withTransaction
 import com.muthukumar.augur.core.data.AugurDatabase
-import com.muthukumar.augur.core.data.BanditArm
-import com.muthukumar.augur.core.data.BanditTrial
-import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.LinearModelRow
 import com.muthukumar.augur.core.data.Mode
 import com.muthukumar.augur.core.data.Motion
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.Tuning
-import com.muthukumar.augur.engine.BanditArms
-import com.muthukumar.augur.engine.BoostTracker
 import com.muthukumar.augur.engine.DaysKind
-import com.muthukumar.augur.engine.L4Trainer
-import com.muthukumar.augur.engine.LinearModel
 import com.muthukumar.augur.engine.ModeDetector
 import com.muthukumar.augur.engine.ModeLaunch
 import com.muthukumar.augur.engine.ModeSession
-import com.muthukumar.augur.engine.Note
+import com.muthukumar.augur.engine.RankerModel
+import com.muthukumar.augur.engine.RankerTrainer
 import com.muthukumar.augur.engine.Signature
-import com.muthukumar.augur.engine.Thompson
-import com.muthukumar.augur.eval.L4Training
 import com.muthukumar.augur.eval.RContext
-import com.muthukumar.augur.eval.RLaunch
 import com.muthukumar.augur.eval.ReplayData
 import com.muthukumar.augur.eval.ReplayHarness
+import com.muthukumar.augur.eval.ReplayRun
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,137 +54,36 @@ class ModeRepository @Inject constructor(db: AugurDatabase, @AppScope scope: Cor
 class ReplayInputs @Inject constructor(private val db: AugurDatabase) {
     suspend fun load(): ReplayData = withContext(Dispatchers.IO) {
         val log = db.logDao()
-        val launches = log.allLaunches().map { RLaunch(it.id, it.ts, it.pkg, it.screenOnId, it.homeOriginated, it.shortcutId, it.source.name) }
+        val launches = log.allLaunches().map { it.toReplay() }
         val contexts = log.sessionContexts().associate { it.screenOnId to RContext(it.placeId, it.motion.name, it.headphones, it.charging) }
-        val notes = log.allNotifications().map { Note(it.ts, it.pkg, it.senderKey, it.isConversation) }
-        val shown = log.shownRowKeys().groupBy({ it.screenOnId }, { it.key })
-        val clips = log.allClips().map { com.muthukumar.augur.engine.ClipMark(it.ts, it.clipTs, it.kind) }
-        ReplayData(launches, contexts, notes, shown, clips)
+        ReplayData(launches, contexts)
     }
 }
 
-/**
- * The live notification boost: a [BoostTracker] fed the last 30 days of notifications and
- * launches in time order (notes first on a tie, as in replay), rebuilt when either table grows.
- */
-@Singleton
-class BoostSource @Inject constructor(private val db: AugurDatabase, private val clock: Clock) {
-    private val mutex = Mutex()
-    private var tracker: BoostTracker? = null
-    private var loadedAt = -1L
-
-    suspend fun boosted(now: Long = clock.millis()): Map<String, Double> = tracker(now)?.boosted(now).orEmpty()
-
-    /** (app, sender hash) pairs boosted at [now]: people (step 5) are boosted under their own key. */
-    suspend fun boostedSenders(now: Long = clock.millis()): Map<Pair<String, String>, Double> = tracker(now)?.boostedSenders(now).orEmpty()
-
-    private suspend fun tracker(now: Long): BoostTracker? = mutex.withLock {
-        val log = db.logDao()
-        val notes = log.notificationCount()
-        if (notes == 0) return null
-        val stamp = notes * 1_000_000L + log.launchCount()
-        tracker?.takeIf { stamp == loadedAt } ?: build(now).also { tracker = it; loadedAt = stamp }
-    }
-
-    private suspend fun build(now: Long): BoostTracker = withContext(Dispatchers.IO) {
-        val from = now - BoostTracker.LOOKBACK_MS - BoostTracker.WINDOW_MS
-        val notes = db.logDao().notificationsSince(from).map { Note(it.ts, it.pkg, it.senderKey, it.isConversation) }
-            .sortedWith(compareBy<Note> { it.ts }.thenBy { it.pkg }.thenBy { it.sender }.thenBy { it.conversation })
-        val launches = db.logDao().launchTimesSince(from)
-        val t = BoostTracker()
-        var n = 0
-        for (l in launches) {
-            while (n < notes.size && notes[n].ts <= l.ts) t.onNote(notes[n++])
-            t.onLaunch(l.pkg, l.ts)
-        }
-        while (n < notes.size) t.onNote(notes[n++])
-        t
-    }
-}
-
-/**
- * L3 live: the Beta arms (derived from `BanditTrial`, cached in memory) and the reward rule: a
- * row's slot-4 pick is a hit if it was launched from slot 4 within 30 s of the row showing.
- */
-@Singleton
-class BanditStore @Inject constructor(private val db: AugurDatabase, private val clock: Clock) {
-    private val mutex = Mutex()
-    private var arms: BanditArms? = null
-
-    suspend fun arms(): BanditArms = mutex.withLock {
-        arms ?: withContext(Dispatchers.IO) {
-            BanditArms().also { a -> db.learnDao().arms().forEach { a.load(it.pkg, it.contextBucket, it.alpha, it.beta) } }
-        }.also { arms = it }
-    }
-
-    /** Resolves the trial of a row that showed [key] in its explored [slot] (the last; 4 by default) from [shownAt], now that home was left. */
-    suspend fun resolve(key: String, bucket: String, shownAt: Long, slot: Int = 4) {
-        val learn = db.learnDao()
-        val last = db.logDao().latestHomeLaunch()
-        val hit = last != null && last.source == LaunchSource.PREDICTION_ROW && last.slot == slot && last.key == key &&
-            last.ts - shownAt in 0..Thompson.REWARD_MS
-        val now = clock.millis()
-        db.withTransaction {
-            learn.insertTrial(BanditTrial(0, now, key, bucket, hit))
-            val old = learn.arm(key, bucket) ?: BanditArm(key, bucket, 1.0, 1.0)
-            learn.upsertArm(if (hit) old.copy(alpha = old.alpha + 1) else old.copy(beta = old.beta + 1))
-        }
-        mutex.withLock { arms?.reward(key, bucket, hit) }
-    }
-
-    /** Rebuilds `BanditArm` from the raw trials (the derived-table rule). */
-    suspend fun rebuild() = db.withTransaction {
-        val learn = db.learnDao()
-        learn.clearArms()
-        val a = HashMap<Pair<String, String>, BanditArm>()
-        for (t in learn.allTrials()) {
-            val k = t.pkg to t.contextBucket
-            val old = a[k] ?: BanditArm(t.pkg, t.contextBucket, 1.0, 1.0)
-            a[k] = if (t.reward) old.copy(alpha = old.alpha + 1) else old.copy(beta = old.beta + 1)
-        }
-        a.values.forEach { learn.upsertArm(it) }
-        mutex.withLock { arms = null }
-    }
-}
-
-/** L4's latest trained model, cached by version. */
+/** The newest trained ranker, read once per training; the one Augur ships with until the first training on this phone. */
 @Singleton
 class ModelStore @Inject constructor(private val db: AugurDatabase) {
     private val mutex = Mutex()
-    private var cached: Pair<Long, LinearModel>? = null
+    private var cached: Pair<Long?, RankerModel>? = null
 
-    suspend fun latest(): LinearModel? = mutex.withLock {
-        val v = db.learnDao().latestModelVersion() ?: return null
+    suspend fun latest(): RankerModel = mutex.withLock {
+        val v = db.learnDao().latestModelVersion()
         cached?.takeIf { it.first == v }?.second ?: withContext(Dispatchers.IO) {
-            db.learnDao().latestModel()?.let { LinearModel.decode(it.weights) }
-        }?.also { cached = v to it }
+            // A model trained on other signals (an older Augur) decodes to null: the shipped one ranks until the next training.
+            db.learnDao().latestModel()?.let { RankerModel.decode(it.weights) } ?: RankerModel.SHIPPED
+        }.also { cached = v to it }
     }
-
-    suspend fun version(): Long = db.learnDao().latestModelVersion() ?: 0L
 }
 
-/**
- * L4's weekly training (spec: SGD over the last 8 weeks, weekly while charging + idle). Same
- * examples as replay's: [L4Training] over the raw rows.
- */
-class L4TrainingJob @Inject constructor(
-    private val db: AugurDatabase,
-    private val inputs: ReplayInputs,
-    private val settings: SettingsStore,
-    private val clock: Clock,
-    private val zone: ZoneId,
-) {
-    suspend fun run(data: ReplayData? = null): LinearModelRow? = withContext(Dispatchers.Default) {
+/** The weekly training: fits the ranker's weights to the launches you looked for in the last 8 weeks. */
+class RankerTrainingJob @Inject constructor(private val db: AugurDatabase, private val clock: Clock, private val zone: ZoneId) {
+    suspend fun run(data: ReplayData): LinearModelRow? = withContext(Dispatchers.Default) {
         val now = clock.millis()
-        val halfLife = Tuning.of(settings.data.first()).halfLifeMs
-        val examples = L4Training(ReplayHarness(zone, halfLife)).examples(data ?: inputs.load(), now)
-        if (examples.none { it.label > 0.0 }) return@withContext null
-        val model = L4Trainer.train(examples)
-        val row = LinearModelRow(0, model.encode(), now, null, examples.size)
-        row.copy(version = db.learnDao().insertModel(row)).also { Log.i(TAG, "L4 trained on ${examples.size} examples, v${it.version}") }
+        val choices = ReplayHarness(zone).points(data, now - ReplayRun.TRAIN_WINDOW_MS, now).map { it.toChoice() }
+        if (choices.isEmpty()) return@withContext null
+        val row = LinearModelRow(0, RankerTrainer.train(choices).encode(), now, null, choices.size)
+        row.copy(version = db.learnDao().insertModel(row)).also { Log.i("AugurRanker", "trained on ${choices.size} launches, v${it.version}") }
     }
-
-    private companion object { const val TAG = "AugurL4" }
 }
 
 /**
@@ -270,12 +160,12 @@ class ModeDetectionJob @Inject constructor(
 }
 
 /**
- * The weekly job (charging + idle): train L4 on the last 8 weeks, replay (which decides every
- * flag and tunes the weights), then look for routines. "Run now" in the logger runs the same.
+ * The weekly job (charging + idle): train the ranker on the last 8 weeks, check it against habit on
+ * the last one, then look for routines. "Run now" in the logger runs the same.
  */
 class WeeklyLearning @Inject constructor(
     private val inputs: ReplayInputs,
-    private val l4: L4TrainingJob,
+    private val training: RankerTrainingJob,
     private val replay: ReplayRunner,
     private val modes: ModeDetectionJob,
     private val tiles: TileReplayJob,
@@ -283,12 +173,9 @@ class WeeklyLearning @Inject constructor(
 ) {
     suspend fun run() {
         val data = inputs.load()
-        val model = runCatching { l4.run(data) }.onFailure { Log.e(TAG, "L4 training failed", it) }.getOrNull()
+        val model = runCatching { training.run(data) }.onFailure { Log.e(TAG, "training failed", it) }.getOrNull()
         val report = replay.run(data = data)
-        if (model != null) {
-            val top4 = report.rows.firstOrNull { it.scope == com.muthukumar.augur.eval.Scope.HOME && it.label == "L0+L1+L2+L4" }?.metrics?.takeIf { it.n > 0 }?.top4
-            db.learnDao().setReplayTop4(model.version, top4)
-        }
+        if (model != null) db.learnDao().setReplayTop4(model.version, report.metrics(ReplayRun.LEARNED).takeIf { it.n > 0 }?.onRow)
         runCatching { tiles.run(data) }.onFailure { Log.e(TAG, "tile replay failed", it) }
         runCatching { modes.run() }.onFailure { Log.e(TAG, "mode detection failed", it) }
     }
@@ -308,11 +195,10 @@ class TileReplayJob @Inject constructor(
 ) {
     suspend fun run(data: ReplayData): com.muthukumar.augur.eval.TileReport = withContext(Dispatchers.Default) {
         val s = settings.data.first()
-        val tuning = com.muthukumar.augur.core.data.Tuning.of(s)
         val uses = db.logDao().tileUsesAfter(0).map { com.muthukumar.augur.eval.RTile(it.id, it.ts, it.tile, it.screenOnId) }
         val now = clock.millis()
         val catalog = Tile.entries.map { it.id }.filter { it !in s.tiles.hiddenList }
-        val report = com.muthukumar.augur.eval.TileReplay(zone, tuning.halfLifeMs)
+        val report = com.muthukumar.augur.eval.TileReplay(zone)
             .run(data, uses, catalog, com.muthukumar.augur.eval.Window.endingAt(now, ReplayRunner.HOLDOUT_MS), TileRanker.max(s))
         val summary = com.muthukumar.augur.eval.TileReplay.summary(report)
         settings.updateData { st ->

@@ -4,13 +4,14 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 
-/**
- * The prediction rungs, each behind a flag that replay controls. L3 is a slot-4 policy (Thompson
- * sampling), not a blended scorer. NB is the notification boost, flagged and replayed the same way.
- */
-enum class Rung(val bit: Int, val title: String) {
-    L0(1, "Frequency and recency"), L1(2, "App sequences"), L2(4, "Time, place and motion"),
-    L3(8, "Exploration slot"), L4(16, "Learned ranker"), NB(32, "Notification boost");
+/** The count-based scorers [Engine] blends to rank quick actions and widgets. The app row has its own [Ranker]. */
+enum class Rung(val bit: Int) {
+    /** Frequency and recency. */
+    L0(1),
+    /** What usually follows the app you were in. */
+    L1(2),
+    /** Time, place and motion. */
+    L2(4);
 
     companion object {
         fun mask(rungs: Collection<Rung>): Int = rungs.fold(0) { m, r -> m or r.bit }
@@ -31,10 +32,6 @@ data class Ctx(
     val headphones: Boolean,
     val charging: Boolean,
     val prevPkg: String?,
-    /** Apps the notification boost lifts right now, with the sender's follow rate ([BoostTracker.boosted]). */
-    val boosted: Map<String, Double> = emptyMap(),
-    /** A fresh clip's [ClipKind] name (copied within [ClipKind.FRESH_MS]), or null. */
-    val clip: String? = null,
 )
 
 /**
@@ -50,7 +47,7 @@ data class Cand(val pkg: String, val shortcutId: String? = null, val widgetId: I
     }
 }
 
-/** One ranked candidate. [slot] is 1–4 when the row shows it, 0 otherwise. */
+/** One ranked candidate. [slot] is its 1-based place in the row (page two included), 0 when it isn't shown. */
 data class Ranked(val cand: Cand, val p: Double, val reason: Reason?, val slot: Int = 0)
 
 interface Scorer {
@@ -58,8 +55,6 @@ interface Scorer {
 
     /** `log p(cand | ctx)`, normalised over [cands]. */
     fun logProbs(ctx: Ctx, cands: List<Cand>): DoubleArray
-
-    fun onLaunch(ctx: Ctx, launched: Cand, shown: List<Cand>)
 
     fun explain(ctx: Ctx, cand: Cand): Reason?
 }
@@ -75,7 +70,7 @@ object HourOfWeek {
         Instant.ofEpochMilli(ts).atZone(zone).dayOfWeek.let { it == DayOfWeek.SATURDAY || it == DayOfWeek.SUNDAY }
 }
 
-/** The context bucket NOT_NOW and the L3 bandit use: the 4-hour block of the day × place. */
+/** The context bucket NOT_NOW uses: the 4-hour block of the day × place. */
 object ContextBucket {
     fun of(hourOfWeek: Int, placeId: Long?): String = "${(hourOfWeek % 24) / 4}:${placeId ?: "none"}"
 }

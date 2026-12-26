@@ -12,7 +12,7 @@ import com.muthukumar.augur.core.context.LiveRanking
 import com.muthukumar.augur.core.context.WeeklyLearning
 import com.muthukumar.augur.core.data.EvalDao
 import com.muthukumar.augur.core.data.ReplayResult
-import com.muthukumar.augur.core.data.settings.RungState
+import com.muthukumar.augur.core.data.settings.RankerState
 import kotlinx.coroutines.flow.combine
 import com.muthukumar.augur.core.context.MotionTracker
 import com.muthukumar.augur.core.context.PlaceRepository
@@ -37,14 +37,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
-/** The M3 engine panel: flags, the latest replay, and what the row would show right now. */
+/** The engine panel: the ranker's weekly check, its numbers, and what the row would show right now. */
 data class EngineUi(
     val status: String? = null,
-    val lastReplayTs: Long = 0,
-    val rungs: List<RungState> = emptyList(),
+    val ranker: RankerState = RankerState.getDefaultInstance(),
     val results: List<ReplayResult> = emptyList(),
     val live: LiveRanking? = null,
-    /** M5: notifications the listener has logged (all, conversations with a sender), and L3 trials. */
+    /** Notifications the listener has logged: all, and conversations with a sender. */
     val notifications: String = "",
 )
 
@@ -92,12 +91,12 @@ class DebugViewModel @Inject constructor(
     private val noteStats = MutableStateFlow("")
     private val live = MutableStateFlow<LiveRanking?>(null)
     val engine: StateFlow<EngineUi> = combine(engineStatus, settings.data, evalDao.latestRun(), live, noteStats) { status, s, rows, l, n ->
-        EngineUi(status, s.lastReplayTs, s.rungsList, rows, l, n)
+        EngineUi(status, s.ranker, rows, l, n)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, EngineUi())
 
     fun runReplay() {
         viewModelScope.launch {
-            engineStatus.value = "Running the weekly job (L4 training, replay, routines)…"
+            engineStatus.value = "Running the weekly job: training on the last 8 weeks, checking the last one, looking for routines"
             val start = System.nanoTime()
             engineStatus.value = runCatching { weekly.run() }.fold(
                 { "Weekly job done in ${(System.nanoTime() - start) / 1_000_000} ms" },
@@ -109,7 +108,7 @@ class DebugViewModel @Inject constructor(
 
     /**
      * Re-runs cold-start seeding and shows the first-run card again, so the designed first-run state
-     * can be checked on a phone that finished onboarding before M4. Seeds add to L0 for a week or two.
+     * can be checked on a phone that finished onboarding before M4. A seed counts until its app is launched.
      */
     fun seedFirstRun() {
         viewModelScope.launch {
@@ -126,9 +125,7 @@ class DebugViewModel @Inject constructor(
 
     private suspend fun refreshLive() {
         live.value = runCatching { livePrediction.now() }.getOrNull()
-        val notes = log.allNotifications()
-        noteStats.value = "${notes.size} notifications logged, ${notes.count { it.isConversation && it.senderKey != null }} conversations with a sender; " +
-            "${learn.trialCount()} slot-4 trials"
+        noteStats.value = "${log.notificationCount()} notifications logged, ${log.messageCount()} conversations with a sender"
     }
 
     /**

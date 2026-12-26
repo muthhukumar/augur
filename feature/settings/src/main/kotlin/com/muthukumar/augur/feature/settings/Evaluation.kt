@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** One week's row on Settings → Experiment (M0 `.wk`): "–" for numbers not there yet. */
-data class WeekRow(val week: String, val arm: String, val from: String, val unlock: String, val search: String, val top4: String, val current: Boolean)
+data class WeekRow(val week: String, val arm: String, val from: String, val unlock: String, val search: String, val onRow: String, val current: Boolean)
 
 /** Settings → Experiment. [weeks] is empty when no experiment has been started. */
 data class ExperimentState(
@@ -27,10 +27,9 @@ data class ExperimentState(
 internal fun seconds(ms: Long?) = ms?.let { "%.1f s".format(it / 1000.0) } ?: "–"
 internal fun percent(r: Double?) = r?.let { "%.0f%%".format(it * 100) } ?: "–"
 
-/** [rungsOnB]: the rungs arm B ranks with now ("L0, L1, L2"). */
-internal fun experimentState(s: AbabSchedule?, v: AbabVerdict?, now: Long, rungsOnB: String, zone: ZoneId): ExperimentState {
+internal fun experimentState(s: AbabSchedule?, v: AbabVerdict?, now: Long, zone: ZoneId): ExperimentState {
     val date = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
-    val explainer = "A = L0 with sticky slots. B = rungs on now ($rungsOnB). Arms switch Mondays at 00:00."
+    val explainer = "In A weeks habit alone ranks the row. In B weeks what Augur learned does. They switch Mondays at 00:00."
     val rule = "Passes if B beats A in every B week on median unlock-to-app time and search share."
     if (s == null || v == null) {
         return ExperimentState(
@@ -46,7 +45,7 @@ internal fun experimentState(s: AbabSchedule?, v: AbabVerdict?, now: Long, rungs
         val m = w.metrics
         WeekRow(
             week = "W${w.index + 1}", arm = w.arm.name, from = date.format(Instant.ofEpochMilli(w.start)),
-            unlock = seconds(m?.unlockMedianMs), search = percent(m?.searchShare), top4 = percent(m?.top4),
+            unlock = seconds(m?.unlockMedianMs), search = percent(m?.searchShare), onRow = percent(m?.onRow),
             current = state == AbabSchedule.State.RUNNING && week == w.index,
         )
     }
@@ -66,7 +65,7 @@ internal fun experimentState(s: AbabSchedule?, v: AbabVerdict?, now: Long, rungs
         AbabSchedule.State.SCHEDULED -> "Nothing changes until Monday."
         AbabSchedule.State.STOPPED -> "Stopped early: no verdict. The weeks it ran are kept."
         AbabSchedule.State.FINISHED -> if (verdict == true) "B beat A in both B weeks." else
-            "B didn't beat A in every B week. The design doc's kill criterion applies: keep L0 with sticky slots."
+            "B didn't beat A in every B week: habit alone does as well."
     }
     val note = listOf(progress, checks.takeIf { it.isNotEmpty() }?.let { "$it." }, rule).filterNotNull().joinToString(" ")
     val active = state == AbabSchedule.State.RUNNING || state == AbabSchedule.State.SCHEDULED
@@ -104,17 +103,16 @@ internal fun scorecardState(
     moments: Pair<MomentStats, MomentStats>? = null,
 ): ScorecardState {
     val date = DateTimeFormatter.ofPattern("EEE d MMM").withZone(zone)
-    val rate = thisWeek.top4
+    val rate = thisWeek.onRow
     val headline = if (rate == null) "No home launches yet this week"
     else "Your next app was in the row ${kotlin.math.round(rate * 10).toInt()} times in 10"
     fun unlock(m: LiveStats) = if (m.unlockMedianMs == null) "–" else "${seconds(m.unlockMedianMs)} · p75 ${seconds(m.unlockP75Ms)}"
-    fun churn(m: LiveStats) = m.churn?.let { "%.2f".format(it) } ?: "–"
     fun corr(m: LiveStats) = "${m.corrections}" + (m.correctionRate?.let { " · %.0f%%".format(it * 100) } ?: "")
     val rows = listOf(
-        ScoreRow("Top-4 hit rate", percent(thisWeek.top4), percent(lastWeek.top4), "Home launches from the prediction row"),
+        ScoreRow("On the row", percent(thisWeek.onRow), percent(lastWeek.onRow), "Apps you looked for that were on the row's first page"),
+        ScoreRow("Second page", "${thisWeek.moreLaunches}", "${lastWeek.moreLaunches}", "Apps opened from the row's second page"),
         ScoreRow("Unlock → app", unlock(thisWeek), unlock(lastWeek), "Median time from unlock to the app you opened from home"),
         ScoreRow("Search share", percent(thisWeek.searchShare), percent(lastWeek.searchShare), "Home launches through search or the A–Z list"),
-        ScoreRow("Slot churn", churn(thisWeek), churn(lastWeek), "Changed slots per screen-on (aim: under 1)"),
         ScoreRow("Corrections", corr(thisWeek), corr(lastWeek), "Not now and Never here, and per home visit"),
         ScoreRow("Bounce rate", bounceLine(moments?.first), bounceLine(moments?.second), "Row apps opened and left within 3 s, per slot. Twice in a row hides the app for a while"),
         ScoreRow("Ongoing returns", "${thisWeek.ongoingLaunches}", "${lastWeek.ongoingLaunches}", "Back to a task in progress from the pill (not counted in the hit rate)"),

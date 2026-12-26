@@ -15,9 +15,7 @@ import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.ClipSeen
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.engine.BoostTracker
 import com.muthukumar.augur.engine.ClipKind
-import com.muthukumar.augur.engine.Features
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,15 +52,13 @@ data class ClipChip(val kind: ClipKind, val clipTs: Long, val targets: List<Clip
  * text is read only when the chip is tapped.
  *
  * - Each clip is offered once: on the first return home that sees it. Leaving home ends it.
- * - Each clip seen is logged as a `ClipSeen` row (type and age, never text). Launches made while
- *   it is fresh count `clip:<type>` in L2, so the engine learns where *you* take each type.
+ * - Each clip seen is logged as a `ClipSeen` row (type and age, never text).
  */
 @Singleton
 class ClipWatcher @Inject constructor(
     @ApplicationContext private val context: Context,
     private val db: AugurDatabase,
     private val catalog: AppCatalog,
-    private val predictor: Predictor,
     private val launcher: AppLauncher,
     private val settings: SettingsStore,
     private val clock: Clock,
@@ -71,13 +67,8 @@ class ClipWatcher @Inject constructor(
     private val _chip = MutableStateFlow<ClipChip?>(null)
     val chip: StateFlow<ClipChip?> = _chip.asStateFlow()
 
-    /** The newest classified clip home has seen (kind, copied at), for the row's context. */
-    @Volatile private var last: Pair<ClipKind, Long>? = null
     /** The clip already offered (its timestamp): once per clip. */
     @Volatile private var offered = 0L
-
-    /** The fresh clip's type at [now] for ranking, or null. */
-    fun freshKind(now: Long): String? = last?.takeIf { now - it.second in 0..ClipKind.FRESH_MS }?.first?.name
 
     /** Home got window focus: look at the clip's description. */
     suspend fun check() {
@@ -91,7 +82,6 @@ class ClipWatcher @Inject constructor(
         if (d.classificationStatus != ClipDescription.CLASSIFICATION_COMPLETE) return
         offered = ts
         val kind = kindOf(d) ?: return
-        last = kind to ts
         runCatching { db.logDao().insertClip(ClipSeen(0, now, ts, kind.name)) }
         val targets = targets(kind)
         if (targets.isNotEmpty()) _chip.value = ClipChip(kind, ts, targets)
@@ -122,10 +112,7 @@ class ClipWatcher @Inject constructor(
     ).map { (k, type) -> k to runCatching { d.getConfidenceScore(type) }.getOrDefault(0f) }
         .filter { it.second >= MIN_CONFIDENCE }.maxByOrNull { it.second }?.first
 
-    /**
-     * The apps that take [kind], best first: the one you've taken this type to most (L2's
-     * `clip:<type>` count), then the system default, then the app you open most (L0).
-     */
+    /** The apps that take [kind], best first: the one you've opened clips in most, then the system default. */
     private suspend fun targets(kind: ClipKind): List<ClipTarget> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val labels = catalog.apps.value.associate { it.pkg to it.label }
@@ -137,13 +124,9 @@ class ClipWatcher @Inject constructor(
                 .filter { it in labels && it != context.packageName }
                 .map { Triple(ClipTarget(it, labels.getValue(it), a), it == default, a.ordinal) }
         }.distinctBy { it.first.pkg to it.first.action }
-        val counts = runCatching { predictor.engine().counts }.getOrNull()
-        val now = clock.millis()
+        val opened = db.logDao().clipLaunches().groupingBy { it }.eachCount()
         raw.sortedWith(
-            compareByDescending<Triple<ClipTarget, Boolean, Int>> { counts?.feature(Features.clip(kind.name), it.first.pkg) ?: 0.0 }
-                .thenByDescending { it.second }
-                .thenBy { it.third }
-                .thenByDescending { counts?.decayedAt(it.first.pkg, now) ?: 0.0 },
+            compareByDescending<Triple<ClipTarget, Boolean, Int>> { opened[it.first.pkg] ?: 0 }.thenByDescending { it.second }.thenBy { it.third },
         ).map { it.first }
     }
 
@@ -270,14 +253,13 @@ data class Person(val shortcut: ShortcutEntry, val sender: String) {
  * People, not just apps (step 5 idea 3). A cached conversation shortcut is a `pkg/shortcutId`
  * candidate like any shortcut. The listener logs each conversation notification's sender as a salted
  * hash of (app, shortcut id), so a person's shortcut and their messages match without a name being
- * stored. A person whose message just came gets the notification boost under their own key.
+ * stored.
  */
 @Singleton
 class PeopleSource @Inject constructor(
     private val catalog: AppCatalog,
     private val hasher: SenderHasher,
     private val db: AugurDatabase,
-    private val boost: BoostSource,
     private val clock: Clock,
 ) {
     private val mutex = Mutex()
@@ -289,13 +271,6 @@ class PeopleSource @Inject constructor(
             cached?.takeIf { it.first === shortcuts }?.second
                 ?: shortcuts.map { Person(it, hasher.hash(it.pkg, it.id)) }.also { cached = shortcuts to it }
         }
-    }
-
-    /** People boosted at [now] (a fresh message from someone you often reply to), by candidate key. */
-    suspend fun boosted(people: List<Person>, now: Long = clock.millis()): Map<String, Double> {
-        if (people.isEmpty()) return emptyMap()
-        val bySender = people.associateBy { it.shortcut.pkg to it.sender }
-        return boost.boostedSenders(now).mapNotNull { (k, r) -> bySender[k]?.let { it.key to r } }.toMap()
     }
 
     /**
@@ -312,9 +287,9 @@ class PeopleSource @Inject constructor(
         }
     }
 
-    /** The newest notification per sender in the last 30 days, for ordering the People line. */
+    /** The newest notification per sender while they are still [recent], for ordering the People line. */
     suspend fun lastHeard(now: Long = clock.millis()): Map<String, Long> =
-        db.logDao().latestBySender(now - BoostTracker.LOOKBACK_MS).associate { it.sender to it.ts }
+        db.logDao().latestBySender(now - PEOPLE_RECENT_MS).associate { it.sender to it.ts }
 }
 
 /** How long a person stays offered after you last opened, heard from or wrote to them. */
