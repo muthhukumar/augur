@@ -10,7 +10,6 @@ import com.muthukumar.augur.core.data.ContextSnapshot
 import com.muthukumar.augur.core.data.FeedbackKind
 import com.muthukumar.augur.core.data.HomeLayouts
 import com.muthukumar.augur.core.data.HourOfWeek
-import com.muthukumar.augur.core.data.Mode
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.UsageSeed
 import com.muthukumar.augur.core.data.WidgetSlot
@@ -23,7 +22,6 @@ import com.muthukumar.augur.engine.LaunchFeatures
 import com.muthukumar.augur.engine.Ranked
 import com.muthukumar.augur.engine.RankedBy
 import com.muthukumar.augur.engine.Rung
-import com.muthukumar.augur.engine.SlotAssigner
 import com.muthukumar.augur.engine.TileModel
 import com.muthukumar.augur.engine.render
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -45,14 +43,21 @@ import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** One thing the row or the zero-query grid shows: an app, or a shortcut with its app, plus its "why". */
-data class RowEntry(val ranked: Ranked, val app: AppEntry, val shortcut: ShortcutEntry?, val why: String?) {
+/** One thing the row shows: an app, or a shortcut with its app, plus its "why". */
+data class RowEntry(
+    val ranked: Ranked,
+    val app: AppEntry,
+    val shortcut: ShortcutEntry?,
+    val why: String?,
+    /** Its opens in each hour of the day over the last 8 weeks, for the biggest tile; empty for the others. */
+    val hours: List<Int> = emptyList(),
+) {
     val key: String get() = ranked.cand.key
     val label: String get() = shortcut?.label ?: app.label
     val slot: Int get() = ranked.slot
 }
 
-/** A tile the actions strip offers, with its "why". */
+/** A quick action the search bar offers, with its "why". */
 data class TileSuggestion(val tile: Tile, val ranked: Ranked, val why: String?) {
     val key: String get() = ranked.cand.key
 }
@@ -61,13 +66,12 @@ data class TileSuggestion(val tile: Tile, val ranked: Ranked, val why: String?) 
 data class WidgetRank(val widgetId: Int, val pkg: String, val p: Double, val why: String?)
 
 /**
- * Everything home shows for one moment: the row's slots (null = empty), the next ranks for its second
- * page, the best 8 for the zero-query grid, `p` per candidate key (search ties), and the widget order.
+ * Everything home shows for one moment: the row's slots (null = empty), the next ranks behind it, `p`
+ * per candidate key (search ties), and the widget order.
  */
 data class LiveRow(
     val slots: List<RowEntry?>,
     val more: List<RowEntry>,
-    val top8: List<RowEntry>,
     val p: Map<String, Double>,
     val widgets: List<WidgetRank>,
     val ctx: Ctx,
@@ -76,12 +80,25 @@ data class LiveRow(
     val placeName: String?,
     /** Whether the row was ranked with what Augur learned or by habit alone. */
     val rankedBy: RankedBy = RankedBy.LEARNED,
-    /** The confirmed mode this context matches (its chip, dock and widget), if any. */
-    val mode: Mode? = null,
-    /** The actions strip (launcher step 4): ranked with the row and frozen with it. */
+    /** The quick actions: ranked with the row and frozen with it. */
     val tiles: List<TileSuggestion> = emptyList(),
 ) {
     val keys: List<String?> get() = slots.map { it?.key }
+
+    /** Whether one app stands out: it is the likely one about once in three. Then the row gives it the big tile. */
+    val sure: Boolean get() = (slots.firstOrNull()?.ranked?.p ?: 0.0) > SURE
+
+    /** The row with [n] slots, for a layout that changed since it was ranked. */
+    fun fitted(n: Int): LiveRow {
+        if (n == slots.size) return this
+        val all = slots + more
+        return copy(
+            slots = List(n) { i -> all.getOrNull(i)?.let { it.copy(ranked = it.ranked.copy(slot = i + 1)) } },
+            more = all.drop(n).filterNotNull(),
+        )
+    }
+
+    companion object { const val SURE = 0.3 }
 }
 
 /**
@@ -97,13 +114,15 @@ data class LiveRow(
  * - [clear] (a correction) empties only that slot.
  *
  * [row] is what home shows and changes only on those three events. [latest] is the freshest
- * ranking, for what isn't on screen (corrections' context, the search grid, widget order).
+ * ranking, for what isn't on screen (corrections' context, search ties, widget order).
  */
 class RowGate(
     private val scope: CoroutineScope,
     private val now: () -> Long,
     private val prepare: suspend () -> (() -> LiveRow?)?,
     private val beforeRefine: suspend () -> Unit = {},
+    /** Waits for whatever kept a ranking from being made: it returns null while the log is being read. */
+    private val settle: suspend () -> Unit = {},
     private val refineMs: Long = 500L,
 ) {
     private val _row = MutableStateFlow<LiveRow?>(null)
@@ -125,8 +144,8 @@ class RowGate(
     }
 
     /**
-     * [bounced] (step 5 idea 2): the key of a row app that was tapped and left at once, again. On this
-     * return its slot goes to the next candidate the row doesn't show, before the first frame.
+     * [bounced]: the key of a row app that was tapped and left at once, again. On this return its slot
+     * goes to the next candidate the row doesn't show, before the first frame.
      */
     fun onShown(bounced: String? = null) {
         visible = true
@@ -141,7 +160,8 @@ class RowGate(
         job = scope.launch {
             beforeRefine()
             val rank = prepare() ?: return@launch
-            val fresh = rank()?.let { f -> bouncedSlot?.let { f.filling(it) } ?: f } ?: return@launch
+            val ranked = rank() ?: run { settle(); rank() } ?: return@launch
+            val fresh = bouncedSlot?.let { ranked.filling(it) } ?: ranked
             latest = fresh
             val current = _row.value
             when {
@@ -166,7 +186,7 @@ class RowGate(
         latest = r
     }
 
-    /** [key]'s slot goes to the best candidate behind the row (ranks 5–8 first); the rest stay put. */
+    /** [key]'s slot goes to the best candidate behind the row; the rest stay put. */
     private fun LiveRow.replacing(key: String): LiveRow {
         val i = slots.indexOfFirst { it?.key == key }
         if (i < 0) return without(key)
@@ -176,11 +196,10 @@ class RowGate(
         return copy(
             slots = slots.mapIndexed { j, e -> if (j == i) moved else e },
             more = more.filter { it.key != key && it.key != next?.key },
-            top8 = top8.filter { it.key != key },
         )
     }
 
-    /** Slot [i] (0-based), if the ranking left it empty, takes the best of ranks 5–8 (a bounce's slot is never left blank). */
+    /** Slot [i] (0-based), if the ranking left it empty, takes the best behind the row (a bounce's slot is never left blank). */
     private fun LiveRow.filling(i: Int): LiveRow {
         if (i >= slots.size || slots[i] != null) return this
         val next = more.firstOrNull() ?: return this
@@ -193,7 +212,6 @@ class RowGate(
     private fun LiveRow.without(key: String) = copy(
         slots = slots.map { e -> e?.takeIf { it.key != key } },
         more = more.filter { it.key != key },
-        top8 = top8.filter { it.key != key },
         tiles = tiles.filter { it.key != key },
     )
 }
@@ -208,11 +226,8 @@ private class Prepared(
     val labels: Map<String, String>,
     val places: Map<Long, String?>,
     val snapshot: ContextSnapshot,
-    /** Slots that keep their place: each key's usual slot, or null when that is off. */
-    val usual: Map<String, Int>?,
     val widgets: List<WidgetRank>,
     val tiles: List<TileSuggestion>,
-    val mode: Mode?,
 )
 
 /**
@@ -228,7 +243,6 @@ class RowController @Inject constructor(
     private val sampler: ContextSampler,
     private val session: HomeSession,
     private val db: AugurDatabase,
-    private val modes: ModeRepository,
     private val settings: SettingsStore,
     private val tileRanker: TileRanker,
     private val tileController: TileController,
@@ -241,14 +255,12 @@ class RowController @Inject constructor(
     private val preparing = Mutex()
     private val power = context.getSystemService(PowerManager::class.java)
 
-    /** The row app launched last from the row (step 5 idea 2: a quick return is a bounce). */
+    /** The row app launched last from the row: a quick return is a bounce. */
     private data class RowLaunch(val key: String, val slot: Int, val ts: Long)
     @Volatile private var lastRowLaunch: RowLaunch? = null
     /** The latest bounce (key, ts): only a second one in a row moves the app out of its slot. */
     @Volatile private var lastBounce: Pair<String, Long>? = null
     @Volatile private var bounceWrite: Job? = null
-    /** Slots that keep their place: each key's usual slot, and the hour it was read. */
-    @Volatile private var usual: Pair<Long, Map<String, Int>>? = null
     /** Home was in front when the screen went off: the next time it shows is after an unlock, whatever was opened before. */
     @Volatile private var leftLocked = false
 
@@ -257,11 +269,12 @@ class RowController @Inject constructor(
         now = clock::millis,
         prepare = { runCatching { prepare() }.onFailure { android.util.Log.w("AugurRow", "prepare", it) }.getOrNull() },
         beforeRefine = { session.awaitIngest(INGEST_WAIT_MS) },
+        settle = predictor::refresh,
     )
 
     val row: StateFlow<LiveRow?> = gate.row
 
-    /** The freshest ranking (context, grid, widget order); the visible slots are [row]'s. */
+    /** The freshest ranking (context, search ties, widget order); the visible slots are [row]'s. */
     fun latest(): LiveRow? = gate.latest
 
     /** Home went out of sight (`onStop`, which includes the screen turning off). */
@@ -270,7 +283,7 @@ class RowController @Inject constructor(
         gate.onHidden()
     }
 
-    /** A row app was tapped in [slot] (1-based, page two included). */
+    /** A row app was tapped in [slot] (1-based). */
     fun launched(key: String, slot: Int) {
         lastRowLaunch = RowLaunch(key, slot, clock.millis())
     }
@@ -316,13 +329,11 @@ class RowController @Inject constructor(
         val stored = settings.data.first()
         val layout = HomeLayouts.of(stored)
         val policy = predictor.policy()
-        val mode = modes.mode(snapshot.modeId)
 
         val apps = catalog.apps.value.distinctBy { it.pkg }
-        // Docked apps are one tap away, so they aren't candidates: the mode's own dock while it applies.
-        // Only the slots the layout shows: an app pinned past the dock's size isn't one tap away.
-        val docked = mode?.dockPkgs?.takeIf { it.isNotEmpty() }?.take(layout.dockSlots)
-            ?: db.homeDao().appMetaList().filter { (it.pinnedSlot ?: Int.MAX_VALUE) < layout.dockSlots }.sortedBy { it.pinnedSlot }.map { it.pkg }
+        // Docked apps are one tap away, so they aren't candidates. Only the slots the layout shows:
+        // an app pinned past the dock's size isn't one tap away.
+        val docked = db.homeDao().appMetaList().filter { (it.pinnedSlot ?: Int.MAX_VALUE) < layout.dockSlots }.map { it.pkg }.toSet()
         val shortcuts = shortcutCandidates() + personCandidates()
         bounceWrite?.join()
         val filters = corrections.filters(ctx)
@@ -333,8 +344,6 @@ class RowController @Inject constructor(
             tileRanker.strip(ctx, tileController.states.value, filters)
         }.onFailure { android.util.Log.w("AugurTiles", "strip", it) }.getOrDefault(emptyList())
             .mapNotNull { r -> TileModel.tileOf(r.cand.key)?.let(Tile::of)?.let { TileSuggestion(it, r, r.reason?.render({ k -> labels[k.substringBefore('/')] ?: k }, { id -> places[id] }, tile = true)) } }
-        // Slots that keep their place (idea 5): behind its switch, never during an experiment.
-        val sticky = stored.stickySlots && !stored.rowSizeLocked(snapshot.ts)
 
         val p = Prepared(
             policy = policy,
@@ -345,10 +354,8 @@ class RowController @Inject constructor(
             labels = labels,
             places = places,
             snapshot = snapshot,
-            usual = if (sticky) usualSlots(snapshot.ts, layout.rowSlots) else null,
             widgets = widgetRanker.rank(ctx, db.homeDao().widgetList()) { places[it] },
             tiles = tiles,
-            mode = mode,
         );
         { rank(p) }
     }
@@ -360,42 +367,32 @@ class RowController @Inject constructor(
             ts = now, hourOfWeek = HourOfWeek.of(now, zone), isWeekend = HourOfWeek.isWeekend(now, zone), placeId = sampler.place(now) ?: p.snapshot.placeId,
         )
         val ctx = snapshot.toCtx()
-        val (ranked, ranker) = predictor.row(ctx, p.cands, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
-        val row = p.usual?.let { SlotAssigner.apply(ranker, it) } ?: ranker
+        val (ranked, row, firstHours) = predictor.row(ctx, p.cands, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
         fun entry(r: Ranked): RowEntry? {
             val app = p.apps[r.cand.pkg] ?: return null
             val s = if (r.cand.shortcutId == null) null else p.shortcuts[r.cand.key] ?: return null
-            return RowEntry(r, app, s, r.reason?.render({ p.labels[it.substringBefore('/')] ?: it }, { p.places[it] }))
+            val why = r.reason?.render({ p.labels[it.substringBefore('/')] ?: it }, { p.places[it] })
+            return RowEntry(r, app, s, why, if (r.slot == 1) firstHours else emptyList())
         }
         return LiveRow(
             slots = row.slots.map { it?.let(::entry) },
             more = row.more.mapNotNull(::entry),
-            top8 = ranked.filterNot { p.filters.removes(it.cand) }.take(8).mapNotNull(::entry),
             p = ranked.associate { it.cand.key to it.p },
             widgets = p.widgets,
             ctx = ctx,
             snapshot = snapshot,
             placeName = ctx.placeId?.let { p.places[it] },
             rankedBy = p.policy.rankedBy,
-            mode = p.mode,
             tiles = p.tiles,
         )
     }
 
-    /** People (idea 3) who are row candidates: opened through Augur at least once and used in the last 14 days. */
+    /** People who are row candidates: opened through Augur at least once and used in the last 14 days. */
     private suspend fun personCandidates(): Map<String, ShortcutEntry> {
         val persons = runCatching { people.all() }.getOrDefault(emptyList())
         if (persons.isEmpty()) return emptyMap()
         val opened = db.logDao().frequentShortcuts(PERSON_MIN_LAUNCHES).map { "${it.pkg}/${it.shortcutId}" }.toSet()
         return people.recent(persons.filter { it.key in opened }).associate { it.key to it.shortcut }
-    }
-
-    /** The 0-based slot each key was opened from most over the last 8 weeks, read at most hourly. */
-    private suspend fun usualSlots(now: Long, slots: Int): Map<String, Int> {
-        val hour = now / HOUR_MS
-        usual?.takeIf { it.first == hour }?.let { return it.second }
-        val counts = db.logDao().slotCounts(now - USUAL_WINDOW_MS, slots).map { Triple(it.key, it.slot, it.n) }
-        return SlotAssigner.usual(counts).also { usual = hour to it }
     }
 
     /** Shortcuts launched through Augur 3+ times that still exist, by `pkg/shortcutId`. */
@@ -410,8 +407,6 @@ class RowController @Inject constructor(
         const val CATALOG_WAIT_MS = 2_000L
         const val SHORTCUT_MIN_LAUNCHES = 3
         const val PERSON_MIN_LAUNCHES = 1
-        const val HOUR_MS = 60 * 60 * 1000L
-        const val USUAL_WINDOW_MS = 8L * 7 * 24 * HOUR_MS
     }
 }
 

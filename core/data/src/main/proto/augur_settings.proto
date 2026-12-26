@@ -3,13 +3,15 @@ syntax = "proto3";
 option java_package = "com.muthukumar.augur.core.data.settings";
 option java_multiple_files = true;
 
-// Jetpack DataStore (Proto). M1: ingestion and motion state. M2: onboarding, focus hours, home
-// card dismissals. Flags, thresholds and experiment state join it in later milestones.
+// Everything Augur keeps outside the database (Jetpack DataStore): where the log was read up to,
+// onboarding, how home is laid out, and what the ranker learned.
 message AugurSettings {
-  // The flag ladder the learned ranker replaced: rungs, when replay last decided them, their manual
-  // overrides, and the thresholds that went with them.
-  reserved 11, 12, 17, 18;
-  reserved "rungs", "last_replay_ts", "override_log", "thresholds";
+  // 11, 12, 17, 18: the flag ladder the learned ranker replaced. 6: focus hours. 20-23: routines (modes).
+  // 24: the ABAB experiment. 25: the Sunday scorecard. 30: slots that keep their place. 31: the clipboard
+  // chip. 34: widget rows were turned to count up from the bottom.
+  reserved 6, 11, 12, 17, 18, 20 to 25, 30, 31, 34;
+  reserved "focus_days", "rungs", "last_replay_ts", "override_log", "thresholds", "mode_snoozed", "mode_declined",
+    "mode_detection_ts", "mode_detection_summary", "experiment", "scorecard_dismissed_week", "sticky_slots", "clip_chip_off", "widget_rows_up";
   // Query cursor for UsageStatsManager.queryEvents. Advanced only after the insert commits.
   int64 last_ingested_ts = 1;
   // Latest Activity Recognition transition (never polled). Name of a Motion enum value.
@@ -19,73 +21,51 @@ message AugurSettings {
   // still gets the motion it happened in.
   string previous_motion = 4;
 
-  // M2. Onboarding finished (step 6 passed).
+  // Onboarding finished.
   bool onboarded = 5;
-  // Focus hours, one entry per weekday the user set (day 0 = Monday). Empty until onboarding step 5.
-  repeated FocusDay focus_days = 6;
-  // The newest GAP marker the user swiped away; older gaps never show a card again.
+  // The newest GAP marker the user swiped away; older gaps never show again.
   int64 dismissed_gap_ts = 7;
   // Highest Launch.id of a home-originated launch ingestion has matched with its app's own resume.
   int64 last_counted_home_launch_id = 8;
   // Onboarding step 4 (notification access) was answered, granted or skipped.
   bool notification_step_done = 9;
-  // Current onboarding step (1–6; 0 = not started). Shared by both entry points, because granting
-  // the home role brings HomeActivity to the front mid-onboarding.
+  // Current onboarding step (1–6: welcome, app use, places, notifications, dock, default home; 0 = not
+  // started). Shared by both entry points, because granting the home role brings HomeActivity to the
+  // front mid-onboarding.
   int32 onboarding_step = 10;
 
   // 1 = the one-time repair ran: NonLaunchPackage filled from the existing log.
   int32 launch_repair_version = 13;
 
-  // M4. When onboarding finished; the first-run card shows for a week after it.
+  // When onboarding finished; home's now line says suggestions are still settling for a week after it.
   int64 onboarded_ts = 14;
-  // The first-run card was swiped away.
+  // That line was swiped away.
   bool first_run_dismissed = 15;
-  // Places the naming card has asked about (answered or skipped). Asked once per place.
+  // Places the now line has asked a name for (answered or skipped). Asked once per place.
   repeated int64 place_prompted = 16;
 
   // Per-install salt for hashing notification senders (base64, made on first use).
   string sender_salt = 19;
-  // Mode proposals answered "Not now": asked again after until_ts.
-  repeated ModeSnooze mode_snoozed = 20;
-  // Signatures of modes the user deleted: never proposed again.
-  repeated string mode_declined = 21;
-  // The weekly ModeDetector run, shown in Settings.
-  int64 mode_detection_ts = 22;
-  string mode_detection_summary = 23;
-
-  // M6. The ABAB experiment (one at a time). start_ts = 0: none started.
-  Experiment experiment = 24;
-  // Start of the week (Monday 00:00) whose scorecard card was swiped away.
-  int64 scorecard_dismissed_week = 25;
-
   // Settings → Data. Event-log retention in days; 0 = keep forever (the spec's default).
   int32 retention_days = 26;
   // When the log was last pruned to retention_days (pruned at most daily).
   int64 last_prune_ts = 27;
 
-  // Launcher step 2. How home is laid out (edit mode, Settings → Home). Unset = the M0 layout.
+  // How home is laid out (each part's own menu). Unset = the default layout.
   HomeLayout home_layout = 28;
 
-  // Launcher step 4. Tiles: the strip's options and its replay gate.
+  // Quick actions.
   TileSettings tiles = 29;
 
-  // Launcher step 5. Slots that keep their place (idea 5): off until its own ABAB; never while an
-  // experiment is scheduled or running.
-  bool sticky_slots = 30;
-  // The clipboard chip (idea 1) and the ongoing pill (idea 4) are on unless these are set.
-  bool clip_chip_off = 31;
+  // Home's now line shows what is going on (music, a call, navigation) unless this is set.
   bool ongoing_pill_off = 32;
 
   // Launcher step 6. Wallpaper: home text over it, and the rhythm wallpaper's options.
   WallpaperSettings wallpaper = 33;
 
-  // Widget grid rows count up from the bottom (row 0 sits on the zone below the grid). Set once the
-  // saved slots, which counted down from the top, were converted.
-  bool widget_rows_up = 34;
-
   // The learned ranker's weekly check.
   RankerState ranker = 35;
-  // Settings → Intelligence: how much better an app must be to take another's slot. 0 = the default.
+  // Settings → Suggestions: how much better an app must be to take another's slot. 0 = the default.
   double row_stickiness = 36;
 }
 
@@ -107,49 +87,25 @@ message TileSettings {
   bool strip_off = 1;          // Settings → Home: "Suggested actions" turned off
   bool double_tap_off = 2;     // double-tap empty space to lock (on by default)
   string capture_pkg = 3;      // the app Capture sends to; empty = ask
-  // TileReplay's latest numbers (weekly). judged, gate_on and precision are unused since
-  // 2026-12-07: replay measures the quick actions but no longer hides them.
-  bool judged = 4;
-  bool gate_on = 5;
-  string reason = 6;
-  double hit_rate = 7;
-  double precision = 8;
-  int32 uses = 9;
-  int64 replay_ts = 10;
-  // Tiles hidden from the strip and search ("Hide this action").
+  // Replay's weekly numbers for the quick actions.
+  reserved 4 to 10;
+  reserved "judged", "gate_on", "reason", "hit_rate", "precision", "uses", "replay_ts";
+  // Actions never suggested ("Don't suggest this"). Search still finds them.
   repeated string hidden = 11;
   int32 lock_method = 12;      // 0 accessibility service, 1 device admin
 }
 
 // Home's zones and their options. Every field is written whenever the message is set.
 message HomeLayout {
-  // The bottom-anchored zones, top to bottom: names of HomeZone values (WIDGETS, CARD, ROW, DOCK, SEARCH).
+  // 6, 7, 9: the row before its tiles took their size from how sure Augur is. 2: hiding the widgets.
+  reserved 2, 6, 7, 9;
+  reserved "widgets_hidden", "row_slots", "row_lines", "icon_size";
+  // The bottom-anchored zones, top to bottom: names of HomeZone values (WIDGETS, ROW, DOCK, SEARCH).
   repeated string order = 1;
-  bool widgets_hidden = 2;
   int32 search = 3;        // 0 bottom (in `order`), 1 top of the screen, 2 hidden (swipe up still opens it)
   int32 dock_slots = 4;    // 0 = dock off, else 1-7
   bool dock_labels = 5;
-  int32 row_slots = 6;     // 0 = row off, else 1-6 (the "top-N" of the hit-rate metric)
-  int32 row_lines = 7;     // 1 or 2
   bool row_labels = 8;
-  int32 icon_size = 9;     // 0 small, 1 medium, 2 large
-}
-
-message Experiment {
-  int64 start_ts = 1;    // a Monday 00:00, local time
-  int64 stopped_ts = 2;  // 0 = not stopped
-  int64 created_ts = 3;  // when Start was tapped
-  string zone = 4;       // the time zone the weeks were laid out in
-}
-
-message ModeSnooze {
-  string signature = 1;
-  int64 until_ts = 2;
-}
-
-message FocusDay {
-  int32 day = 1;        // 0 = Monday … 6 = Sunday
-  bool enabled = 2;
-  int32 start_min = 3;  // minutes after 00:00
-  int32 end_min = 4;
+  bool row_hidden = 10;
+  int32 row_lines_of_tiles = 11;  // 1-3; 0 = the default, 3
 }

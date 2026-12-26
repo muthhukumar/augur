@@ -12,6 +12,7 @@
 #   RELEASE_STORE_PASSWORD    keystore password
 #   RELEASE_KEY_ALIAS         key alias
 #   RELEASE_KEY_PASSWORD      key password
+#   TINT_PACKAGES_TOKEN       classic token with read:packages, for Tint (dev.tint:tint) on GitHub Packages
 #   GOOGLE_SERVICES_JSON      optional: contents of app/google-services.json (Firebase apps keep it git-ignored)
 #
 # Optional repo variables:
@@ -114,7 +115,11 @@ jobs:
         env:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
+          TINT_PACKAGES_TOKEN: ${{ secrets.TINT_PACKAGES_TOKEN }}
         run: |
+          if [ -z "$TINT_PACKAGES_TOKEN" ]; then
+            echo "::error::This app uses Tint: add the TINT_PACKAGES_TOKEN secret (classic token, read:packages)"; exit 1
+          fi
           chmod +x gradlew
           ./gradlew ":$APP_MODULE:assembleRelease" -PnoBump --stacktrace
 

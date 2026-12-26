@@ -69,15 +69,15 @@ class PredictorTest {
     /** A screen session at [place] in which [pkgs] were opened from the row. */
     private suspend fun session(ts: Long, place: Long?, vararg pkgs: String) {
         val log = db.logDao()
-        val ctx = log.insertContext(ContextSnapshot(0, ts, HourOfWeek.of(ts, zone), false, place, Motion.STILL, false, false, 2, null, null))
-        val so = log.insertScreenOn(ScreenOn(0, ts, ts, ts, ctx, null))
+        val ctx = log.insertContext(ContextSnapshot(0, ts, HourOfWeek.of(ts, zone), false, place, Motion.STILL, false, false, 2, null))
+        val so = log.insertScreenOn(ScreenOn(0, ts, ts, ts, ctx))
         pkgs.forEachIndexed { i, p -> log.insertLaunch(Launch(0, ts + i * 60_000L, p, null, LaunchSource.PREDICTION_ROW, 1, so, true)) }
     }
 
     private suspend fun Predictor.scores(ts: Long, place: Long?): Map<String, Double> {
         refresh()
-        val ctx = ContextSnapshot(0, ts, HourOfWeek.of(ts, zone), false, place, Motion.STILL, false, false, 2, null, null).toCtx()
-        return row(ctx, apps.map { Cand(it) }, policy(), Filters(), emptyList())!!.first.associate { it.cand.key to it.p }
+        val ctx = ContextSnapshot(0, ts, HourOfWeek.of(ts, zone), false, place, Motion.STILL, false, false, 2, null).toCtx()
+        return row(ctx, apps.map { Cand(it) }, policy(), Filters(), emptyList())!!.ranked.associate { it.cand.key to it.p }
     }
 
     @Test fun `launches added later count the same as if they had been there from the start`() = runBlocking {

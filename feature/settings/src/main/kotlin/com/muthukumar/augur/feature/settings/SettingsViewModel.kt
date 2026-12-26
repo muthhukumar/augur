@@ -1,527 +1,429 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-
 package com.muthukumar.augur.feature.settings
 
-import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
-import com.muthukumar.augur.core.context.ModeDetectionJob
+import com.muthukumar.augur.core.context.CaptureTarget
+import com.muthukumar.augur.core.context.ContextSampler
+import com.muthukumar.augur.core.context.EventIngestor
+import com.muthukumar.augur.core.context.LearnStep
+import com.muthukumar.augur.core.context.LearnedSource
+import com.muthukumar.augur.core.context.LearningEraser
+import com.muthukumar.augur.core.context.LockMethod
+import com.muthukumar.augur.core.context.LogRetention
+import com.muthukumar.augur.core.context.MotionTracker
+import com.muthukumar.augur.core.context.PermissionState
+import com.muthukumar.augur.core.context.Permissions
+import com.muthukumar.augur.core.context.PlaceRepository
+import com.muthukumar.augur.core.context.ScreenLock
+import com.muthukumar.augur.core.context.Tile
+import com.muthukumar.augur.core.context.TileController
+import com.muthukumar.augur.core.context.WeeklyLearning
+import com.muthukumar.augur.core.data.AugurDatabase
+import com.muthukumar.augur.core.data.DatabaseExporter
 import com.muthukumar.augur.core.data.EvalDao
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.LearnDao
-import com.muthukumar.augur.core.data.Mode
-import com.muthukumar.augur.core.data.ModelInfo
+import com.muthukumar.augur.core.data.LogDao
+import com.muthukumar.augur.core.data.MaintenanceDao
+import com.muthukumar.augur.core.data.Motion
 import com.muthukumar.augur.core.data.Place
 import com.muthukumar.augur.core.data.PlaceDao
-import com.muthukumar.augur.core.data.ReplayResult
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.settings.AugurSettings
+import com.muthukumar.augur.core.data.settings.TileSettings
+import com.muthukumar.augur.core.data.settings.WallpaperSettings
 import com.muthukumar.augur.core.data.stickiness
-import com.muthukumar.augur.eval.ReplayRun
+import com.muthukumar.augur.core.design.HomeTextChoice
+import com.muthukumar.augur.engine.RhythmStyle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
-import com.muthukumar.augur.core.context.ababSchedule
-import com.muthukumar.augur.core.context.armAt
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Clock
-import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
-/** One ranking in the last weekly check: how often your app was on the row, and the same without your most-opened app. */
-data class CheckRow(val name: String, val onRow: String, val rest: String)
-
-data class IntelligenceState(
-    val header: String,
-    /** What ranks the row now, why, and what it was trained on. */
-    val rankedBy: String,
-    val reason: String,
-    val trained: String,
-    val checks: List<CheckRow>,
-    val modes: String,
-    val modesDetail: String,
-    /** A confirmed mode exists: the chip, dock and widget can follow it. */
-    val modesOn: Boolean,
-    /** How much better an app must be to take another's slot. */
-    val stickiness: Double,
-)
-
-/** A mode as Settings lists it. */
-data class ModeRow(val mode: Mode, val label: String)
-
-data class WidgetChoice(val id: Int, val label: String)
-
-/** One weekday's focus window in Settings → Focus (day 0 = Monday). */
-data class FocusDayRow(val day: Int, val enabled: Boolean, val startMin: Int, val endMin: Int) {
-    val window: String get() = if (!enabled) "Off" else "%02d:%02d–%02d:%02d".format(startMin / 60, startMin % 60, endMin / 60, endMin % 60)
-
-    companion object {
-        val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        /** Spec default: weekdays 09:00–13:00. */
-        fun defaults() = (0..6).map { FocusDayRow(it, it <= 4, 9 * 60, 13 * 60) }
-    }
+/** What a piece of work has to say when it is done. */
+sealed interface Told {
+    data class Note(val title: String, val detail: String? = null, val undo: (() -> Unit)? = null) : Told
+    data class Share(val file: File) : Told
 }
 
-/** Settings → Data's header line and the retention choice. */
-data class DataState(val summary: String, val retentionDays: Int, val busy: String? = null)
-
-/** Settings → Permissions: one row per permission. */
-data class PermissionRow(val key: String, val title: String, val granted: Boolean, val disables: String, val required: Boolean)
-
-private const val RHYTHM_SERVICE = "com.muthukumar.augur.RhythmWallpaperService"
-
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsStore,
-    evalDao: EvalDao,
-    private val learn: LearnDao,
-    private val placeDao: PlaceDao,
-    private val homeDao: HomeDao,
     private val catalog: AppCatalog,
-    private val experiment: com.muthukumar.augur.core.context.ExperimentControl,
-    private val metrics: com.muthukumar.augur.core.context.MetricsSource,
-    private val scorecard: com.muthukumar.augur.core.context.Scorecard,
-    private val log: com.muthukumar.augur.core.data.LogDao,
-    private val maintenance: com.muthukumar.augur.core.data.MaintenanceDao,
-    private val exporter: com.muthukumar.augur.core.data.DatabaseExporter,
-    private val retention: com.muthukumar.augur.core.context.LogRetention,
-    private val eraser: com.muthukumar.augur.core.context.LearningEraser,
-    private val permissionsReader: com.muthukumar.augur.core.context.Permissions,
-    private val screenLock: com.muthukumar.augur.core.context.ScreenLock,
-    private val dockStore: com.muthukumar.augur.core.context.DockStore,
-    private val tileController: com.muthukumar.augur.core.context.TileController,
+    private val homeDao: HomeDao,
+    private val placeDao: PlaceDao,
+    private val log: LogDao,
+    private val maintenance: MaintenanceDao,
+    evalDao: EvalDao,
+    private val learnDao: LearnDao,
+    private val learnedSource: LearnedSource,
+    private val weekly: WeeklyLearning,
+    private val tiles: TileController,
+    private val screenLock: ScreenLock,
+    private val permissionsReader: Permissions,
+    private val motionTracker: MotionTracker,
+    private val wallpapers: Wallpapers,
+    private val exporter: DatabaseExporter,
+    private val retention: LogRetention,
+    private val eraser: LearningEraser,
+    private val ingestor: EventIngestor,
+    private val placeRepository: PlaceRepository,
+    private val sampler: ContextSampler,
     private val clock: Clock,
-    private val zone: ZoneId,
+    val zone: ZoneId,
 ) : ViewModel() {
 
-    private val day = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm").withZone(zone)
+    private val results = Channel<Told>(Channel.BUFFERED)
+    val told: Flow<Told> = results.receiveAsFlow()
+    private fun tell(title: String, detail: String? = null, undo: (() -> Unit)? = null) { results.trySend(Told.Note(title, detail, undo)) }
 
-    // ---- Home → Actions (launcher step 4)
-
-    val tiles: StateFlow<com.muthukumar.augur.core.data.settings.TileSettings> =
-        settings.data.map { it.tiles }.stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.settings.TileSettings.getDefaultInstance())
-
-    /** The quick actions' status line: the user's switch, then replay's numbers. */
-    fun stripStatus(t: com.muthukumar.augur.core.data.settings.TileSettings): String {
-        if (t.stripOff) return "Off. Actions stay in the home menu and search."
-        val how = "The actions you use, topped up with the usual ones for the time of day. Shown in the search bar, or as chips above the row."
-        return if (t.replayTs == 0L) how else "$how ${t.reason}"
-    }
-
-    private fun updateTiles(f: (com.muthukumar.augur.core.data.settings.TileSettings.Builder) -> Unit) = viewModelScope.launch {
-        settings.updateData { s -> s.toBuilder().setTiles(s.tiles.toBuilder().also(f)).build() }
-    }
-
-    fun setStrip(on: Boolean) = updateTiles { it.setStripOff(!on) }
-
-    // ---- Home → Wallpaper (launcher step 6)
-
-    data class WallpaperPrefs(
-        val homeText: com.muthukumar.augur.core.design.HomeTextChoice,
-        val style: com.muthukumar.augur.engine.RhythmStyle,
-        val rise: Boolean,
-    )
-
-    val wallpaperPrefs: StateFlow<WallpaperPrefs> = settings.data.map {
-        WallpaperPrefs(
-            com.muthukumar.augur.core.design.HomeTextChoice.entries.getOrElse(it.wallpaper.homeText) { com.muthukumar.augur.core.design.HomeTextChoice.AUTO },
-            com.muthukumar.augur.engine.RhythmStyle.entries.getOrElse(it.wallpaper.rhythmStyle) { com.muthukumar.augur.engine.RhythmStyle.RING },
-            it.wallpaper.rhythmRise,
-        )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, WallpaperPrefs(com.muthukumar.augur.core.design.HomeTextChoice.AUTO, com.muthukumar.augur.engine.RhythmStyle.RING, false))
-
-    private fun updateWallpaper(f: (com.muthukumar.augur.core.data.settings.WallpaperSettings.Builder) -> Unit) = viewModelScope.launch {
-        settings.updateData { s -> s.toBuilder().setWallpaper(s.wallpaper.toBuilder().also(f).build()).build() }
-    }
-    fun setHomeText(c: com.muthukumar.augur.core.design.HomeTextChoice) = updateWallpaper { it.setHomeText(c.ordinal) }
-    fun setRhythmStyle(st: com.muthukumar.augur.engine.RhythmStyle) = updateWallpaper { it.setRhythmStyle(st.ordinal) }
-    fun setRhythmRise(on: Boolean) = updateWallpaper { it.setRhythmRise(on) }
-
-    /** The rhythm wallpaper's component (the service lives in the app module). */
-    val rhythmComponent: android.content.ComponentName get() = android.content.ComponentName(context.packageName, RHYTHM_SERVICE)
-
-    /** What's on home now, and the tone home picks over it. Read on resume (wallpapers change outside Augur). */
-    data class WallpaperNow(val kind: String, val rhythm: Boolean, val tone: com.muthukumar.augur.core.design.HomeTone?, val hint: String)
-
-    private val _wallpaperNow = MutableStateFlow<WallpaperNow?>(null)
-    val wallpaperNow: StateFlow<WallpaperNow?> = _wallpaperNow.asStateFlow()
-
-    fun refreshWallpaper() = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-        val wm = android.app.WallpaperManager.getInstance(context)
-        val info = runCatching { wm.wallpaperInfo }.getOrNull()
-        val rhythm = info?.component == rhythmComponent
-        val kind = when {
-            rhythm -> "Rhythm"
-            info != null -> "Live: ${runCatching { info.loadLabel(context.packageManager).toString() }.getOrDefault(info.packageName)}"
-            else -> "Image"
-        }
-        val colors = runCatching { wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM) }.getOrNull()
-        val dark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val supportsDark = colors?.let { (it.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0 }
-        val lum = colors?.primaryColor?.toArgb()?.let(com.muthukumar.augur.core.design.HomeLegibility::luminance)
-        val choice = wallpaperPrefs.value.homeText
-        val tone = com.muthukumar.augur.core.design.HomeLegibility.of(choice, supportsDark, lum, dark)
-        val hint = when {
-            colors == null -> "Android didn't share this wallpaper's colours, so home follows the system theme."
-            choice != com.muthukumar.augur.core.design.HomeTextChoice.AUTO -> "Set by you: ${if (tone.lightText) "light" else "dark"} text."
-            supportsDark == true -> "This wallpaper is light, so home uses dark text."
-            else -> "This wallpaper is dark, so home uses light text."
-        } + " Scrim behind the row and dock: ${(tone.scrimAlpha * 100).toInt()} %."
-        _wallpaperNow.value = WallpaperNow(kind, rhythm, tone, hint)
-    }
-
-    /** Decodes a gallery image for cropping, its longer side at most [maxSide] px. */
-    suspend fun decodeImage(uri: android.net.Uri, maxSide: Int): android.graphics.Bitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
-            android.graphics.ImageDecoder.decodeBitmap(src) { d, info, _ ->
-                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                d.setTargetSampleSize(CropMath.sampleSize(info.size.width, info.size.height, maxSide))
-            }
-        }.onFailure { android.util.Log.w("AugurWallpaper", "decode failed", it) }.getOrNull()
-    }
-
-    /** Home, lock or both: `WallpaperManager.FLAG_*`. */
-    enum class WallpaperTarget(val label: String, val flags: Int) {
-        HOME("Home", android.app.WallpaperManager.FLAG_SYSTEM),
-        LOCK("Lock", android.app.WallpaperManager.FLAG_LOCK),
-        BOTH("Both", android.app.WallpaperManager.FLAG_SYSTEM or android.app.WallpaperManager.FLAG_LOCK),
-    }
-
-    /** Sets [bitmap] cropped to [crop]; false if Android refused. */
-    suspend fun setImage(bitmap: android.graphics.Bitmap, crop: CropRect, target: WallpaperTarget): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            val rect = android.graphics.Rect(crop.left, crop.top, crop.right, crop.bottom)
-            android.app.WallpaperManager.getInstance(context).setBitmap(bitmap, rect, true, target.flags) != 0
-        }.onFailure { android.util.Log.w("AugurWallpaper", "setBitmap failed", it) }.getOrDefault(false)
-            .also { refreshWallpaper() }
-    }
-
-    // ---- Home → Moments (launcher step 5)
-
-    data class MomentSettings(val clipChip: Boolean, val ongoingPill: Boolean, val stickySlots: Boolean, val experimentLocked: Boolean)
-
-    val moments: StateFlow<MomentSettings> = settings.data.map {
-        MomentSettings(!it.clipChipOff, !it.ongoingPillOff, it.stickySlots, com.muthukumar.augur.core.context.rowSizeLockedAt(it, clock.millis()))
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, MomentSettings(true, true, false, false))
-
-    fun setClipChip(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setClipChipOff(!on).build() } }
-    fun setOngoingPill(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setOngoingPillOff(!on).build() } }
-    fun setStickySlots(on: Boolean) = viewModelScope.launch { settings.updateData { it.toBuilder().setStickySlots(on).build() } }
-    fun setDoubleTap(on: Boolean) = updateTiles { it.setDoubleTapOff(!on) }
-
-    /** Switches how the screen is locked and returns the system screen to turn it on, if it isn't. */
-    fun setLockMethod(i: Int): android.content.Intent? {
-        val m = com.muthukumar.augur.core.context.LockMethod.of(i)
-        viewModelScope.launch { screenLock.use(m) }
-        return lockGrant(i)
-    }
-
-    fun lockGrant(i: Int): android.content.Intent? {
-        val m = com.muthukumar.augur.core.context.LockMethod.of(i)
-        return if (screenLock.ready(m)) null else screenLock.grantIntent(m)
-    }
-
-    /** What the chosen way to lock costs, in a sentence or two. */
-    fun lockNote(i: Int): String = when (com.muthukumar.augur.core.context.LockMethod.of(i)) {
-        com.muthukumar.augur.core.context.LockMethod.DEVICE_ADMIN ->
-            "No accessibility service, so banking and payment apps don't object. Android asks for your PIN at the next unlock instead of your fingerprint."
-        else -> if (screenLock.onDemand) {
-            "On demand: the service is switched on only while it locks, so other apps don't see it. Fingerprint keeps working."
-        } else {
-            "Fingerprint keeps working, but some banking and payment apps refuse to open while an accessibility service is on. " +
-                "To keep both, run once from a computer: adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
-        }
-    }
-    fun showTile(id: String) = updateTiles { b -> val keep = b.hiddenList.filter { it != id }; b.clearHidden().addAllHidden(keep) }
-    fun captureTargets(): List<com.muthukumar.augur.core.context.CaptureTarget> = tileController.captureTargets()
-    fun setCapture(pkg: String?) = viewModelScope.launch { tileController.setCapture(pkg) }
-    private val date = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
-
-    val intelligence: StateFlow<IntelligenceState?> =
-        combine(settings.data, evalDao.latestRun(), learn.latestModelInfo(), learn.modes()) { s, run, model, modes ->
-            intelligenceState(s, run, model, modes, zone)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val places: StateFlow<List<Place>> = placeDao.places().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val modes: StateFlow<List<ModeRow>> = combine(learn.modes(), placeDao.places()) { all, places ->
-        val names = places.associate { it.id to it.name }
-        all.map { ModeRow(it, ModeDetectionJob.label(it) { id -> names[id] }) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val detection: StateFlow<String> = settings.data.map { s ->
-        if (s.modeDetectionTs == 0L) "Routines are looked for weekly, while the phone charges."
-        else "Last checked ${day.format(Instant.ofEpochMilli(s.modeDetectionTs))}: ${s.modeDetectionSummary}."
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    private fun <T> Flow<T>.shown(first: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), first)
 
     val apps: StateFlow<List<AppEntry>> = catalog.apps
-
-    val widgets: StateFlow<List<WidgetChoice>> = homeDao.widgets().map { slots ->
-        val awm = AppWidgetManager.getInstance(context)
-        slots.mapNotNull { w -> awm.getAppWidgetInfo(w.appWidgetId)?.let { WidgetChoice(w.appWidgetId, it.loadLabel(context.packageManager)) } }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    /** Re-read on every open of Experiment or Scorecard (the metrics come from the raw tables). */
-    private val refresh = MutableStateFlow(0)
-    fun refresh() { refresh.value++ }
-
-    val experimentState: StateFlow<ExperimentState?> = combine(settings.data, refresh) { s, _ -> s }.mapLatest { s ->
-        val now = clock.millis()
-        val schedule = s.ababSchedule()
-        val verdict = schedule?.let { com.muthukumar.augur.eval.Abab.evaluate(it, metrics.load(it.startTs, minOf(now, it.endTs)), now) }
-        experimentState(schedule, verdict, now, zone)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val scorecardState: StateFlow<ScorecardState?> = refresh.mapLatest {
-        val now = clock.millis()
-        val w = scorecard.weeks(now)
-        val labels = catalog.apps.value.associate { it.pkg to it.label }
-        val time = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(zone)
-        val corrections = log.correctionsBetween(w.thisWeekStart, now + 1).sortedByDescending { it.ts }.map {
-            val pkg = it.pkg?.substringBefore('/')
-            CorrectionRow(labels[pkg] ?: pkg ?: "Unknown app", if (it.kind == com.muthukumar.augur.core.data.FeedbackKind.NOT_NOW) "Not now" else "Never here", time.format(Instant.ofEpochMilli(it.ts)))
-        }
-        val lastStart = w.thisWeekStart - 7L * 24 * 60 * 60 * 1000
-        suspend fun moments(from: Long, to: Long) = MomentStats(
-            com.muthukumar.augur.engine.Bounce.ratePerSlot(log.rowLaunchSlots(from, to), log.bounceSlots(from, to)),
-            log.feedbackCount(com.muthukumar.augur.core.data.FeedbackKind.PEEK_SAVED, from, to),
-        )
-        scorecardState(w.thisWeek, w.lastWeek, w.thisWeekStart, corrections, zone, moments(w.thisWeekStart, now + 1) to moments(lastStart, w.thisWeekStart))
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    fun startExperiment() = viewModelScope.launch { experiment.start() }
-    fun stopExperiment() = viewModelScope.launch { experiment.stop() }
-
-    // ---------------------------------------------------------------- Intelligence
-
-    fun setStickiness(v: Double) = viewModelScope.launch { settings.updateData { it.toBuilder().setRowStickiness(v).build() } }
-
-    // ---------------------------------------------------------------- Places and modes
-
-    fun renamePlace(place: Place, name: String) = viewModelScope.launch {
-        placeDao.updatePlace(place.copy(name = name.trim().ifEmpty { null }))
-    }
-
-    fun mode(id: Long): ModeRow? = modes.value.firstOrNull { it.mode.id == id }
-
-    fun confirm(m: Mode) = viewModelScope.launch { learn.updateMode(m.copy(confirmed = true, confirmedTs = clock.millis())) }
-
-    fun rename(m: Mode, name: String) = viewModelScope.launch {
-        name.trim().takeIf { it.isNotEmpty() }?.let { learn.updateMode(m.copy(name = it)) }
-    }
-
-    /** Up to 7 apps (the largest dock), in order; empty = the main dock. */
-    fun setDock(m: Mode, pkgs: List<String>) = viewModelScope.launch { learn.updateMode(m.copy(dockPkgs = pkgs.take(com.muthukumar.augur.core.data.HomeLayout.MAX_DOCK))) }
-
-    fun setWidget(m: Mode, widgetId: Int?) = viewModelScope.launch { learn.updateMode(m.copy(widgetId = widgetId)) }
-
-    /** Deleted modes are never proposed again. */
-    fun delete(m: Mode) = viewModelScope.launch {
-        learn.deleteMode(m.id)
-        settings.updateData { if (m.signature in it.modeDeclinedList) it else it.toBuilder().addModeDeclined(m.signature).build() }
-    }
-
-    // ---------------------------------------------------------------- Home
-
-    /** How home is laid out (also changed in edit mode on home). */
-    val layout: StateFlow<com.muthukumar.augur.core.data.HomeLayout> = settings.data.map { com.muthukumar.augur.core.data.HomeLayouts.of(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, com.muthukumar.augur.core.data.HomeLayout.DEFAULT)
-
-    /** An ABAB experiment is scheduled or running: the row size can't change until it ends. */
-    val rowSizeLocked: StateFlow<Boolean> = settings.data.map { com.muthukumar.augur.core.context.rowSizeLockedAt(it, clock.millis()) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    fun setLayout(f: (com.muthukumar.augur.core.data.HomeLayout) -> com.muthukumar.augur.core.data.HomeLayout) = viewModelScope.launch {
-        settings.updateData { s ->
-            val old = com.muthukumar.augur.core.data.HomeLayouts.of(s)
-            var next = f(old)
-            if (next.rowSlots != old.rowSlots && com.muthukumar.augur.core.context.rowSizeLockedAt(s, clock.millis())) next = next.copy(rowSlots = old.rowSlots)
-            com.muthukumar.augur.core.data.HomeLayouts.write(s, next)
-        }
-    }
-
-    /** The main dock at the layout's size (a mode's own dock is set under Places and modes). */
-    val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), layout) { apps, meta, l ->
-        val byPkg = apps.associateBy { it.pkg }
-        dockStore.slots(meta, l.dockSlots).map { p -> p?.let { byPkg[it] } }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    /** Puts [app] in [slot] (null empties it). An app already elsewhere in the dock moves. */
-    fun setDockSlot(slot: Int, app: AppEntry?) = viewModelScope.launch {
-        val list = dock.value.map { it?.pkg }.toMutableList()
-        if (app != null) list.replaceAll { if (it == app.pkg) null else it }
-        list[slot] = app?.pkg
-        writeDock(list)
-    }
-
-    /** Swaps slot [from] with its neighbour [to]. */
-    fun moveDock(from: Int, to: Int) = viewModelScope.launch {
-        if (to !in dock.value.indices) return@launch
-        val list = dock.value.map { it?.pkg }.toMutableList()
-        list[from] = list[to].also { list[to] = list[from] }
-        writeDock(list)
-    }
-
-    private suspend fun writeDock(pkgs: List<String?>) = dockStore.write(pkgs)
-
-    /** Moves a widget one place up (-1) or down (+1) in the stack's order. */
-    fun moveWidget(id: Int, by: Int) = viewModelScope.launch {
-        val list = homeDao.widgetList().toMutableList()
-        val i = list.indexOfFirst { it.appWidgetId == id }
-        val j = i + by
-        if (i < 0 || j !in list.indices) return@launch
-        list[i] = list[j].also { list[j] = list[i] }
-        list.forEachIndexed { order, w -> if (w.order != order) homeDao.upsertWidget(w.copy(order = order)) }
-    }
-
-    fun removeWidget(id: Int) = viewModelScope.launch {
-        homeDao.deleteWidget(id)
-        runCatching { android.appwidget.AppWidgetHost(context, WIDGET_HOST_ID).deleteAppWidgetId(id) }
-    }
-
-    // ---------------------------------------------------------------- Focus
-
-    val focusDays: StateFlow<List<FocusDayRow>> = settings.data.map { s ->
-        val stored = s.focusDaysList.associateBy { it.day }
-        FocusDayRow.defaults().map { d -> stored[d.day]?.let { FocusDayRow(d.day, it.enabled, it.startMin, it.endMin) } ?: d }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, FocusDayRow.defaults())
-
-    val tagged: StateFlow<Set<String>> = homeDao.appMeta().map { m -> m.filter { it.focusTagged }.mapTo(HashSet()) { it.pkg } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
-
-    fun setFocusDay(row: FocusDayRow) = viewModelScope.launch {
-        val days = focusDays.value.map { if (it.day == row.day) row else it }
-        settings.updateData { s ->
-            s.toBuilder().clearFocusDays().addAllFocusDays(
-                days.map { com.muthukumar.augur.core.data.settings.FocusDay.newBuilder().setDay(it.day).setEnabled(it.enabled).setStartMin(it.startMin).setEndMin(it.endMin).build() },
-            ).build()
-        }
-    }
-
-    fun setTagged(app: AppEntry, on: Boolean) = viewModelScope.launch {
-        val old = homeDao.appMeta(app.pkg) ?: com.muthukumar.augur.core.data.AppMeta(app.pkg, app.label, app.installedTs, null, false, emptyList())
-        homeDao.upsertAppMeta(old.copy(focusTagged = on))
-    }
-
-    // ---------------------------------------------------------------- Data
-
-    private val _data = MutableStateFlow(DataState("", 0))
-    val data: StateFlow<DataState> = _data.asStateFlow()
-
-    fun refreshData() = viewModelScope.launch {
-        val s = settings.data.first()
-        val file = context.getDatabasePath(com.muthukumar.augur.core.data.AugurDatabase.NAME)
-        val bytes = listOf(file, java.io.File(file.path + "-wal")).sumOf { if (it.exists()) it.length() else 0L }
-        val events = log.eventCount()
-        val since = maintenance.firstEventTs()?.let { " since ${date.format(Instant.ofEpochMilli(it))}" }.orEmpty()
-        val size = if (bytes >= 1_000_000) "%.0f MB".format(bytes / 1_000_000.0) else "${bytes / 1000} KB"
-        _data.value = DataState("augur.db · $size · %,d events$since · encrypted on this phone".format(events), s.retentionDays)
-    }
-
-    fun setRetention(days: Int) = viewModelScope.launch {
-        _data.value = _data.value.copy(retentionDays = days, busy = if (days == 0) null else "Pruning…")
-        retention.set(days)
-        refreshData().join()
-    }
-
-    /** A decrypted copy in the cache, handed to [onReady] for the share sheet. */
-    fun export(onReady: (java.io.File) -> Unit) = viewModelScope.launch {
-        _data.value = _data.value.copy(busy = "Exporting…")
-        runCatching { exporter.export() }.fold(
-            { _data.value = _data.value.copy(busy = null); onReady(it) },
-            { _data.value = _data.value.copy(busy = "Export failed: ${it.message}") },
-        )
-    }
-
-    fun eraseAll() = viewModelScope.launch {
-        _data.value = _data.value.copy(busy = "Erasing…")
-        eraser.erase()
-        _data.value = _data.value.copy(busy = null)
-        refreshData()
-    }
-
-    // ---------------------------------------------------------------- Permissions
-
-    private val _permissions = MutableStateFlow(permissionRows(permissionsReader.read()))
-    val permissions: StateFlow<List<PermissionRow>> = _permissions.asStateFlow()
-    fun refreshPermissions() { _permissions.value = permissionRows(permissionsReader.read()) }
-
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
 
-    companion object {
-        /** The home stack's `AppWidgetHost` id (`:feature:home` WidgetHost.HOST_ID). */
-        const val WIDGET_HOST_ID = 1024
+    /** Reads again what changes outside Settings. Called each time Settings comes to the front. */
+    fun refresh() {
+        refreshPermissions()
+        refreshWallpaper()
+        refreshKept()
+        refreshLearned()
+        here.value = sampler.place()
+        viewModelScope.launch { _captureTargets.value = withContext(Dispatchers.IO) { tiles.captureTargets() } }
     }
-}
 
-/** What each permission turns off when it's missing (spec: Onboarding and Edge cases). */
-internal fun permissionRows(p: com.muthukumar.augur.core.context.PermissionState) = listOf(
-    PermissionRow(PERM_USAGE, "Usage access", p.usageAccess, "Without it there are no predictions.", required = true),
-    PermissionRow(PERM_ACTIVITY, "Physical activity", p.activityRecognition, "Motion (still, walking, in a vehicle) for context.", required = true),
-    PermissionRow(PERM_LOCATION, "Precise location", p.preciseLocation, "Places: Wi-Fi networks and location fixes.", required = true),
-    PermissionRow(PERM_NOTIFICATIONS, "Notification access", p.notificationAccess, "The notification boost and notification launch attribution.", required = false),
-    PermissionRow(PERM_HOME, "Default home app", p.defaultHome, "Augur sees home launches only while it's the home app.", required = true),
-    PermissionRow(PERM_LOCK, "Screen lock", p.lockService, "Lock screen action and double-tap to lock (Home → Lock with). Reads nothing on screen.", required = false),
-    PermissionRow(PERM_DND, "Do Not Disturb access", p.dndAccess, "The Do Not Disturb action.", required = false),
-    PermissionRow(PERM_WRITE_SETTINGS, "Change system settings", p.writeSettings, "The Auto-rotate and Brightness actions.", required = false),
-    PermissionRow(PERM_CALENDAR, "Calendar", p.calendar, "The Next event action. Event titles are shown, never stored.", required = false),
-)
+    // ---------------------------------------------------------------- home
 
-const val PERM_LOCK = "lock"
-const val PERM_DND = "dnd"
-const val PERM_WRITE_SETTINGS = "write_settings"
-const val PERM_CALENDAR = "calendar"
+    private val lockReady = MutableStateFlow(emptySet<LockMethod>())
+    private fun readLock() { lockReady.value = LockMethod.entries.filterTo(HashSet(), screenLock::ready) }
 
-const val PERM_USAGE = "usage"
-const val PERM_ACTIVITY = "activity"
-const val PERM_LOCATION = "location"
-const val PERM_NOTIFICATIONS = "notifications"
-const val PERM_HOME = "home"
+    val home: StateFlow<HomeChoices?> = combine(settings.data, lockReady, catalog.apps) { s, ready, apps ->
+        val method = LockMethod.of(s.tiles.lockMethod)
+        HomeChoices(
+            quickActions = !s.tiles.stripOff,
+            hidden = s.tiles.hiddenList.mapNotNull(Tile::of),
+            capture = s.tiles.capturePkg.ifEmpty { null }?.let { pkg -> CaptureTarget(pkg, apps.firstOrNull { it.pkg == pkg }?.label ?: pkg) },
+            goingOn = !s.ongoingPillOff,
+            doubleTap = !s.tiles.doubleTapOff,
+            lock = LockState(method, method in ready, screenLock.onDemand),
+        )
+    }.shown(null)
 
-/** Settings → Intelligence: what ranks the row, the last weekly check, the trained ranker and the modes. */
-internal fun intelligenceState(s: AugurSettings, run: List<ReplayResult>, model: ModelInfo?, modes: List<Mode>, zone: ZoneId): IntelligenceState {
-    val day = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm").withZone(zone)
-    val date = DateTimeFormatter.ofPattern("d MMM").withZone(zone)
-    val header = run.firstOrNull()?.let {
-        "Last checked ${day.format(Instant.ofEpochMilli(it.runTs))} on the week ${date.format(Instant.ofEpochMilli(it.windowStart))}–${date.format(Instant.ofEpochMilli(it.windowEnd))}, ${it.nEvents} launches"
-    } ?: "Not checked yet. It runs weekly while the phone charges and is idle."
-    val armA = s.armAt(System.currentTimeMillis()) == com.muthukumar.augur.core.data.ExperimentArm.A
-    val names = mapOf(ReplayRun.LEARNED to "What Augur learned", ReplayRun.HABIT to "Habit alone")
-    val checks = names.mapNotNull { (id, name) ->
-        run.firstOrNull { it.rung == id && it.nEvents > 0 }?.let { CheckRow(name, "%.0f%%".format(it.top4), it.rest?.let { r -> "%.0f%%".format(r) } ?: "–") }
+    private val _captureTargets = MutableStateFlow<List<CaptureTarget>>(emptyList())
+    val captureTargets: StateFlow<List<CaptureTarget>> = _captureTargets.asStateFlow()
+
+    private fun updateTiles(change: TileSettings.Builder.() -> Unit) {
+        viewModelScope.launch { settings.updateData { it.toBuilder().setTiles(it.tiles.toBuilder().apply(change)).build() } }
     }
-    val confirmed = modes.count { it.confirmed }
-    val proposed = modes.size - confirmed
-    return IntelligenceState(
-        header = header,
-        rankedBy = names.getValue(if (armA || s.ranker.habitOnly) ReplayRun.HABIT else ReplayRun.LEARNED),
-        reason = if (armA) "This is an A week of the experiment." else s.ranker.reason.ifEmpty { "Compared with habit alone every week; the better one ranks the row." },
-        trained = model?.let { "Learned from %,d launches on ${date.format(Instant.ofEpochMilli(it.trainedTs))}.".format(it.examples) }
-            ?: "Starts from the weights Augur ships with, and learns yours weekly.",
-        checks = checks,
-        modes = when {
-            confirmed > 0 -> "$confirmed confirmed" + if (proposed > 0) " · $proposed proposed" else ""
-            proposed > 0 -> "$proposed proposed"
-            else -> "None yet"
-        },
-        modesDetail = if (s.modeDetectionTs == 0L) "Not run yet: routines are looked for weekly." else s.modeDetectionSummary,
-        modesOn = confirmed > 0,
-        stickiness = s.stickiness(),
-    )
+
+    fun setQuickActions(on: Boolean) = updateTiles { stripOff = !on }
+    fun setDoubleTap(on: Boolean) = updateTiles { doubleTapOff = !on }
+
+    fun bringBack(tile: Tile) {
+        updateTiles { val others = hiddenList.filter { it != tile.id }; clearHidden(); addAllHidden(others) }
+        tell("${tile.label} is back") { updateTiles { if (tile.id !in hiddenList) addHidden(tile.id) } }
+    }
+
+    fun setCapture(pkg: String?) { viewModelScope.launch { tiles.setCapture(pkg) } }
+
+    fun setGoingOn(on: Boolean) { viewModelScope.launch { settings.updateData { it.toBuilder().setOngoingPillOff(!on).build() } } }
+
+    fun setLockMethod(method: LockMethod) { viewModelScope.launch { screenLock.use(method); readLock() } }
+
+    /** The system screen that turns the chosen way to lock on. */
+    fun lockIntent(): Intent = screenLock.grantIntent(home.value?.lock?.method ?: LockMethod.ACCESSIBILITY)
+
+    // ---------------------------------------------------------------- what it learned
+
+    private val _learned = MutableStateFlow(LearnedRead())
+    val learned: StateFlow<LearnedRead> = _learned.asStateFlow()
+    private var reading: Job? = null
+
+    fun refreshLearned() {
+        reading?.cancel()
+        reading = viewModelScope.launch {
+            val read = runCatching { learnedSource.load() }
+            read.exceptionOrNull()?.let { if (it is CancellationException) throw it; Log.w(TAG, "can't read what was learned", it) }
+            _learned.update { old -> LearnedRead(read.getOrNull() ?: old.learned, read.exceptionOrNull()?.why()) }
+        }
+    }
+
+    internal val check: StateFlow<CheckWords?> = combine(settings.data, evalDao.latestRun(), learnDao.latestModelInfo()) { s, run, model ->
+        checkWords(s.ranker, run, model, clock.millis(), zone)
+    }.shown(null)
+
+    val steadiness: StateFlow<Double?> = settings.data.map { it.stickiness() }.shown(null)
+    fun setSteadiness(value: Double) { viewModelScope.launch { settings.updateData { it.toBuilder().setRowStickiness(value).build() } } }
+
+    private val _learning = MutableStateFlow<LearnRun?>(null)
+    val learning: StateFlow<LearnRun?> = _learning.asStateFlow()
+    private var learningJob: Job? = null
+    private var runs = 0
+
+    fun learnNow() {
+        if (learningJob?.isActive == true) return
+        _learning.value = LearnRun(++runs, emptyList())
+        learningJob = viewModelScope.launch {
+            var fitted: Int? = null
+            fun add(scene: LearnScene) = _learning.update { it?.copy(scenes = it.scenes + scene) }
+            val before = learnDao.latestModelVersion()
+            runCatching {
+                weekly.run { step ->
+                    // The result waits until it is known that the training before it was kept.
+                    if (step is LearnStep.Fitting) fitted = step.launches
+                    if (step !is LearnStep.Done) add(LearnScene.Step(step))
+                }
+            }.onSuccess { done ->
+                val launches = fitted
+                if (launches != null && learnDao.latestModelVersion() == before) {
+                    add(LearnScene.Stopped("Learning from ${countWords(launches, "launch", "launches")} didn't work. What Augur knew before is still in use."))
+                } else {
+                    add(LearnScene.Step(done))
+                }
+                refreshLearned()
+            }.onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "learning failed", it)
+                add(LearnScene.Stopped("${it.why()} What Augur knew before is still in use."))
+            }
+        }
+    }
+
+    /** The page has played [run] to its end, or its failure was put aside. */
+    fun learningSeen(run: LearnRun) { _learning.update { if (it?.id == run.id) null else it } }
+
+    // ---------------------------------------------------------------- places
+
+    private val here = MutableStateFlow<Long?>(null)
+
+    val places: StateFlow<List<PlaceRow>?> = combine(placeDao.places(), homeDao.appMeta(), catalog.apps, here, ::placeRows).shown(null)
+
+    fun renamePlace(place: Place, name: String) {
+        val next = name.trim().ifEmpty { null }
+        if (next == place.name) return
+        viewModelScope.launch { placeDao.updatePlace(place.copy(name = next)) }
+        tell(if (next == null) "Name removed" else "Named $next") { viewModelScope.launch { placeDao.updatePlace(place) } }
+    }
+
+    fun allowAt(place: Place, app: BlockedApp) {
+        viewModelScope.launch {
+            val meta = homeDao.appMeta(app.pkg) ?: return@launch
+            homeDao.upsertAppMeta(meta.copy(excludedPlaces = meta.excludedPlaces - place.id))
+            tell("${app.label} allowed", "at ${placeInWords(place)}") {
+                viewModelScope.launch { homeDao.appMeta(app.pkg)?.let { homeDao.upsertAppMeta(it.copy(excludedPlaces = (it.excludedPlaces + place.id).distinct())) } }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- wallpaper
+
+    val wallpaperChoices: StateFlow<WallpaperChoices?> = settings.data.map { s ->
+        WallpaperChoices(
+            HomeTextChoice.entries.getOrElse(s.wallpaper.homeText) { HomeTextChoice.AUTO },
+            RhythmStyle.entries.getOrElse(s.wallpaper.rhythmStyle) { RhythmStyle.RING },
+            s.wallpaper.rhythmRise,
+        )
+    }.shown(null)
+
+    private val _wallpaper = MutableStateFlow<WallpaperNow?>(null)
+    val wallpaper: StateFlow<WallpaperNow?> = _wallpaper.asStateFlow()
+    private val _photo = MutableStateFlow<Photo?>(null)
+    val photo: StateFlow<Photo?> = _photo.asStateFlow()
+
+    val rhythmWallpaper get() = wallpapers.rhythm
+
+    private fun refreshWallpaper() { viewModelScope.launch { readWallpaper() } }
+
+    private suspend fun readWallpaper() {
+        val choice = HomeTextChoice.entries.getOrElse(settings.data.first().wallpaper.homeText) { HomeTextChoice.AUTO }
+        _wallpaper.value = wallpapers.now(choice)
+    }
+
+    private fun updateWallpaper(change: WallpaperSettings.Builder.() -> Unit) {
+        viewModelScope.launch {
+            settings.updateData { it.toBuilder().setWallpaper(it.wallpaper.toBuilder().apply(change)).build() }
+            readWallpaper()
+        }
+    }
+
+    fun setHomeText(choice: HomeTextChoice) = updateWallpaper { homeText = choice.ordinal }
+    fun setRhythmStyle(style: RhythmStyle) = updateWallpaper { rhythmStyle = style.ordinal }
+    fun setRhythmRise(on: Boolean) = updateWallpaper { rhythmRise = on }
+
+    fun openPhoto(uri: Uri) {
+        _photo.value = Photo.Opening
+        viewModelScope.launch {
+            val image = wallpapers.open(uri)
+            // Put aside while it was being read.
+            if (_photo.value == Photo.Opening) _photo.value = image?.let { Photo.Placing(it) } ?: Photo.Unreadable
+        }
+    }
+
+    fun closePhoto() { _photo.value = null }
+
+    fun setPhoto(crop: CropRect, target: WallpaperTarget) {
+        val placing = _photo.value as? Photo.Placing ?: return
+        if (placing.setting != null) return
+        _photo.value = placing.copy(setting = Setting(target, crop.right - crop.left, crop.bottom - crop.top), refused = false)
+        viewModelScope.launch {
+            if (wallpapers.set(placing.image, crop, target)) {
+                readWallpaper()
+                _photo.value = null
+                tell("Wallpaper set", "on ${target.words}")
+            } else {
+                _photo.value = placing.copy(refused = true)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- permissions
+
+    private val _permissions = MutableStateFlow(permissionsReader.read())
+    val permissions: StateFlow<PermissionState> = _permissions.asStateFlow()
+
+    fun refreshPermissions() {
+        val now = permissionsReader.read()
+        if (now.activityRecognition && !_permissions.value.activityRecognition) motionTracker.register()
+        _permissions.value = now
+        readLock()
+    }
+
+    // ---------------------------------------------------------------- data
+
+    private val _kept = MutableStateFlow<Kept?>(null)
+    val kept: StateFlow<Kept?> = _kept.asStateFlow()
+    private val _dataWork = MutableStateFlow<DataWork?>(null)
+    val dataWork: StateFlow<DataWork?> = _dataWork.asStateFlow()
+
+    fun refreshKept() { viewModelScope.launch { _kept.value = readKept() } }
+
+    private suspend fun readKept(): Kept = withContext(Dispatchers.IO) {
+        val times = log.launchTimesSince(0)
+        val file = context.getDatabasePath(AugurDatabase.NAME)
+        Kept(
+            launches = times.size,
+            since = times.firstOrNull() ?: maintenance.firstEventTs(),
+            events = log.eventCount(),
+            notifications = log.notificationCount(),
+            places = placeDao.allPlaces().size,
+            bytes = listOf(file, File("${file.path}-wal")).sumOf { it.length() },
+            retentionDays = settings.data.first().retentionDays,
+        )
+    }
+
+    /** Keeping less deletes what is older at once, so it is asked first when there is something to delete. */
+    fun chooseRetention(days: Int) {
+        viewModelScope.launch {
+            val older = if (days == 0) 0 else log.launchTimesSince(0).let { times -> val cut = clock.millis() - days * LogRetention.DAY_MS; times.count { it < cut } }
+            if (older > 0) _dataWork.value = DataWork.AskRetention(days, older) else keepFor(days)
+        }
+    }
+
+    fun keepFor(days: Int): Unit = work(DataWork.Pruning(days), { DataWork.Failed("The old rows couldn't be deleted", it) { keepFor(days) } }) {
+        retention.set(days)
+        tell(if (days == 0) "Kept for good" else "Kept for ${retentionWords(days)}")
+        refreshLearned()
+    }
+
+    fun export() = work(DataWork.Exporting(_kept.value?.bytes), { DataWork.Failed("The copy couldn't be written", it, ::export) }) {
+        val file = exporter.export()
+        results.trySend(Told.Share(file))
+        file.length()
+    }
+
+    fun erase() = work(DataWork.Erasing(_kept.value), { DataWork.Failed("Nothing was erased", it, ::erase) }) {
+        eraser.erase()
+        tell("Erased", "Augur starts again from now")
+        refreshLearned()
+    }
+
+    fun dismissWork() { _dataWork.value = null }
+
+    /** One job at a time. A job that returns the size of a copy leaves that behind. */
+    private fun work(now: DataWork, failed: (String) -> DataWork, job: suspend () -> Any) {
+        if (_dataWork.value?.running == true) return
+        _dataWork.value = now
+        viewModelScope.launch {
+            runCatching { job() }
+                .onSuccess { result -> _kept.value = readKept(); _dataWork.value = (result as? Long)?.let(DataWork::Exported) }
+                .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "$now failed", it); _dataWork.value = failed(it.why()) }
+        }
+    }
+
+    // ---------------------------------------------------------------- log
+
+    private val dayStart = MutableStateFlow(startOfToday())
+    private fun startOfToday() = LocalDate.now(clock.withZone(zone)).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private val _usageRead = MutableStateFlow<UsageRead?>(null)
+    val usageRead: StateFlow<UsageRead?> = _usageRead.asStateFlow()
+    /** The newest thing in the log, for the way in from the first page. */
+    val readUpTo: StateFlow<Long?> = settings.data.map { it.lastIngestedTs }.shown(null)
+    private val notifications = MutableStateFlow(0)
+
+    val today: StateFlow<LogState?> = combine(
+        dayStart.flatMapLatest(log::launchesSince), log.gaps(), combine(placeDao.places(), here, ::Pair), settings.data, combine(catalog.apps, notifications, ::Pair),
+    ) { launches, gaps, (places, here), s, (apps, notes) ->
+        val byPkg = apps.associateBy { it.pkg }
+        val byId = places.associateBy { it.id }
+        LogState(
+            rows = launches.map { l ->
+                LogRow(l.launchId, clockWords(l.ts, zone), byPkg[l.pkg]?.label ?: l.pkg, byPkg[l.pkg], launchWords(l, { placeInWords(byId[it]) }, { byPkg[it]?.label ?: it }))
+            },
+            hours = hoursOf(launches.map { it.ts }, zone),
+            gaps = gaps.map { LogGap(it.ts, log.firstEventAfter(it.ts)) },
+            place = here?.let { byId[it] }?.let(::placeName) ?: "Not known",
+            motion = motionWords(Motion.entries.firstOrNull { it.name == s.motion } ?: Motion.UNKNOWN),
+            notifications = notes,
+        )
+    }.shown(null)
+
+    fun readUsage() {
+        if (_usageRead.value is UsageRead.Reading) return
+        refreshPermissions()
+        dayStart.value = startOfToday()
+        if (!permissions.value.usageAccess) { _usageRead.value = UsageRead.NotAllowed; return }
+        viewModelScope.launch {
+            _usageRead.value = UsageRead.Reading(settings.data.first().lastIngestedTs)
+            runCatching { ingestor.ingest().also { placeRepository.recluster() } }
+                .onSuccess { _usageRead.value = UsageRead.Done(clock.millis(), it) }
+                .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "can't read usage", it); _usageRead.value = UsageRead.Failed(it.why()) }
+            here.value = sampler.place()
+            notifications.value = log.notificationCount()
+        }
+    }
+
+    private fun Throwable.why(): String = message?.let { "Android said: ${it.trimEnd('.')}." } ?: "Android didn't say why."
+
+    private companion object { const val TAG = "AugurSettings" }
 }

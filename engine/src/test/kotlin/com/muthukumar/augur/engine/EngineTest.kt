@@ -99,15 +99,11 @@ class EngineTest {
     }
 
     @Test
-    fun `filters remove focus-tagged, NEVER_HERE and NOT_NOW apps`() {
-        val ranker = RowRanker()
+    fun `filters remove NEVER_HERE and NOT_NOW apps`() {
         val ranked = listOf(r("a", 0.3), r("b", 0.25), r("c", 0.2), r("d", 0.15), r("e", 0.1))
-        val focus = Filters(focusActive = true, focusTagged = setOf("a"), neverHere = setOf("b"), notNow = setOf("c"))
-        val row = ranker.rank(ranked, focus)
-        assertEquals(listOf("d", "e", null, null), row.slots.map { it?.cand?.key })
+        val row = RowRanker().rank(ranked, Filters(neverHere = setOf("b"), notNow = setOf("c")))
+        assertEquals(listOf("a", "d", "e", null), row.slots.map { it?.cand?.key })
         assertTrue(row.more.isEmpty())
-        // Outside focus hours the focus tag doesn't hide anything.
-        assertEquals("a", ranker.rank(ranked, focus.copy(focusActive = false)).slots[0]?.cand?.key)
     }
 
     @Test
@@ -174,13 +170,6 @@ class EngineTest {
         assertEquals(listOf("a", "c", "d", "e"), row.slots.map { it?.cand?.key })
         assertEquals(listOf("f", "g", "h", "i"), row.more.map { it.cand.key })
         assertEquals(listOf(5, 6, 7, 8), row.more.map { it.slot })
-    }
-
-    @Test
-    fun `focus hides a tagged app's shortcuts too`() {
-        val ranked = listOf(Ranked(Cand("chat", "amma"), 0.4, null), r("chat", 0.3), r("mail", 0.2))
-        val row = RowRanker().rank(ranked, Filters(focusActive = true, focusTagged = setOf("chat")))
-        assertEquals(listOf("mail", null, null, null), row.slots.map { it?.cand?.key })
     }
 
     @Test

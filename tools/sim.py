@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Runs Augur's home in the simulator with a phone's worth of apps, and real history if you have an export.
 
-    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--reset] [-- apksim options]
+    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--samples] [--reset | --first-run] [-- apksim options]
 
 The simulator (apksim) has no other apps, so home has nothing to suggest. This builds a tiny stub app for each
-entry in APPS (same package name and label, a plain icon, an activity that says its name) and puts them on
-the device next to Augur. `--db` is an exported database (Settings → Data): it becomes the debug build's
-database. `--reset` forgets the simulator's Augur data first. Drive it with `EMU_OUT=/tmp/emu-augur emu …`.
+entry in APPS (same package name and label, an activity that says its name) and puts them on the device next to
+Augur, which draws them with their real icons (sim_icons.py). `--samples` puts sample notifications, music and an
+install on home. `--db` is an exported database (Settings → Data): it becomes the debug build's
+database. `--reset` forgets the simulator's Augur data first; `--first-run` does too,
+and starts in onboarding. Drive it with `EMU_OUT=/tmp/emu-augur emu …`.
 """
-import argparse, colorsys, hashlib, os, shutil, subprocess, sys, zipfile
+import argparse, colorsys, hashlib, os, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
+
+import sim_icons
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build/sim"
@@ -29,12 +33,16 @@ APPS = {
     "app.tide.finance": "Tide", "com.google.android.gm": "Gmail", "com.reddit.frontpage": "Reddit", "in.indwealth": "INDmoney",
 }
 
+# What a music app offers to cars and assistants; Augur knows it by that.
+PLAYER = """
+    <service android:name="stub.Music" android:exported="true"><intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter></service>"""
+
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}" android:versionCode="1" android:versionName="1">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
   <application android:label="{label}" android:icon="@mipmap/ic" android:theme="@android:style/Theme.DeviceDefault.DayNight" android:hasCode="true">
     <activity android:name="stub.Main" android:exported="true"><intent-filter>
       <action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/>
-    </intent-filter></activity>
+    </intent-filter></activity>{more}
   </application></manifest>"""
 
 ICON = """<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
@@ -69,7 +77,7 @@ def stub_apk(pkg, label, dex, jar, tools):
     shutil.rmtree(work, ignore_errors=True)
     for d in ("values", "drawable", "mipmap-anydpi-v26"):
         (work / "res" / d).mkdir(parents=True)
-    (work / "AndroidManifest.xml").write_text(MANIFEST.format(pkg=pkg, label=label))
+    (work / "AndroidManifest.xml").write_text(MANIFEST.format(pkg=pkg, label=label, more=PLAYER if "music" in pkg else ""))
     (work / "res/values/c.xml").write_text('<resources><color name="bg">#%02x%02x%02x</color></resources>' % (int(r * 255), int(g * 255), int(b * 255)))
     (work / "res/mipmap-anydpi-v26/ic.xml").write_text(ICON)
     (work / "res/drawable/fg.xml").write_text(
@@ -97,17 +105,33 @@ def stubs():
     return [stub_apk(p, l, dex, jar, tools) for p, l in APPS.items()]
 
 
+def free_data():
+    """The simulator's process can outlive `emu stop`; a second one then starts on empty data, in onboarding."""
+    open_files = list((DATA / "databases").glob("*.db*"))
+    for wait in range(40):
+        held = subprocess.run(["lsof", "-t", *open_files], capture_output=True, text=True).stdout.split() if open_files else []
+        if not held:
+            return
+        if wait == 10:
+            subprocess.run(["kill", *held])
+        time.sleep(0.25)
+    sys.exit(f"The simulator (pid {' '.join(held)}) still has Augur's data open.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", type=Path)
     ap.add_argument("--apk", type=Path, default=ROOT / "app/build/outputs/apk/debug/app-debug.apk")
+    ap.add_argument("--samples", action="store_true")
     ap.add_argument("--reset", action="store_true")
+    ap.add_argument("--first-run", action="store_true")
     ap.add_argument("options", nargs="*", help="more apksim options, after --")
     a = ap.parse_args()
     os.environ["EMU_OUT"] = "/tmp/emu-augur"
     apks = stubs()
     subprocess.run([EMU, "stop"], stdout=subprocess.DEVNULL)
-    if a.reset:
+    free_data()
+    if a.reset or a.first_run:
         shutil.rmtree(DATA, ignore_errors=True)
     db = DATA / "databases"
     db.mkdir(parents=True, exist_ok=True)
@@ -121,8 +145,15 @@ def main():
             f.unlink()
     store = DATA / "files/datastore/augur_settings.pb"
     store.parent.mkdir(parents=True, exist_ok=True)
-    if not store.exists():
-        store.write_bytes(bytes([0x28, 1]))  # onboarded = true: straight to home
+    if not store.exists() and not a.first_run:
+        # Straight to home (onboarded), and no repair of the log: the simulator doesn't list the stub apps as
+        # launchable, so the repair would take most of the history for screens that aren't apps.
+        store.write_bytes(bytes([0x28, 1, 0x68, 1]))  # onboarded = true, launch_repair_version = 1
+    # Augur can't read another app's icon there: its debug build looks for these files.
+    sim_icons.fetch(APPS, OUT / "icons")
+    shutil.copytree(OUT / "icons", DATA / "files/sim-icons", dirs_exist_ok=True)
+    samples = DATA / "files/sim-samples"
+    samples.touch() if a.samples else samples.unlink(missing_ok=True)
     os.environ["EMU_APKSIM_ARGS"] = " ".join(["--activity com.muthukumar.augur/.HomeActivity", *(f"--peer {p}" for p in apks), *a.options])
     sys.exit(subprocess.run([EMU, "launch", a.apk]).returncode)
 

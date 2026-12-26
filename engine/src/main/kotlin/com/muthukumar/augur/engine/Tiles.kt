@@ -45,10 +45,8 @@ class TileModel {
     companion object {
         const val APP = "__app__"
         const val PKG = "tile"
-        /** Quick actions shown as icons inside the search bar. */
+        /** Quick actions shown inside the search bar. */
         const val QUICK_MAX = 3
-        /** …and as labelled chips above the row, when the search bar isn't holding them. */
-        const val CHIP_MAX = 2
         /** Decayed uses a tile needs to count as one of yours: one use in the last two half-lives. */
         const val USED_MIN = 0.25
 
@@ -60,8 +58,7 @@ class TileModel {
                 hour < 11 -> listOf("calendar", "timer", "dnd")
                 else -> listOf("timer", "dnd", "calendar")
             }
-            val first = if (ctx.headphones) listOf("now_playing") else emptyList()
-            return (first + byTime + listOf("flashlight", "timer", "dnd", "alarm")).distinct()
+            return (byTime + listOf("flashlight", "timer", "dnd", "alarm")).distinct()
         }
         val RUNGS = setOf(Rung.L0, Rung.L1, Rung.L2)
 

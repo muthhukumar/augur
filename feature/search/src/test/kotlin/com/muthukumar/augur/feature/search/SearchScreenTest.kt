@@ -1,0 +1,170 @@
+package com.muthukumar.augur.feature.search
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.provider.AlarmClock
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
+import androidx.test.core.app.ApplicationProvider
+import com.muthukumar.augur.core.context.Tile
+import dev.tint.TintTheme
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [37], qualifiers = "w411dp-h914dp-xhdpi")
+class SearchScreenTest {
+    @get:Rule val rule = createComposeRule()
+    private val field get() = rule.onNode(hasSetTextAction())
+    private val alphabet = ('A'..'Z').flatMap { listOf(app("$it one"), app("$it two")) }
+
+    private fun show(host: FakeHost) = rule.setContent { TintTheme { SearchScreen(host) } }
+
+    @Test fun `Return opens the best result`() {
+        val host = FakeHost(listOf("Calculator", "Calendar", "Maps").map(::app))
+        show(host)
+        field.assertIsFocused()
+        field.performTextInput("map")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Maps")).fetchSemanticsNodes().isNotEmpty() }
+        field.performImeAction()
+        rule.runOnIdle { assertEquals(listOf("open Maps SEARCH"), host.did) }
+    }
+
+    @Test fun `Return uses the text as it is now, not the results still on screen`() {
+        val host = FakeHost(listOf("Calendar", "Maps").map(::app))
+        show(host)
+        field.performTextInput("cal")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Calendar")).fetchSemanticsNodes().isNotEmpty() }
+        rule.mainClock.autoAdvance = false
+        field.performTextReplacement("map")
+        field.performImeAction()
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(5_000) { host.did.isNotEmpty() }
+        assertEquals(listOf("open Maps SEARCH"), host.did)
+    }
+
+    @Test fun `an alarm still being typed stays up and Return waits for the minutes`() {
+        val host = FakeHost()
+        show(host)
+        field.performTextInput("alarm 7:3")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("One more digit for the minutes")).fetchSemanticsNodes().isNotEmpty() }
+        field.performImeAction()
+        rule.runOnIdle { assertTrue(host.started.isEmpty()) }
+        field.performTextInput("0")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Set")).fetchSemanticsNodes().isNotEmpty() }
+        field.performImeAction()
+        rule.waitUntil(5_000) { host.started.isNotEmpty() }
+        val alarm = host.started.single()
+        assertEquals(AlarmClock.ACTION_SET_ALARM, alarm.action)
+        assertEquals(30, alarm.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))
+    }
+
+    @Test fun `apps show at once while people load and don't move when they arrive`() {
+        val gate = CompletableDeferred<Unit>()
+        val host = FakeHost(
+            listOf(app("Maps")),
+            people = listOf(shortcut("Amma", "Messages", person = true)),
+            peopleReady = gate,
+        )
+        show(host)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Maps")).fetchSemanticsNodes().isNotEmpty() }
+        val before = rule.onNodeWithText("Maps").fetchSemanticsNode().boundsInRoot.top
+        rule.runOnIdle { gate.complete(Unit) }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Amma")).fetchSemanticsNodes().isNotEmpty() }
+        val after = rule.onNodeWithText("Maps").fetchSemanticsNode().boundsInRoot.top
+        assertEquals(before, after, 0.5f)
+    }
+
+    @Test fun `Return sets the alarm, and says so when no app can`() {
+        val host = FakeHost(handles = false)
+        show(host)
+        field.performTextInput("alarm 6.45 pm")
+        field.performImeAction()
+        rule.waitUntil(5_000) { host.started.isNotEmpty() }
+        assertEquals(AlarmClock.ACTION_SET_ALARM, host.started.single().action)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("No app can do this")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun `Return copies a sum and says so`() {
+        show(FakeHost())
+        field.performTextInput("12*450")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("5,400")).fetchSemanticsNodes().isNotEmpty() }
+        field.performImeAction()
+        rule.onNodeWithText("Copied").assertExists()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        assertEquals("5400", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test fun `someone found can be called or written to`() {
+        val host = FakeHost(contacts = listOf(contact(1, "Amma")))
+        show(host)
+        field.performTextInput("amma")
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Message Amma")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Message Amma").performTouchInput { down(center); up() }
+        field.performImeAction()
+        rule.runOnIdle { assertEquals(listOf(Intent.ACTION_SENDTO, Intent.ACTION_DIAL), host.started.map { it.action }) }
+    }
+
+    @Test fun `Return on a name to call asks for contacts when they aren't allowed`() {
+        val host = FakeHost(contactsAllowed = false)
+        show(host)
+        field.performTextInput("call amma")
+        field.performImeAction()
+        rule.waitUntil(5_000) { host.did.isNotEmpty() }
+        assertEquals(listOf("ask"), host.did)
+    }
+
+    @Test fun `dragging along the letters brings each one to the top`() {
+        show(FakeHost(alphabet))
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Letters")).fetchSemanticsNodes().isNotEmpty() }
+        val letters = rule.onNodeWithContentDescription("Letters")
+        letters.performTouchInput { down(center); moveBy(Offset(0f, 2f)) }
+        // Half way down 26 letters.
+        rule.onNodeWithText("N one").assertExists()
+        rule.onNodeWithText("L two").assertDoesNotExist()
+        letters.performTouchInput { up() }
+    }
+
+    @Test fun `holding an app opens its card and holding an action does nothing`() {
+        val host = FakeHost(listOf(app("Maps")))
+        show(host)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Maps")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Maps").performTouchInput { longClick() }
+        rule.runOnIdle { assertEquals(listOf("hold Maps"), host.did) }
+        rule.onNodeWithContentDescription(Tile.LOCK.label, substring = true).performTouchInput { longClick() }
+        rule.runOnIdle { assertEquals(1, host.did.size) }
+    }
+
+    @Test fun `pulling down at the top closes, a scroll that ends there doesn't`() {
+        val host = FakeHost(alphabet)
+        show(host)
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("All apps")).fetchSemanticsNodes().isNotEmpty() }
+        val page = rule.onNode(hasScrollToIndexAction())
+        page.performTouchInput { swipe(center, center.copy(y = center.y - 200f), 600) }
+        page.performTouchInput { swipe(center, center.copy(y = bottom - 10f), 600) }
+        rule.runOnIdle { assertTrue(host.did.isEmpty()) }
+        page.performTouchInput { swipeDown() }
+        rule.runOnIdle { assertEquals("close", host.did.single()) }
+    }
+}

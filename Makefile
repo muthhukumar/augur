@@ -3,6 +3,9 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else printf '%s' "$${JAVA_HOME}"; fi)
 export JAVA_HOME
 
+# Tint comes from GitHub Packages (see README). LOCAL=1 builds against the Tint checkout in ../tint.
+TINT := $(if $(LOCAL),-PtintLocal,)
+
 .PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
@@ -14,32 +17,32 @@ check:            ## Verify the toolchain (JDK, SDK, Gradle)
 emu:              ## Boot the shared emulator if it isn't running
 	$(HOME)/workspace/kit/scripts/emu boot
 
-sim:              ## Debug build's home in the simulator with stub apps, and real history: make sim [DB=augur.db]
-	./gradlew :app:assembleDebug -PnoBump -q
-	python3 tools/sim.py $(if $(DB),--db $(DB))
+sim:              ## Home in the simulator with real app icons, sample notifications and your history: make sim [DB=augur.db] [LOCAL=1]
+	./gradlew :app:assembleDebug -PnoBump -q $(TINT)
+	python3 tools/sim.py --samples $(if $(DB),--db $(DB))
 
 install:          ## Debug build installed on the emulator (no version bump)
-	./gradlew :app:installDebug -PnoBump
+	./gradlew :app:installDebug -PnoBump $(TINT)
 
 apk:              ## Debug APK
-	./gradlew :app:assembleDebug -PnoBump
+	./gradlew :app:assembleDebug -PnoBump $(TINT)
 
 release:          ## Signed release APK (bumps version.properties)
-	./gradlew :app:assembleRelease
+	./gradlew :app:assembleRelease $(TINT)
 
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
-	./gradlew :engine:test :eval:test testDebugUnitTest -PnoBump
+	./gradlew :engine:test :eval:test testDebugUnitTest -PnoBump $(TINT)
 
 replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
-	./gradlew :eval:run -q --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
+	./gradlew :eval:run -q $(TINT) --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
 
 androidtest:      ## Instrumented tests on the emulator (SQLCipher encryption)
-	./gradlew :core:data:connectedDebugAndroidTest -PnoBump
+	./gradlew :core:data:connectedDebugAndroidTest -PnoBump $(TINT)
 
 benchmark:        ## Macrobenchmark (cold start, return home, ranker) on the connected device. Augur must be onboarded; the APKs stay installed
 	@# Build at the installed versionCode: a lower one is refused as a downgrade, and Gradle still reports success.
 	VERSION_CODE=$$(adb shell dumpsys package com.muthukumar.augur | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1) \
-	VERSION_NAME=benchmark ./gradlew :benchmark:connectedBenchmarkAndroidTest -PnoBump -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+	VERSION_NAME=benchmark ./gradlew :benchmark:connectedBenchmarkAndroidTest -PnoBump $(TINT) -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
 	@grep -h -o 'tests="[0-9]*" failures="[0-9]*"' benchmark/build/outputs/androidTest-results/connected/benchmark/*.xml
 
 battery:          ## Battery check on the connected device after a normal day: wakelocks, background location, jobs. BUGREPORT=1 also saves a bugreport for Battery Historian

@@ -111,49 +111,4 @@ object RhythmGeometry {
         return next.toInstant().toEpochMilli() - now
     }
 
-    /**
-     * Whether hour-of-week [h] lies in a mode's 2-hour [block] on the days its [days] kind covers
-     * ("Weekdays 09–11"). Those hours are drawn in the mode's tint.
-     */
-    fun inMode(h: Int, block: Int, days: DaysKind): Boolean {
-        val day = h / 24
-        val onDay = when (days) {
-            DaysKind.WEEKDAYS -> day < 5
-            DaysKind.WEEKENDS -> day >= 5
-            DaysKind.DAILY -> true
-        }
-        return onDay && (h % 24) / 2 == block
-    }
-
-    /**
-     * A mode's tint as an RGB int, mixed into the wallpaper. Each mode id gets its own hue (golden-angle
-     * steps, so two modes never look alike) at low saturation: the rest of Augur has no accent colour,
-     * and the tint is there to tell modes apart, not to decorate.
-     */
-    fun tint(modeId: Long, dark: Boolean): Int {
-        val hue = ((modeId * 137.508) % 360.0).toFloat()
-        return hsl(hue, if (dark) 0.42f else 0.38f, if (dark) 0.62f else 0.42f)
-    }
-
-    /** Linear mix of two RGB ints. */
-    fun mix(a: Int, b: Int, t: Float): Int {
-        fun ch(shift: Int) = (((a shr shift) and 0xFF) * (1 - t) + ((b shr shift) and 0xFF) * t).toInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-    }
-
-    private fun hsl(h: Float, s: Float, l: Float): Int {
-        val c = (1 - kotlin.math.abs(2 * l - 1)) * s
-        val x = c * (1 - kotlin.math.abs((h / 60f) % 2 - 1))
-        val m = l - c / 2
-        val (r, g, b) = when ((h / 60f).toInt() % 6) {
-            0 -> Triple(c, x, 0f)
-            1 -> Triple(x, c, 0f)
-            2 -> Triple(0f, c, x)
-            3 -> Triple(0f, x, c)
-            4 -> Triple(x, 0f, c)
-            else -> Triple(c, 0f, x)
-        }
-        fun to8(v: Float) = ((v + m) * 255f).toInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (to8(r) shl 16) or (to8(g) shl 8) or to8(b)
-    }
 }

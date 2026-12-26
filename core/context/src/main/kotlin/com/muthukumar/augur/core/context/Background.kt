@@ -113,7 +113,6 @@ abstract class ContextModule {
     @Binds abstract fun excluded(impl: AndroidExcludedPackages): ExcludedPackages
     @Binds abstract fun nonLaunch(impl: AndroidNonLaunchPackages): NonLaunchPackages
     @Binds abstract fun liveSampler(impl: ContextSampler): LiveSampler
-    @Binds abstract fun modeMatcher(impl: ModeRepository): ModeMatcher
 
     companion object {
         @Provides @Singleton @AppScope

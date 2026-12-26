@@ -5,17 +5,13 @@ import java.time.Instant
 import java.time.ZoneId
 
 /** The count-based scorers [Engine] blends to rank quick actions and widgets. The app row has its own [Ranker]. */
-enum class Rung(val bit: Int) {
+enum class Rung {
     /** Frequency and recency. */
-    L0(1),
+    L0,
     /** What usually follows the app you were in. */
-    L1(2),
+    L1,
     /** Time, place and motion. */
-    L2(4);
-
-    companion object {
-        fun mask(rungs: Collection<Rung>): Int = rungs.fold(0) { m, r -> m or r.bit }
-    }
+    L2,
 }
 
 /**

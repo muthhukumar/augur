@@ -18,15 +18,13 @@ data class PermissionState(
     val preciseLocation: Boolean,
     val notificationAccess: Boolean,
     val defaultHome: Boolean,
-    // Launcher step 4, all optional: each only turns on its tile.
+    // All optional: each only turns on what needs it.
     val lockService: Boolean = false,
     val dndAccess: Boolean = false,
     val writeSettings: Boolean = false,
     val calendar: Boolean = false,
-) {
-    /** Onboarding steps 2 and 3. */
-    val requiredGranted: Boolean get() = usageAccess && activityRecognition && preciseLocation
-}
+    val contacts: Boolean = false,
+)
 
 @Singleton
 class Permissions @Inject constructor(@ApplicationContext private val context: Context) {
@@ -50,6 +48,7 @@ class Permissions @Inject constructor(@ApplicationContext private val context: C
             dndAccess = nm.isNotificationPolicyAccessGranted,
             writeSettings = android.provider.Settings.System.canWrite(context),
             calendar = has(Manifest.permission.READ_CALENDAR),
+            contacts = has(Manifest.permission.READ_CONTACTS),
         )
     }
 

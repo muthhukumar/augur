@@ -101,7 +101,18 @@ class DeviceSignals @Inject constructor(@ApplicationContext private val context:
     fun charging(): Boolean = battery.isCharging
     fun ringer(): Int = audio.ringerMode
 
+    /** The name of the connected Bluetooth audio device (a car, earbuds, a speaker), or null. Hashed before it is stored. */
+    fun bluetooth(): String? =
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type in BLUETOOTH_TYPES }?.productName?.toString()?.ifBlank { null }
+
     private companion object {
+        val BLUETOOTH_TYPES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+        )
         // Wired, Bluetooth A2DP or BLE audio.
         val HEADPHONE_TYPES = setOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET,

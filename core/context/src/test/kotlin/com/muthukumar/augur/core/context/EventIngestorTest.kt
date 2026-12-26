@@ -85,13 +85,12 @@ class EventIngestorTest {
         source = source,
         excludedPackages = { setOf("com.muthukumar.augur", "home.launcher") },
         sampler = LiveSampler {
-            val s = ContextSnapshot(0, now, HourOfWeek.of(now, zone), false, 7L, Motion.STILL, true, false, 2, null, null)
+            val s = ContextSnapshot(0, now, HourOfWeek.of(now, zone), false, 7L, Motion.STILL, true, false, 2, null)
             s.copy(id = db.logDao().insertContext(s))
         },
         clock = Clock.fixed(Instant.ofEpochMilli(clockAt), zone),
         zone = zone,
         nonLaunch = { it == SYSTEM_UI },
-        modes = { _, _, _ -> null },
     )
 
     private fun ev(ts: Long, type: Int, pkg: String = "android") = RawUsageEvent(ts, pkg, null, type).also { log += it }
@@ -158,8 +157,8 @@ class EventIngestorTest {
     @Test fun repairSkipsOldNonLaunchRows() = runBlocking {
         // An M1/M2 log written before the rule: System UI was logged as a launch, between maps and mail.
         val log = db.logDao()
-        val ctx = log.insertContext(ContextSnapshot(0, t0, HourOfWeek.of(t0, zone), false, null, Motion.STILL, false, false, 2, null, null))
-        val so = log.insertScreenOn(com.muthukumar.augur.core.data.ScreenOn(0, t0, null, null, ctx, null))
+        val ctx = log.insertContext(ContextSnapshot(0, t0, HourOfWeek.of(t0, zone), false, null, Motion.STILL, false, false, 2, null))
+        val so = log.insertScreenOn(com.muthukumar.augur.core.data.ScreenOn(0, t0, null, null, ctx))
         for ((i, pkg) in listOf("maps", SYSTEM_UI, "mail").withIndex()) {
             log.insertLaunch(Launch(0, t0 + i * 1_000L, pkg, null, LaunchSource.OTHER, null, so, false))
         }
@@ -342,39 +341,6 @@ class EventIngestorTest {
         val rows = db.logDao().allLaunches()
         assertEquals(listOf(LaunchSource.NOTIFICATION, LaunchSource.OTHER), rows.map { it.source })
         assertTrue(rows.none { it.homeOriginated })
-    }
-
-    /** Spec: ABAB, "Each `ScreenOn` is stamped with its arm" (by its start time; none outside the 4 weeks or after Stop). */
-    @Test fun screenOnsAreStampedWithTheExperimentArm() = runBlocking {
-        val monday = Instant.parse("2026-11-23T00:00:00Z").toEpochMilli()
-        settings.updateData {
-            it.toBuilder().setExperiment(
-                com.muthukumar.augur.core.data.settings.Experiment.newBuilder().setStartTs(monday).setZone("UTC"),
-            ).build()
-        }
-        val day = 24 * hour
-        session(t0 - day, "maps")  // Sunday: before the start
-        session(t0, "maps")        // week 1: A
-        now = t0 + hour
-        ingestor().ingest()
-        session(t0 + 7 * day, "mail") // week 2: B
-        now = t0 + 7 * day + hour
-        ingestor().ingest()
-        settings.updateData { it.toBuilder().setExperiment(it.experiment.toBuilder().setStoppedTs(t0 + 8 * day)).build() }
-        session(t0 + 9 * day, "mail") // after Stop: unstamped
-        now = t0 + 9 * day + hour
-        ingestor().ingest()
-
-        val arms = db.logDao().allScreenOns().sortedBy { it.ts }.map { it.experimentArm }
-        val A = com.muthukumar.augur.core.data.ExperimentArm.A
-        val B = com.muthukumar.augur.core.data.ExperimentArm.B
-        assertEquals(listOf(null, A, B, null), arms)
-        // Arm A ranks by habit alone; arm B with what Augur learned.
-        settings.updateData { it.toBuilder().setExperiment(it.experiment.toBuilder().clearStoppedTs()).build() }
-        suspend fun rankedBy(ts: Long) =
-            Predictor(db, settings, ModelStore(db), Clock.fixed(Instant.ofEpochMilli(ts), zone), zone).policy().rankedBy
-        assertEquals(com.muthukumar.augur.engine.RankedBy.HABIT, rankedBy(t0))
-        assertEquals(com.muthukumar.augur.engine.RankedBy.LEARNED, rankedBy(t0 + 7 * day))
     }
 
     private fun createTempDirectory(): File = kotlin.io.path.createTempDirectory("augur-test").toFile()

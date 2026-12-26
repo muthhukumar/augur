@@ -2,7 +2,7 @@ package com.muthukumar.augur.core.data
 
 /**
  * The home grid as saved [WidgetSlot] rows: groups (a widget alone, or a stack) and the edits on
- * them. Every function returns the full new list; the caller saves it (or keeps it as the edit draft).
+ * them. Every function returns the full new list; the caller saves it.
  */
 object WidgetSlots {
     val WidgetSlot.cell get() = Cell(col, row, spanX, spanY)
@@ -68,16 +68,6 @@ object WidgetSlots {
         val s = slot.copy(stack = slot.appWidgetId)
         val cell = at ?: WidgetGrid.firstFree(items(slots).map { it.cell }, spans.first, spans.second, cols)
         return move(slots.filter { it.appWidgetId != s.appWidgetId } + s.at(WidgetGrid.clampInto(cell, cols)), s.stack, cell, cols)
-    }
-
-    /**
-     * Rows saved counting down from the top (before the grid was bottom-up) turned to count up from
-     * the bottom, so every widget keeps its place on screen. Slots with no cell yet stay unplaced.
-     */
-    fun rowsUp(slots: List<WidgetSlot>): List<WidgetSlot> {
-        val placed = slots.filter { it.col >= 0 && it.row >= 0 && it.spanY > 0 }
-        val used = placed.maxOfOrNull { it.row + it.spanY } ?: return slots
-        return slots.map { if (it in placed) it.copy(row = used - it.row - it.spanY) else it }
     }
 
     /** Removes widget [id]; a stack it keyed is re-keyed to a member that stays. */

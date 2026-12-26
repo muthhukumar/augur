@@ -10,10 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -22,12 +18,9 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import android.util.Log
 import com.muthukumar.augur.core.data.AugurDatabase
-import com.muthukumar.augur.core.data.HomeLayouts
-import com.muthukumar.augur.core.data.SearchPosition
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.TileUse
-import com.muthukumar.augur.core.data.settings.AugurSettings
 import com.muthukumar.augur.engine.Ctx
 import com.muthukumar.augur.engine.Filters
 import com.muthukumar.augur.engine.Ranked
@@ -53,8 +46,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The built-in actions (launcher step 4, `docs/next-launcher-features.md` part 1 §3). [id] is the
- * stored key (`TileUse.tile`, candidate key `tile/<id>`): never rename one.
+ * The built-in actions. [id] is the stored key (`TileUse.tile`, candidate key `tile/<id>`): never
+ * rename one.
  */
 enum class Tile(val id: String, val label: String, val keywords: String) {
     FLASHLIGHT("flashlight", "Flashlight", "torch light lamp"),
@@ -79,7 +72,7 @@ enum class Tile(val id: String, val label: String, val keywords: String) {
     }
 }
 
-/** What a tile needs before it can act. Tapping a tile that needs one opens its grant screen. */
+/** What an action needs before it can act. Tapping one that needs something opens its grant screen. */
 enum class TileNeed(val title: String) {
     ACCESSIBILITY("Turn on Augur's lock service"),
     DEVICE_ADMIN("Turn on Augur's screen lock admin"),
@@ -93,8 +86,8 @@ enum class TileNeed(val title: String) {
 /**
  * A tile right now. [on] is its toggle state (null for a tile that isn't a toggle). [detail] is
  * what it shows under its name (next alarm, the event, what's playing): read for display only and
- * never stored. [candidate]: the strip may offer it (Now playing only while something plays, Next
- * event only when one is coming up).
+ * never stored. [candidate]: the strip may offer it (Next event only when one is coming up; Now playing
+ * never, because the music has its own card on home).
  */
 data class TileState(val tile: Tile, val on: Boolean? = null, val detail: String? = null, val need: TileNeed? = null, val candidate: Boolean = true)
 
@@ -104,7 +97,7 @@ sealed interface TileOutcome {
     data object Done : TileOutcome
     /** Start this activity (settings panels, clock, calendar). */
     data class Start(val intent: Intent) : TileOutcome
-    /** Home opens a small sheet: the timer lengths, the brightness slider, the Capture app picker. */
+    /** Home asks for the rest: the timer lengths, the brightness slider, the app Capture sends to. */
     data class Sheet(val tile: Tile) : TileOutcome
     /** The tile needs a grant; [intent] opens its screen. */
     data class Grant(val need: TileNeed, val intent: Intent) : TileOutcome
@@ -126,6 +119,8 @@ class TileController @Inject constructor(
     private val clock: Clock,
     private val zone: ZoneId,
     private val screenLock: ScreenLock,
+    private val meetings: Meetings,
+    private val music: MusicPlayer,
 ) {
     private val _states = MutableStateFlow(Tile.entries.associateWith { TileState(it) })
     /** How the Lock screen tile locks, read on each [refresh]. */
@@ -192,11 +187,9 @@ class TileController @Inject constructor(
         Tile.NOW_PLAYING -> {
             if (!permissions.read().notificationAccess) TileState(t, need = TileNeed.NOTIFICATION_ACCESS, candidate = false)
             else {
-                val c = media()
-                val playing = c?.playbackState?.state == PlaybackState.STATE_PLAYING
-                val title = c?.metadata?.let { it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: it.getString(MediaMetadata.METADATA_KEY_TITLE) }
-                if (c == null) TileState(t, detail = "Nothing playing", candidate = false)
-                else TileState(t, on = playing, detail = title ?: "Unknown title")
+                val m = music.music.value
+                if (m == null) TileState(t, detail = "Nothing playing", candidate = false)
+                else TileState(t, on = m.playing, detail = m.playback.title ?: labelOf(m.pkg), candidate = false)
             }
         }
         Tile.CALENDAR -> {
@@ -204,7 +197,7 @@ class TileController @Inject constructor(
                 TileState(t, need = TileNeed.CALENDAR, candidate = false)
             } else {
                 val e = nextEvent()
-                TileState(t, detail = e?.let { "${time(it.begin)} ${it.title}" } ?: "Nothing in the next 12 h", candidate = e != null)
+                TileState(t, detail = e?.let { "${time(it.start)} ${it.title}" } ?: "Nothing in the next 12 h", candidate = e != null)
             }
         }
         Tile.ROTATION -> TileState(
@@ -251,20 +244,13 @@ class TileController @Inject constructor(
         }
         Tile.TIMER -> TileOutcome.Sheet(t)
         Tile.ALARM -> TileOutcome.Start(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-        Tile.NOW_PLAYING -> {
-            val c = media()
-            when {
-                c == null -> TileOutcome.Failed("Nothing is playing")
-                c.playbackState?.state == PlaybackState.STATE_PLAYING -> { c.transportControls.pause(); TileOutcome.Done }
-                else -> { c.transportControls.play(); TileOutcome.Done }
-            }
-        }
+        Tile.NOW_PLAYING -> if (music.toggle()) TileOutcome.Done else TileOutcome.Failed("Nothing is playing")
         Tile.CALENDAR -> {
             val e = nextEvent()
             if (e == null) TileOutcome.Start(Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(clock.millis().toString()).build()))
             else TileOutcome.Start(
                 Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.eventId))
-                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.end),
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, e.start).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, e.end),
             )
         }
         Tile.WIFI -> TileOutcome.Start(Intent(Settings.Panel.ACTION_WIFI))
@@ -361,29 +347,7 @@ class TileController @Inject constructor(
 
     // ---- reads
 
-    private fun media(): MediaController? = runCatching {
-        val msm = context.getSystemService(MediaSessionManager::class.java)
-        val all = msm.getActiveSessions(ComponentName(context, AugurNotificationListener::class.java))
-        all.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: all.firstOrNull()
-    }.getOrNull()
-
-    private data class Event(val eventId: Long, val title: String, val begin: Long, val end: Long)
-
-    private fun nextEvent(): Event? {
-        val now = clock.millis()
-        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
-        ContentUris.appendId(uri, now)
-        ContentUris.appendId(uri, now + 12 * 60 * 60 * 1000L)
-        val cols = arrayOf(CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END)
-        context.contentResolver.query(
-            uri.build(), cols,
-            "${CalendarContract.Instances.ALL_DAY} = 0 AND ${CalendarContract.Instances.END} > ?", arrayOf(now.toString()),
-            "${CalendarContract.Instances.BEGIN} ASC",
-        )?.use { c ->
-            if (c.moveToFirst()) return Event(c.getLong(0), c.getString(1) ?: "Event", c.getLong(2), c.getLong(3))
-        }
-        return null
-    }
+    private fun nextEvent(): Meeting? = meetings.upcoming(clock.millis()).firstOrNull()
 
     private fun time(ts: Long) = Instant.ofEpochMilli(ts).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
 
@@ -425,7 +389,7 @@ class TileRanker @Inject constructor(
         val cands = Tile.entries.filter { states[it]?.candidate != false && it.id !in hidden && it.key !in filters.notNow }.map { it.id }
         return mutex.withLock {
             val st = current()
-            withContext(Dispatchers.Default) { st.model.quick(ctx, cands, max(s)) }
+            withContext(Dispatchers.Default) { st.model.quick(ctx, cands, TileModel.QUICK_MAX) }
         }
     }
 
@@ -462,12 +426,6 @@ class TileRanker @Inject constructor(
         stream = st
         lastLaunch = l.maxOfOrNull { it.id } ?: 0L
         lastTile = t.maxOfOrNull { it.id } ?: 0L
-    }
-
-    companion object {
-        /** How many quick actions home has room for: icons in a search bar, labelled chips without one. */
-        fun max(s: AugurSettings): Int =
-            if (HomeLayouts.of(s).search == SearchPosition.HIDDEN) TileModel.CHIP_MAX else TileModel.QUICK_MAX
     }
 }
 

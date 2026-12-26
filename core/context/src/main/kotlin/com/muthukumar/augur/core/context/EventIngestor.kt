@@ -3,6 +3,7 @@ package com.muthukumar.augur.core.context
 import androidx.room.withTransaction
 import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.ContextSnapshot
+import com.muthukumar.augur.core.data.HomeLayouts
 import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.Launch
 import com.muthukumar.augur.core.data.LaunchSource
@@ -75,7 +76,6 @@ class EventIngestor @Inject constructor(
     private val clock: Clock,
     private val zone: ZoneId,
     private val nonLaunch: NonLaunchPackages,
-    private val modes: ModeMatcher,
 ) {
     private val mutex = Mutex()
 
@@ -148,10 +148,9 @@ class EventIngestor @Inject constructor(
             suspend fun openSession(ts: Long) {
                 val snapshot = sessionContext(ts, stored, log)
                 val contextId = log.insertContext(snapshot)
-                val arm = stored.armAt(ts)
-                val rowSize = com.muthukumar.augur.core.data.HomeLayouts.of(stored).rowSlots
-                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, arm, rowSize))
-                session = ScreenOn(id, ts, null, null, contextId, arm, rowSize)
+                val rowSize = HomeLayouts.of(stored).rowSlots
+                val id = log.insertScreenOn(ScreenOn(0, ts, null, null, contextId, rowSize))
+                session = ScreenOn(id, ts, null, null, contextId, rowSize)
                 open = true
                 lastResumed = null
             }
@@ -206,26 +205,27 @@ class EventIngestor @Inject constructor(
         }
         result
     }
+
     /**
      * Context for a screen session found in the log. Time fields come from the session start;
-     * motion from the stored transitions; place, headphones, charging and ringer from the nearest
-     * live sample within 15 minutes, if there is one.
+     * motion from the stored transitions; everything else from the nearest live sample within 15
+     * minutes, if there is one.
      */
     private suspend fun sessionContext(ts: Long, s: AugurSettings, log: com.muthukumar.augur.core.data.LogDao): ContextSnapshot {
         val live = log.nearestContext(ts, LIVE_SAMPLE_WINDOW_MS)
-        val how = HourOfWeek.of(ts, zone)
-        val motion = motionAt(ts, s)
         return ContextSnapshot(
             ts = ts,
-            hourOfWeek = how,
+            hourOfWeek = HourOfWeek.of(ts, zone),
             isWeekend = HourOfWeek.isWeekend(ts, zone),
             placeId = live?.placeId,
-            motion = motion,
+            motion = motionAt(ts, s),
             headphones = live?.headphones ?: false,
             charging = live?.charging ?: false,
             ringer = live?.ringer ?: RINGER_UNKNOWN,
             prevPkg = null,
-            modeId = modes.match(how, live?.placeId, motion),
+            bluetooth = live?.bluetooth,
+            busyUntilTs = live?.busyUntilTs,
+            nextEventTs = live?.nextEventTs,
         )
     }
 

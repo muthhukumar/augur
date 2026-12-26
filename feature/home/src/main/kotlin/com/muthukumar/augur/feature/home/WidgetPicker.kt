@@ -1,39 +1,26 @@
 package com.muthukumar.augur.feature.home
 
 import android.appwidget.AppWidgetProviderInfo
-import android.graphics.drawable.Drawable
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
+import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,271 +28,113 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.data.SpanLimits
-import com.muthukumar.augur.core.design.Augur
-import com.muthukumar.augur.core.design.AugurGlyphs
-import com.muthukumar.augur.core.design.AugurRadius
-import com.muthukumar.augur.core.design.AugurSize
-import com.muthukumar.augur.core.design.AugurSpace
-import com.muthukumar.augur.core.design.CardButton
-import com.muthukumar.augur.core.design.Glyph
-import com.muthukumar.augur.core.design.pressable
-import com.muthukumar.augur.core.design.rememberAugurHaptics
+import com.muthukumar.augur.core.design.AppIcon
+import dev.tint.FullScreenSheet
+import dev.tint.Icon
+import dev.tint.Icons
+import dev.tint.ListRow
+import dev.tint.StackColumn
+import dev.tint.Text
+import dev.tint.Tint
+import dev.tint.pressable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class ProviderGroup(val pkg: String, val appLabel: String, val providers: List<Provider>)
-private data class Provider(val info: AppWidgetProviderInfo, val label: String, val limits: SpanLimits)
+/** The widgets one app offers. */
+private data class Offer(val pkg: String, val name: String, val app: AppEntry?, val widgets: List<Choice>)
+private data class Choice(val info: AppWidgetProviderInfo, val name: String, val size: SpanLimits)
 
 /**
- * "Add a widget": every provider, grouped by app, searchable by app or widget name, with its sizes
- * on this grid as chips. Add places it at the first free spot; hold the preview and drag it onto
- * the grid to place it yourself (the sheet fades away during the drag but stays composed, because
- * the drag lives in it). Android may refuse a bind; the reason shows inline.
+ * Every app that has widgets. Tap one to see them as they look; tap a widget to put it on home, where
+ * its own menu sizes it and a drag moves it.
  */
 @Composable
-fun WidgetPicker(
-    vm: HomeViewModel,
-    refused: String?,
-    drop: WidgetDrop,
-    onPick: (AppWidgetProviderInfo, Pair<Int, Int>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val apps by vm.apps.collectAsStateWithLifecycle()
-    val spec by vm.grid.collectAsStateWithLifecycle()
-    val groups by produceState(emptyList<ProviderGroup>(), apps, spec) {
-        val g = spec ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            val labels = apps.associate { it.pkg to it.label }
-            vm.widgetHost.providers()
-                .groupBy { it.provider.packageName }
-                .map { (pkg, ps) ->
-                    ProviderGroup(
-                        pkg, labels[pkg] ?: pkg,
-                        ps.map { Provider(it, it.loadLabel(context.packageManager), vm.limitsOf(it, g)) }.sortedBy { it.label.lowercase() },
+internal fun WidgetPicker(vm: HomeViewModel, visible: Boolean, onAdd: (AppWidgetProviderInfo) -> Unit, onClose: () -> Unit) {
+    FullScreenSheet(visible, "Add a widget", onClose) {
+        val context = LocalContext.current
+        val apps by vm.apps.collectAsStateWithLifecycle()
+        val grid by vm.widgets.grid.collectAsStateWithLifecycle()
+        val refused by vm.refused.collectAsStateWithLifecycle()
+        val offers by produceState<List<Offer>?>(null, apps, grid) { value = grid?.let { withContext(Dispatchers.IO) { offers(context, vm, apps, it) } } }
+        val filter = rememberTextFieldState()
+        var open by remember { mutableStateOf<String?>(null) }
+        val all = offers ?: return@FullScreenSheet
+        val shown = rememberMatches(all, filter) { it.name }
+
+        Filter("Find an app", filter)
+        if (all.isEmpty()) NoMatch("No app on this phone has widgets")
+        else if (shown.isEmpty()) NoMatch("No app called \u201c${filter.text}\u201d has widgets")
+        else StackColumn(shown.size) { i ->
+            val offer = shown[i]
+            // One match left: it is the one you were looking for.
+            val expanded = open == offer.pkg || shown.size == 1
+            key(offer.pkg) {
+                Column {
+                    ListRow(
+                        offer.name, subtitle = if (offer.widgets.size == 1) "1 widget" else "${offer.widgets.size} widgets",
+                        leading = { if (offer.app != null) AppIcon(offer.app.key, 38.dp) { vm.icon(offer.app, it) } else Icon(Icons.Package, tint = Tint.colors.ink2) },
+                        trailing = { Icon(Icons.ChevronDown, Modifier.rotate(if (expanded) 180f else 0f), tint = Tint.colors.ink3) },
+                        onClick = { open = if (expanded) null else offer.pkg },
                     )
-                }
-                .sortedBy { it.appLabel.lowercase() }
-        }
-    }
-    var query by remember { mutableStateOf("") }
-    val prepared = remember(groups) {
-        groups.map { g -> Triple(g, SearchMatcher.prepare(g.appLabel), g.providers.map { it to SearchMatcher.prepare(it.label) }) }
-    }
-    val shown = remember(prepared, query) {
-        // Fuzzy like home search: an app's name matches all its widgets, else its matching widgets do.
-        // Best match kind first (prefix > word start > fuzzy), then A–Z.
-        if (query.isBlank()) groups
-        else {
-            val q = SearchMatcher.foldQuery(query)
-            prepared.mapNotNull { (g, appLabel, providers) ->
-                SearchMatcher.matchPrepared(appLabel, q)?.let { return@mapNotNull g to it.kind }
-                val hits = providers.mapNotNull { (pr, label) -> SearchMatcher.matchPrepared(label, q)?.let { pr to it.kind } }
-                if (hits.isEmpty()) null else g.copy(providers = hits.map { it.first }) to hits.minOf { it.second }
-            }.sortedBy { it.second.ordinal }.map { it.first }
-        }
-    }
-    val dragging = drop.item != null
-    val alpha by animateFloatAsState(if (dragging) 0f else 1f, Augur.motion.snappy(), label = "picker")
-    val c = Augur.colors
-    BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
-        // Scrim: tap outside closes.
-        // Reads the drag live: the tap loop outlives recompositions, so a captured `dragging` stayed false.
-        val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
-        Box(Modifier.fillMaxSize().background(c.scrim).pointerInput(Unit) { detectTapGestures { if (drop.item == null) dismiss() } })
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = AugurSpace.space6)
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .clip(RoundedCornerShape(topStart = AugurRadius.radiusXl, topEnd = AugurRadius.radiusXl))
-                .background(c.raised)
-                .pointerInput(Unit) { detectTapGestures { } } // touches on the sheet stay in it
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .windowInsetsPadding(WindowInsets.ime)
-                .padding(horizontal = AugurSpace.space4)
-                .testTag("widgetPicker"),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 14.dp).width(AugurSize.sheetHandle).height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.lineStrong))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Add a widget", style = Augur.type.title2, color = c.text, modifier = Modifier.weight(1f))
-                Box(Modifier.size(AugurSize.touchMin).pressable(onClick = onDismiss), contentAlignment = Alignment.Center) { Glyph(AugurGlyphs.x, 18.dp) }
-            }
-            Text("Pick a size and tap Add, or hold a preview and drag it where you want it.", style = Augur.type.footnote, color = c.textSecondary)
-            PickerSearch(query) { query = it }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (shown.isEmpty() && groups.isNotEmpty()) item { Text("No widgets match \"$query\".", style = Augur.type.footnote, color = c.textTertiary, modifier = Modifier.padding(vertical = 16.dp)) }
-                for (g in shown) {
-                    item(key = "h:" + g.pkg) {
-                        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val app = apps.firstOrNull { it.pkg == g.pkg }
-                            if (app != null) com.muthukumar.augur.core.design.AppIcon(app.key, 28.dp, null) { vm.icon(app, it) }
-                            Text(g.appLabel, style = Augur.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-                            Text("${g.providers.size} widget${if (g.providers.size == 1) "" else "s"}", style = Augur.type.caption, color = c.textTertiary)
+                    AnimatedVisibility(
+                        expanded, enter = expandVertically(Tint.motion.page()) + fadeIn(Tint.motion.page()), exit = shrinkVertically(Tint.motion.page()) + fadeOut(Tint.motion.page()),
+                    ) {
+                        Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (w in offer.widgets) Widget(w, refused == w.info.provider.flattenToString()) { onAdd(w.info) }
                         }
                     }
-                    items(g.providers, key = { it.info.provider.flattenToString() + it.info.profile.hashCode() }) { p ->
-                        ProviderItem(p, spec?.cols ?: 4, refused == p.info.provider.flattenToString(), drop, onPick)
-                    }
                 }
-                item { Box(Modifier.height(AugurSpace.space6)) }
             }
         }
     }
 }
 
 @Composable
-internal fun PickerSearch(query: String, hint: String = "Search widgets", tag: String = "widgetSearch", onChange: (String) -> Unit) {
-    val c = Augur.colors
-    val shape = RoundedCornerShape(AugurRadius.radiusFull)
-    Row(
-        Modifier
-            .padding(vertical = AugurSpace.space3)
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(shape)
-            .background(c.surface, shape)
-            .border(1.dp, c.line, shape)
-            .padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Glyph(AugurGlyphs.search, 18.dp)
-        Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text(hint, style = Augur.type.body, color = c.textTertiary)
-            BasicTextField(
-                value = query,
-                onValueChange = onChange,
-                singleLine = true,
-                textStyle = Augur.type.body.copy(color = c.text),
-                cursorBrush = SolidColor(c.focusRing),
-                modifier = Modifier.fillMaxWidth().testTag(tag),
-            )
-        }
-        if (query.isNotEmpty()) Box(Modifier.size(40.dp).pressable { onChange("") }, contentAlignment = Alignment.Center) { Glyph(AugurGlyphs.x, 16.dp) }
-    }
-}
-
-/** The sizes worth offering on this grid: the default, the smallest, full width, and the largest (up to 4 rows). */
-internal fun sizeChoices(l: SpanLimits, cols: Int): List<Pair<Int, Int>> =
-    listOf(
-        l.defX to l.defY,
-        l.minX to l.minY,
-        l.clampX(cols) to l.defY,
-        l.clampX(cols) to l.clampY(minOf(l.maxY, 4)),
-    ).distinct().sortedWith(compareBy({ it.first * it.second }, { it.first }))
-
-@Composable
-private fun ProviderItem(p: Provider, cols: Int, refused: Boolean, drop: WidgetDrop, onPick: (AppWidgetProviderInfo, Pair<Int, Int>) -> Unit) {
+private fun Widget(w: Choice, refused: Boolean, onAdd: () -> Unit) {
+    val c = Tint.colors
     val context = LocalContext.current
-    val c = Augur.colors
-    val haptics = rememberAugurHaptics()
-    val density = context.resources.displayMetrics.densityDpi
-    val preview by produceState<ImageBitmap?>(null, p.info) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val d: Drawable? = p.info.loadPreviewImage(context, density) ?: p.info.loadIcon(context, density)
-                d?.let {
-                    val w = it.intrinsicWidth.takeIf { v -> v > 0 } ?: 256
-                    val h = it.intrinsicHeight.takeIf { v -> v > 0 } ?: 256
-                    it.toBitmap(w, h).asImageBitmap()
-                }
-            }.getOrNull()
-        }
-    }
-    val sizes = remember(p.limits, cols) { sizeChoices(p.limits, cols) }
-    var size by remember(p.limits) { mutableStateOf(p.limits.defX to p.limits.defY) }
-    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val shape = RoundedCornerShape(AugurRadius.radiusLg)
+    val picture by produceState<ImageBitmap?>(null, w.info) { value = withContext(Dispatchers.IO) { picture(context, w.info) } }
     Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(c.canvas, shape)
-            .border(1.dp, c.line, shape)
-            .padding(12.dp),
+        Modifier.fillMaxWidth().pressable(scale = .98f, onClick = onAdd).testTag("widget:${w.name}").clip(Tint.shapes.card).background(c.surface2).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // The preview, at the chosen size's shape. Hold it and drag to place the widget.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(132.dp)
-                .clip(RoundedCornerShape(AugurRadius.radiusMd))
-                .background(c.surface)
-                .onGloballyPositioned { coords = it }
-                .pointerInput(p.info, size) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { at ->
-                            haptics.longPress()
-                            val w = coords?.localToWindow(at) ?: at
-                            drop.start(WidgetDrop.Item(p.info, size.first, size.second, preview), w)
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            coords?.let { drop.move(it.localToWindow(change.position)) }
-                        },
-                        onDragEnd = { drop.drop() },
-                        onDragCancel = { drop.cancel() },
-                    )
-                }
-                .semantics { contentDescription = "${p.label} preview. Hold and drag to place it on home." },
-            contentAlignment = Alignment.Center,
-        ) {
-            val bmp = preview
-            Box(Modifier.padding(10.dp).aspectRatio(size.first.toFloat() / size.second, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
-                if (bmp != null) Image(bmp, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        // Drawn as high as it is on home, up to three rows.
+        Box(Modifier.fillMaxWidth().height((56 * w.size.defY.coerceAtMost(3)).dp), contentAlignment = Alignment.Center) {
+            picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(w.name, style = Tint.type.rowStrong, color = c.ink, maxLines = 2)
+                Text("${w.size.defX} × ${w.size.defY}", style = Tint.type.caption, color = c.ink2)
             }
+            Icon(Icons.Plus, tint = c.ink)
         }
-        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(p.label, style = Augur.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f), maxLines = 2)
-            CardButton("Add", primary = true) { onPick(p.info, size) }
-        }
-        if (sizes.isNotEmpty()) {
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                sizes.forEach { s -> SizeChip(s, s == size) { haptics.detent(); size = s } }
-            }
-        }
-        if (refused) {
-            Text("Android didn't allow this widget.", style = Augur.type.footnote, color = c.danger, modifier = Modifier.padding(top = 6.dp))
-        }
+        if (refused) Text("Android didn't let Augur add this one", style = Tint.type.caption, color = c.error)
     }
 }
 
-@Composable
-private fun SizeChip(s: Pair<Int, Int>, on: Boolean, onClick: () -> Unit) {
-    val c = Augur.colors
-    val shape = RoundedCornerShape(AugurRadius.radiusFull)
-    Box(
-        Modifier
-            .heightIn(min = 32.dp)
-            .clip(shape)
-            .background(if (on) c.accent else c.surface, shape)
-            .border(1.dp, if (on) c.accent else c.line, shape)
-            .pressable(pressedScale = 0.96f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics { contentDescription = "${s.first} by ${s.second}"; selected = on },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("${s.first} × ${s.second}", style = Augur.type.caption, color = if (on) c.onAccent else c.text)
-    }
+private fun offers(context: Context, vm: HomeViewModel, apps: List<AppEntry>, grid: GridSpec): List<Offer> {
+    val byPkg = apps.associateBy { it.pkg }
+    return vm.widgetHost.providers().groupBy { it.provider.packageName }.map { (pkg, all) ->
+        val name = byPkg[pkg]?.label ?: runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+        Offer(pkg, name, byPkg[pkg], all.map { Choice(it, it.loadLabel(context.packageManager), vm.widgets.limitsOf(it, grid)) }.sortedBy { it.name.lowercase() })
+    }.sortedBy { it.name.lowercase() }
 }
+
+/** The picture the app gives of its widget, else its icon. */
+private fun picture(context: Context, info: AppWidgetProviderInfo): ImageBitmap? = runCatching {
+    val density = context.resources.displayMetrics.densityDpi
+    val d = info.loadPreviewImage(context, density) ?: info.loadIcon(context, density) ?: return null
+    d.toBitmap(d.intrinsicWidth.takeIf { it > 0 } ?: 256, d.intrinsicHeight.takeIf { it > 0 } ?: 256).asImageBitmap()
+}.getOrNull()

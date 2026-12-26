@@ -12,7 +12,6 @@ import androidx.work.WorkerParameters
 import com.muthukumar.augur.core.data.AppMeta
 import com.muthukumar.augur.core.data.AugurDatabase
 import com.muthukumar.augur.core.data.ContextSnapshot
-import com.muthukumar.augur.core.data.ExperimentArm
 import com.muthukumar.augur.core.data.Feedback
 import com.muthukumar.augur.core.data.FeedbackKind
 import com.muthukumar.augur.core.data.HomeLayouts
@@ -20,13 +19,15 @@ import com.muthukumar.augur.core.data.HourOfWeek
 import com.muthukumar.augur.core.data.Launch
 import com.muthukumar.augur.core.data.ReplayResult
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.settings.AugurSettings
 import com.muthukumar.augur.core.data.settings.RankerState
 import com.muthukumar.augur.core.data.stickiness
+import com.muthukumar.augur.engine.Bounce
 import com.muthukumar.augur.engine.Cand
 import com.muthukumar.augur.engine.ContextBucket
 import com.muthukumar.augur.engine.Ctx
 import com.muthukumar.augur.engine.Filters
+import com.muthukumar.augur.engine.Listen
+import com.muthukumar.augur.engine.Listening
 import com.muthukumar.augur.engine.Ranked
 import com.muthukumar.augur.engine.RankedBy
 import com.muthukumar.augur.engine.Ranker
@@ -35,6 +36,7 @@ import com.muthukumar.augur.engine.Row
 import com.muthukumar.augur.engine.RowConfig
 import com.muthukumar.augur.engine.RowRanker
 import com.muthukumar.augur.engine.UsageLog
+import com.muthukumar.augur.engine.Usual
 import com.muthukumar.augur.eval.RLaunch
 import com.muthukumar.augur.eval.ReplayData
 import com.muthukumar.augur.eval.ReplayHarness
@@ -49,7 +51,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Clock
-import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -59,6 +60,9 @@ import javax.inject.Singleton
 data class RowPolicy(val model: RankerModel?, val config: RowConfig) {
     val rankedBy: RankedBy get() = if (model == null) RankedBy.HABIT else RankedBy.LEARNED
 }
+
+/** A ranking: every app best first, the row built from it, and the hours of the day the row's first app is opened in. */
+data class RankedRow(val ranked: List<Ranked>, val row: Row, val firstHours: List<Int>)
 
 /**
  * Ranks the row from the launches of the last 8 weeks, which it keeps in memory. The log is read from
@@ -84,14 +88,28 @@ class Predictor @Inject constructor(
     suspend fun invalidate() = mutex.withLock { ranker = null }
 
     /**
-     * How the row is ranked at this moment: by habit in an experiment's A weeks and while the weekly
-     * check says habit does better, otherwise with the weights learned on this phone (or the shipped
-     * ones until the first training).
+     * How the row is ranked now: by habit while the weekly check says habit does better, otherwise
+     * with the weights learned on this phone (or the shipped ones until the first training).
      */
     suspend fun policy(): RowPolicy {
         val s = settings.data.first()
-        val habit = s.ranker.habitOnly || s.armAt(clock.millis()) == ExperimentArm.A
-        return RowPolicy(if (habit) null else models.latest(), RowConfig(stickiness = s.stickiness(), slots = HomeLayouts.of(s).rowSlots))
+        return RowPolicy(if (s.ranker.habitOnly) null else models.latest(), RowConfig(stickiness = s.stickiness(), slots = HomeLayouts.of(s).rowSlots))
+    }
+
+    /** How often [key] was opened in each hour of the day over the last 8 weeks. */
+    suspend fun hours(key: String): List<Int> {
+        refresh()
+        return mutex.withLock { ranker?.log?.hours(key, clock.millis()) }.orEmpty()
+    }
+
+    /**
+     * The music you usually play about now at [placeId], or null. [players] are the apps made for
+     * listening. It goes by the launches read for the last ranking, so it never keeps the next one waiting.
+     */
+    suspend fun usualMusic(placeId: Long?, players: Set<String>): Usual? {
+        val now = clock.millis()
+        val listens = db.logDao().musicSince(now - Listening.SPAN_MS).map { Listen(it.pkg, it.ts, it.untilTs, it.placeId) }
+        return mutex.withLock { ranker?.log?.let { Listening.usual(listens, players, it, now, placeId, zone) } }
     }
 
     /** Reads the launches added since the last call. Call before [row] when there may be new ones. */
@@ -112,12 +130,14 @@ class Predictor @Inject constructor(
      * Ranks [cands] and builds the row. It reads memory only (about 2 ms for a phone full of apps), so
      * home can rank at the moment it is shown. Null while the log isn't loaded or is being refreshed.
      */
-    fun row(ctx: Ctx, cands: List<Cand>, policy: RowPolicy, filters: Filters, previous: List<String?>): Pair<List<Ranked>, Row>? {
+    fun row(ctx: Ctx, cands: List<Cand>, policy: RowPolicy, filters: Filters, previous: List<String?>): RankedRow? {
         if (!mutex.tryLock()) return null
         android.os.Trace.beginSection("Augur.rank")
         try {
             val ranked = (ranker ?: return null).rank(ctx, cands, policy.model)
-            return ranked to RowRanker(policy.config).rank(ranked, filters, previous, justUsed = ctx.prevPkg)
+            val row = RowRanker(policy.config).rank(ranked, filters, previous, justUsed = ctx.prevPkg)
+            val first = row.keys.firstOrNull()
+            return RankedRow(ranked, row, if (first == null) emptyList() else ranker!!.log.hours(first, ctx.ts))
         } finally {
             android.os.Trace.endSection()
             mutex.unlock()
@@ -150,12 +170,11 @@ fun Launch.toReplay() = RLaunch(id, ts, pkg, screenOnId, homeOriginated, shortcu
 
 /**
  * One-tap corrections and the filters they produce (spec: `RowRanker` step 1). NOT_NOW hides an
- * app in this context bucket for 2 hours; two BOUNCEs in a row (step 5) for half an hour;
+ * app in this context bucket for 2 hours; two BOUNCEs in a row for half an hour;
  * NEVER_HERE hides it at this place for good.
  */
 class Corrections @Inject constructor(
     private val db: AugurDatabase,
-    private val settings: SettingsStore,
     private val clock: Clock,
     private val zone: ZoneId,
 ) {
@@ -175,7 +194,7 @@ class Corrections @Inject constructor(
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.PIN, pkg, null, id))
     }
 
-    /** Step 5 idea 2: [key] was tapped in [slot] and left at once. Twice in a row hides it ([Bounce.hidden]). */
+    /** [key] was tapped in [slot] and left at once. Twice in a row hides it ([Bounce.hidden]). */
     suspend fun bounce(key: String, slot: Int, ctx: ContextSnapshot) {
         val id = db.logDao().insertContext(ctx.copy(id = 0))
         db.logDao().insertFeedback(Feedback(0, clock.millis(), FeedbackKind.BOUNCE, key, null, id, slot = slot))
@@ -187,7 +206,7 @@ class Corrections @Inject constructor(
         val pkg = key
         val placeId = ctx.placeId ?: return
         val home = db.homeDao()
-        val meta = home.appMeta(pkg) ?: AppMeta(pkg, pkg, 0L, null, false, emptyList())
+        val meta = home.appMeta(pkg) ?: AppMeta(pkg, pkg, 0L, null, emptyList())
         if (placeId !in meta.excludedPlaces) home.upsertAppMeta(meta.copy(excludedPlaces = meta.excludedPlaces + placeId))
     }
 
@@ -200,43 +219,11 @@ class Corrections @Inject constructor(
             .filter { f -> log.context(f.contextId)?.let { ContextBucket.of(HourOfWeek.of(f.ts, zone), it.placeId) } == bucket }
         val bounced = recent.filter { it.kind == FeedbackKind.BOUNCE }.map { it.pkg!! to it.ts }
         val notNow = recent.filter { it.kind == FeedbackKind.NOT_NOW }.mapNotNull { it.pkg }.toSet() +
-            com.muthukumar.augur.engine.Bounce.hidden(bounced, ctx.ts)
+            Bounce.hidden(bounced, ctx.ts)
         return Filters(
-            focusActive = focusActive(settings.data.first(), ctx.ts),
-            focusTagged = meta.filter { it.focusTagged }.map { it.pkg }.toSet(),
             neverHere = if (ctx.placeId == null) emptySet() else meta.filter { ctx.placeId in it.excludedPlaces }.map { it.pkg }.toSet(),
             notNow = notNow,
         )
-    }
-
-    private fun focusActive(s: AugurSettings, ts: Long): Boolean {
-        val t = Instant.ofEpochMilli(ts).atZone(zone)
-        val f = s.focusDaysList.firstOrNull { it.day == t.dayOfWeek.value - 1 && it.enabled } ?: return false
-        return t.hour * 60 + t.minute in f.startMin until f.endMin
-    }
-}
-
-/** What the row would show right now, for the debug screen. */
-data class LiveRanking(val ctx: Ctx, val policy: RowPolicy, val ranked: List<Ranked>, val row: Row, val filters: Filters)
-
-class LivePrediction @Inject constructor(
-    private val predictor: Predictor,
-    private val corrections: Corrections,
-    private val catalog: AppCatalog,
-    private val sampler: ContextSampler,
-    private val db: AugurDatabase,
-) {
-    suspend fun now(): LiveRanking? {
-        val session = db.logDao().latestScreenOn()
-        val prev = session?.let { db.logDao().lastLaunchPkg(it.id) }
-        val ctx = sampler.snapshot(prev).toCtx()
-        val docked = db.homeDao().appMetaList().filter { it.pinnedSlot != null }.map { it.pkg }.toSet()
-        val cands = catalog.apps.value.map { it.pkg }.distinct().filter { it !in docked }.sorted().map { Cand(it) }
-        val filters = corrections.filters(ctx)
-        val policy = predictor.policy()
-        predictor.refresh()
-        val (ranked, row) = predictor.row(ctx, cands, policy, filters, previous = emptyList()) ?: return null
-        return LiveRanking(ctx, policy, ranked, row, filters)
     }
 }
 

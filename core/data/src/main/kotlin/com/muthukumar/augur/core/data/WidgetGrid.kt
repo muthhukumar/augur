@@ -137,25 +137,6 @@ object WidgetGrid {
         return items.map { o -> out.first { it.key == o.key } }
     }
 
-    enum class Edge { LEFT, TOP, RIGHT, BOTTOM }
-
-    /**
-     * Dragging [edge] of [start] by [dCols] columns / [dRows] rows. The opposite edge stays put;
-     * the size stays within [limits] and the grid's columns.
-     */
-    fun resize(start: Cell, edge: Edge, dCols: Int, dRows: Int, limits: SpanLimits, cols: Int): Cell = when (edge) {
-        Edge.RIGHT -> start.copy(spanX = limits.clampX(start.spanX + dCols).coerceAtMost(cols - start.col))
-        Edge.LEFT -> {
-            val w = limits.clampX(start.spanX - dCols).coerceAtMost(start.right)
-            start.copy(col = start.right - w, spanX = w)
-        }
-        Edge.BOTTOM -> start.copy(spanY = limits.clampY(start.spanY + dRows))
-        Edge.TOP -> {
-            val h = limits.clampY(start.spanY - dRows).coerceAtMost(start.bottom)
-            start.copy(row = start.bottom - h, spanY = h)
-        }
-    }
-
     /** Rows the grid needs to show every group. */
     fun rowsUsed(items: List<GridItem>) = items.maxOfOrNull { it.cell.bottom } ?: 0
 
@@ -167,11 +148,4 @@ object WidgetGrid {
 
     /** The row under a point [fromTop] rows down a grid [rows] tall (fractions round down). */
     fun rowUnder(fromTop: Float, rows: Int) = rows - 1 - kotlin.math.floor(fromTop).toInt()
-
-    /**
-     * Rows the grid may grow to: the rows it shows now ([gridPx] tall) plus the free space above
-     * home's zones ([freePx]), in cells [cellPx] tall. At least 1, and never fewer than [used].
-     */
-    fun rowsThatFit(gridPx: Float, freePx: Float, cellPx: Float, used: Int): Int =
-        max(max(1, used), kotlin.math.floor((gridPx + max(0f, freePx)) / cellPx + 0.01f).toInt())
 }
