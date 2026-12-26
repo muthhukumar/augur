@@ -29,6 +29,8 @@ sealed interface Held {
 @Stable
 interface HomeTouch {
     suspend fun icon(app: AppEntry, px: Int): Bitmap?
+    /** The app's sign in one colour, or null when its icon has no clean one. */
+    suspend fun sign(app: AppEntry, px: Int): Bitmap?
     suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap?
     fun open(entry: RowEntry, at: Rect?)
     fun open(app: AppEntry, slot: Int, at: Rect?)

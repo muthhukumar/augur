@@ -67,8 +67,8 @@ internal object Simulator {
         if (!samples(context)) return emptyMap()
         val now = System.currentTimeMillis()
         return listOf(
-            Note("a", "com.whatsapp", "Amma", "Did you eat?", now - 3 * 60_000),
-            Note("b", "com.whatsapp", "Karthik", "Court is booked for 7", now - 25 * 60_000),
+            Note("a", "com.whatsapp", "Amma", "Did you eat?", now - 3 * 60_000, person = true, sinceTs = now - 8 * 60_000),
+            Note("b", "com.whatsapp", "Karthik", "Court is booked for 7", now - 25 * 60_000, person = true, sinceTs = now - 25 * 60_000),
             Note("c", "com.microsoft.teams", "Standup notes", "Three things from today", now - 2 * 3_600_000),
         ).associateBy { it.key }
     }

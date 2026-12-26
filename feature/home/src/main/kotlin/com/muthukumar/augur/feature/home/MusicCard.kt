@@ -1,10 +1,5 @@
 package com.muthukumar.augur.feature.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -39,8 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -67,38 +60,6 @@ import dev.tint.Text
 import dev.tint.Tint
 import dev.tint.pressable
 import kotlinx.coroutines.delay
-
-/** About how high the music card is, until it has been measured, and the line under it. */
-private val CARD_HEIGHT = 114.dp
-private val LINE_HEIGHT = 62.dp
-
-/** What was last shown, for as long as it takes to leave. */
-private class Leaving(var now: Now? = null)
-
-/**
- * What is going on now, above the suggested apps: the music in a card of its own when [room] allows it,
- * and everything else in the line under it.
- */
-@Composable
-internal fun NowStack(things: List<Now>, room: Dp, touch: NowTouch) {
-    val music = things.firstOrNull { it is Now.Playing || it is Now.Listen }
-    val rest = things.filter { it !== music }
-    // How high the card really is for this song: a long name or large letters can take the room it had.
-    val density = LocalDensity.current
-    var height by remember(music?.let(::words)) { mutableStateOf(CARD_HEIGHT) }
-    val card = music != null && room >= height + STACK_GAP + if (rest.isEmpty()) 0.dp else LINE_HEIGHT
-    val shown = remember { Leaving() }
-    if (music != null) shown.now = music
-    val motion = Tint.motion
-    Column(Modifier.fillMaxWidth()) {
-        AnimatedVisibility(
-            card, enter = fadeIn(motion.page()) + expandVertically(motion.page(), Alignment.Bottom), exit = fadeOut(motion.page()) + shrinkVertically(motion.page(), Alignment.Bottom),
-        ) {
-            shown.now?.let { MusicCard(it, touch, Modifier.padding(bottom = if (rest.isEmpty()) 0.dp else 8.dp).onSizeChanged { height = with(density) { it.height.toDp() } }) }
-        }
-        NowLine(if (card) rest else things, touch)
-    }
-}
 
 /**
  * The music: its cover, how far the song is, and the way to pause it or change it, in the cover's own

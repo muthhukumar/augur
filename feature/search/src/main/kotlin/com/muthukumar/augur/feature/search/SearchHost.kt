@@ -23,6 +23,13 @@ interface SearchHost {
     /** How likely [key] (`pkg` or `pkg/shortcutId`) is right now, from the row's ranking; 0 when unknown. Breaks ties. */
     fun likelihood(key: String): Double
 
+    /**
+     * When each app was last opened, or, for one never opened, when it could first have been: the later
+     * of its install and the start of the log. The host fills that in; the UI only sees one time per
+     * package. An app missing from the map is not dusty.
+     */
+    suspend fun lastOpened(): Map<String, Long>
+
     suspend fun shortcuts(): List<ShortcutEntry>
     /** Up to 4 people you were in touch with lately, best first. */
     suspend fun people(): List<ShortcutEntry>

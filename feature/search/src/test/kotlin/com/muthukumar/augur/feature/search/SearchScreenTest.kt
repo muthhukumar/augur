@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], qualifiers = "w411dp-h914dp-xhdpi")
@@ -198,6 +199,17 @@ class SearchScreenTest {
         open = true
         rule.waitForIdle()
         field.assertIsFocused()
+    }
+
+    @Test fun `an app not opened for 60 days is still listed and opens with one tap`() {
+        val old = app("Old Map")
+        val day = 24L * 60 * 60 * 1000
+        val host = FakeHost(listOf(old), lastOpened = mapOf(old.pkg to ZonedDateTime.now().toInstant().toEpochMilli() - 60 * day))
+        show(host)
+        waitFor("Old Map")
+        rule.waitForIdle()
+        rule.onNodeWithText("Old Map").performTouchInput { click() }
+        rule.runOnIdle { assertEquals(listOf("open Old Map APP_LIST"), host.did) }
     }
 
     @Test fun `holding an app opens its card and holding an action does nothing`() {

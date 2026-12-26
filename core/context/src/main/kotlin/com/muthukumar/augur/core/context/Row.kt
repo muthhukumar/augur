@@ -49,8 +49,6 @@ data class RowEntry(
     val app: AppEntry,
     val shortcut: ShortcutEntry?,
     val why: String?,
-    /** Its opens in each hour of the day over the last 8 weeks, for the biggest tile; empty for the others. */
-    val hours: List<Int> = emptyList(),
 ) {
     val key: String get() = ranked.cand.key
     val label: String get() = shortcut?.label ?: app.label
@@ -85,9 +83,6 @@ data class LiveRow(
 ) {
     val keys: List<String?> get() = slots.map { it?.key }
 
-    /** Whether one app stands out: it is the likely one about once in three. Then the row gives it the big tile. */
-    val sure: Boolean get() = (slots.firstOrNull()?.ranked?.p ?: 0.0) > SURE
-
     /** The row with [n] slots, for a layout that changed since it was ranked. */
     fun fitted(n: Int): LiveRow {
         if (n == slots.size) return this
@@ -97,8 +92,6 @@ data class LiveRow(
             more = all.drop(n).filterNotNull(),
         )
     }
-
-    companion object { const val SURE = 0.3 }
 }
 
 /**
@@ -367,12 +360,12 @@ class RowController @Inject constructor(
             ts = now, hourOfWeek = HourOfWeek.of(now, zone), isWeekend = HourOfWeek.isWeekend(now, zone), placeId = sampler.place(now) ?: p.snapshot.placeId,
         )
         val ctx = snapshot.toCtx()
-        val (ranked, row, firstHours) = predictor.row(ctx, p.cands, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
+        val (ranked, row) = predictor.row(ctx, p.cands, p.policy, p.filters, previous = gate.row.value?.keys.orEmpty()) ?: return null
         fun entry(r: Ranked): RowEntry? {
             val app = p.apps[r.cand.pkg] ?: return null
             val s = if (r.cand.shortcutId == null) null else p.shortcuts[r.cand.key] ?: return null
             val why = r.reason?.render({ p.labels[it.substringBefore('/')] ?: it }, { p.places[it] })
-            return RowEntry(r, app, s, why, if (r.slot == 1) firstHours else emptyList())
+            return RowEntry(r, app, s, why)
         }
         return LiveRow(
             slots = row.slots.map { it?.let(::entry) },

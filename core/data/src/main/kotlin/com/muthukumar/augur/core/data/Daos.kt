@@ -49,6 +49,10 @@ interface LogDao {
     @Query("SELECT MAX(ts) FROM UsageEvent WHERE type < ${UsageEventType.FIRST_MARKER}")
     suspend fun maxEventTs(): Long?
 
+    /** The newest stored event as it changes: home reads the system's log a moment after he comes back to it. */
+    @Query("SELECT MAX(ts) FROM UsageEvent")
+    fun newestEvent(): Flow<Long?>
+
     @Query("SELECT * FROM ScreenOn ORDER BY id DESC LIMIT 1")
     suspend fun latestScreenOn(): ScreenOn?
 
@@ -106,6 +110,10 @@ interface LogDao {
     @Query("SELECT * FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
     suspend fun allLaunches(): List<Launch>
 
+    /** The newest launch of every app, a [NonLaunchPackage] left out. */
+    @Query("SELECT pkg, MAX(ts) AS ts FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage) GROUP BY pkg")
+    suspend fun lastOpens(): List<LastOpen>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertNonLaunch(p: NonLaunchPackage)
 
     @Query("SELECT COUNT(*) FROM NonLaunchPackage") suspend fun nonLaunchCount(): Int
@@ -152,6 +160,31 @@ interface LogDao {
     /** When every app was launched since [fromTs], for the rhythm wallpaper. */
     @Query("SELECT ts FROM Launch WHERE ts >= :fromTs AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id")
     suspend fun launchTimesSince(fromTs: Long): List<Long>
+
+    /** Opens per package in `[fromTs, toTs)`, minus non-launch packages; one query for every limit. */
+    @Query(
+        "SELECT pkg, COUNT(*) AS opens FROM Launch WHERE ts >= :fromTs AND ts < :toTs " +
+            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) GROUP BY pkg",
+    )
+    fun dailyOpens(fromTs: Long, toTs: Long): Flow<List<PkgOpens>>
+
+    /** Launch times of [pkg] in `[fromTs, toTs)`, in time order; non-launch packages left out. */
+    @Query(
+        "SELECT ts FROM Launch WHERE pkg = :pkg AND ts >= :fromTs AND ts < :toTs " +
+            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage) ORDER BY ts, id",
+    )
+    suspend fun launchTimesOf(pkg: String, fromTs: Long, toTs: Long): List<Long>
+
+    /** True when [pkg] was opened at or after [fromTs]; non-launch packages left out. */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM Launch WHERE pkg = :pkg AND ts >= :fromTs " +
+            "AND pkg NOT IN (SELECT pkg FROM NonLaunchPackage))",
+    )
+    suspend fun launchedSince(pkg: String, fromTs: Long): Boolean
+
+    /** Earliest launch in the log, minus non-launch packages; null on an empty log. */
+    @Query("SELECT MIN(ts) FROM Launch WHERE pkg NOT IN (SELECT pkg FROM NonLaunchPackage)")
+    suspend fun firstLaunchTs(): Long?
 
     @Query("SELECT COUNT(*) FROM NotificationEvent") suspend fun notificationCount(): Int
     @Query("SELECT COUNT(*) FROM NotificationEvent WHERE isConversation = 1 AND senderKey IS NOT NULL") suspend fun messageCount(): Int
@@ -201,6 +234,14 @@ interface LogDao {
     @Query("SELECT * FROM UsageEvent WHERE ts >= :fromTs ORDER BY ts DESC, id DESC")
     fun eventsSince(fromTs: Long): Flow<List<UsageEvent>>
 
+    /** Resumed, paused and screen-off events in `[fromTs, toTs]`, oldest first, for the stays in front. */
+    @Query(
+        "SELECT * FROM UsageEvent WHERE ts BETWEEN :fromTs AND :toTs AND type IN " +
+            "(${UsageEventType.ACTIVITY_RESUMED}, ${UsageEventType.ACTIVITY_PAUSED}, ${UsageEventType.SCREEN_NON_INTERACTIVE}) " +
+            "ORDER BY ts, id",
+    )
+    suspend fun eventsBetween(fromTs: Long, toTs: Long): List<UsageEvent>
+
     @Query("SELECT * FROM UsageEvent WHERE type = ${UsageEventType.GAP} ORDER BY ts DESC")
     fun gaps(): Flow<List<UsageEvent>>
 
@@ -218,6 +259,8 @@ interface LogDao {
 
 data class ShortcutKey(val pkg: String, val shortcutId: String)
 data class PackageTs(val pkg: String, val ts: Long)
+data class LastOpen(val pkg: String, val ts: Long)
+data class PkgOpens(val pkg: String, val opens: Int)
 data class MusicPlayed(val pkg: String, val ts: Long, val untilTs: Long, val placeId: Long?)
 data class HomeLaunch(val ts: Long, val source: LaunchSource, val slot: Int?, val rowSize: Int?)
 

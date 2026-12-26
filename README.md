@@ -22,16 +22,23 @@ permissions.
 ## What's inside
 
 - **Home screen** — widgets, suggested apps, a dock that never changes and search. A suggested app's
-  tile is as big as Augur is sure you want it. No app grid; the full A–Z list sits behind search.
+  tile shows the app's sign; only the few you probably want now are in colour. No app grid; the full A–Z
+  list sits behind search, where apps you haven't opened for weeks fade.
 - **No edit mode** — hold any part of home for its own small menu; hold and drag an app or a widget to
   move it.
-- **What is going on now** — above the suggested apps: calls, directions, installs with their real
-  progress, new apps, and anything Augur needs.
+- **What is going on now** — above the suggested apps, at most three things, the first one open: calls,
+  directions, installs with their real progress, the app you were in before a long detour, how long until
+  your alarm at night, when the battery runs out, new apps, and anything Augur needs.
+- **People, not numbers** — who is waiting for an answer, by face, and since when.
+- **Your own limits** — a daily number of opens per app, set by dragging a line over your last 14 days. The
+  tile fills up through the day and turns red past it. Nothing is ever blocked.
+- **Out of the way** — pinch home and it shrinks into the corner, so you can see the wallpaper.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
   every app with an A–Z strip to scrub.
-- **Hold an app** — when in the day you open it, its notifications, its shortcuts, and "Not now".
+- **Hold an app** — its tile grows into a card: how often you opened it, your limit, its notifications, its
+  shortcuts, and "Not now".
 - **On-device context** — event logging and context sampling into an encrypted Room database.
 - **One learned ranker** — a small model over eleven signals (how often and how recently you use an
   app, the time, the place, the app you were just in, …). It ships with sensible weights and refits

@@ -19,7 +19,10 @@ import com.muthukumar.augur.core.context.DockSlots
 import com.muthukumar.augur.core.context.DockStore
 import com.muthukumar.augur.core.context.HomeSession
 import com.muthukumar.augur.core.context.InstallWatcher
+import com.muthukumar.augur.core.context.Limit
+import com.muthukumar.augur.core.context.Limits
 import com.muthukumar.augur.core.context.LiveRow
+import com.muthukumar.augur.core.context.Moments
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.MusicPlayer
 import com.muthukumar.augur.core.context.Note
@@ -29,7 +32,6 @@ import com.muthukumar.augur.core.context.PeopleSource
 import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Permissions
 import com.muthukumar.augur.core.context.Person
-import com.muthukumar.augur.core.context.Predictor
 import com.muthukumar.augur.core.context.RowController
 import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.context.ScreenLock
@@ -39,11 +41,13 @@ import com.muthukumar.augur.core.context.TileController
 import com.muthukumar.augur.core.context.TileOutcome
 import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.context.TileSuggestion
+import com.muthukumar.augur.core.context.Waiter
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.HomeLayout
 import com.muthukumar.augur.core.data.HomeLayouts
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.LaunchSource
+import com.muthukumar.augur.core.data.LogDao
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.settings.TileSettings
@@ -81,9 +85,9 @@ class HomeViewModel @Inject constructor(
     private val session: HomeSession,
     private val permissionsReader: Permissions,
     private val homeDao: HomeDao,
+    private val log: LogDao,
     private val settings: SettingsStore,
     private val rows: RowController,
-    private val predictor: Predictor,
     private val corrections: Corrections,
     private val dockStore: DockStore,
     private val screenLock: ScreenLock,
@@ -93,6 +97,8 @@ class HomeViewModel @Inject constructor(
     private val installs: InstallWatcher,
     private val feed: NowFeed,
     private val player: MusicPlayer,
+    private val limitsStore: Limits,
+    private val moments: Moments,
     val tiles: TileController,
     val widgets: HomeWidgets,
     val widgetHost: WidgetHost,
@@ -125,6 +131,12 @@ class HomeViewModel @Inject constructor(
 
     val waiting: StateFlow<Map<String, List<Note>>> = notes.waiting
     val tileStates: StateFlow<Map<Tile, TileState>> = tiles.states
+    /** The apps he set a daily limit for, with today's opens. */
+    val limits: StateFlow<Map<String, Limit>> = limitsStore.today(_now).kept(emptyMap())
+    /** The apps he left in the last minutes, and when. */
+    val justLeft: StateFlow<Map<String, Long>> = moments.justLeft(_now).kept(emptyMap())
+    /** Who is waiting for an answer. */
+    val waiters: StateFlow<List<Waiter>> = moments.waiters.kept(emptyList())
     val things: StateFlow<List<Now>> = feed.things(_now, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
 
     private val _cover = MutableStateFlow<Cover>(Cover.None)
@@ -268,11 +280,13 @@ class HomeViewModel @Inject constructor(
 
     suspend fun facts(app: AppEntry, entry: RowEntry?): AppFacts = withContext(Dispatchers.Default) {
         AppFacts(
-            hours = predictor.hours(entry?.key ?: app.pkg),
+            days = limitsStore.days(app.pkg, clock.millis()),
             actions = catalog.actionsOf(app).filter { it.candKey != entry?.key },
             canUninstall = catalog.canUninstall(app),
         )
     }
+
+    fun limit(app: AppEntry, most: Int?) { viewModelScope.launch { limitsStore.set(app.pkg, most) } }
 
     fun notNow(e: RowEntry) = correct(e.key) { corrections.notNow(e.key, it.snapshot) }
     fun neverHere(e: RowEntry) = correct(e.key) { corrections.neverHere(e.key, it.snapshot) }
@@ -364,6 +378,13 @@ class HomeViewModel @Inject constructor(
 
     suspend fun shortcuts(): List<ShortcutEntry> = catalog.shortcuts()
 
+    /** When each app was last opened; for one never opened, when it could first have been: since its install, or since the log began. */
+    suspend fun lastOpened(): Map<String, Long> {
+        val opened = log.lastOpens().associate { it.pkg to it.ts }
+        val start = log.firstLaunchTs() ?: return emptyMap()
+        return apps.value.associate { it.pkg to (opened[it.pkg] ?: maxOf(it.installedTs, start)) }
+    }
+
     /** Up to 4 people used in the last 14 days: the likely ones first, then who wrote last. */
     suspend fun recentPeople(): List<ShortcutEntry> = runCatching {
         val heard = people.lastHeard()
@@ -379,6 +400,8 @@ class HomeViewModel @Inject constructor(
     suspend fun photo(c: Contact): Bitmap? = contactBook.photo(c)
 
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
+    suspend fun sign(app: AppEntry, px: Int): Bitmap? = catalog.sign(app, px)
+    suspend fun face(w: Waiter, px: Int): Bitmap? = moments.face(w, px)
     suspend fun icon(s: ShortcutEntry, px: Int): Bitmap? = catalog.shortcutIcon(s, px)
 
     private companion object {

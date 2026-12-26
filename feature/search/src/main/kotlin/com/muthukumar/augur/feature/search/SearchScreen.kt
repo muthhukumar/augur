@@ -68,6 +68,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     val contactsAllowed by host.contactsAllowed.collectAsStateWithLifecycle()
     val people by produceState<List<ShortcutEntry>?>(null, host) { value = host.people() }
     val shortcuts by produceState<List<ShortcutEntry>?>(null, host) { value = host.shortcuts() }
+    val lastOpened by produceState<Map<String, Long>?>(null, host) { value = host.lastOpened() }
     val contacts by produceState<List<Contact>?>(null, host, contactsAllowed) {
         value = null
         value = if (contactsAllowed) host.contacts() else emptyList()
@@ -164,7 +165,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
                 if (query.isBlank()) {
                     Browse(
-                        apps, people, tiles, waiting, icons,
+                        apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons,
                         onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
                         onHold = host::hold,
                         onPerson = host::open,

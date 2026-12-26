@@ -22,10 +22,9 @@ data class HomeLayout(
     val rowHidden: Boolean = false,
     /** How many lines of tiles the suggested apps take. */
     val rowLines: Int = MAX_LINES,
-    val rowLabels: Boolean = true,
 ) {
-    /** How many apps the row shows: a tile's size says how sure Augur is, so fewer lines hold fewer apps. */
-    val rowSlots: Int get() = if (rowHidden) 0 else APPS_BY_LINES[rowLines - 1]
+    /** How many apps the row shows. */
+    val rowSlots: Int get() = if (rowHidden) 0 else rowLines * TILES_IN_LINE
 
     /** The zones drawn in the bottom stack, in order (hidden ones left out). */
     val visible: List<HomeZone>
@@ -71,15 +70,15 @@ data class HomeLayout(
         .setSearch(search.ordinal)
         .setDockSlots(dockSlots)
         .setDockLabels(dockLabels)
-        .setRowLabels(rowLabels)
         .setRowHidden(rowHidden)
         .setRowLinesOfTiles(rowLines)
         .build()
 
     companion object {
         const val MAX_DOCK = 7
-        const val MAX_LINES = 3
-        private val APPS_BY_LINES = listOf(4, 5, 8)
+        /** A layout from when tiles had sizes can say 3; that held as many apps as two lines do now. */
+        const val MAX_LINES = 2
+        const val TILES_IN_LINE = 4
         val DEFAULT = HomeLayout()
 
         fun of(p: HomeLayoutProto): HomeLayout = HomeLayout(
@@ -89,7 +88,6 @@ data class HomeLayout(
             dockLabels = p.dockLabels,
             rowHidden = p.rowHidden,
             rowLines = if (p.rowLinesOfTiles == 0) MAX_LINES else p.rowLinesOfTiles,
-            rowLabels = p.rowLabels,
         ).normalized()
     }
 }

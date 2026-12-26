@@ -61,8 +61,8 @@ data class RowPolicy(val model: RankerModel?, val config: RowConfig) {
     val rankedBy: RankedBy get() = if (model == null) RankedBy.HABIT else RankedBy.LEARNED
 }
 
-/** A ranking: every app best first, the row built from it, and the hours of the day the row's first app is opened in. */
-data class RankedRow(val ranked: List<Ranked>, val row: Row, val firstHours: List<Int>)
+/** A ranking: every app best first, and the row built from it. */
+data class RankedRow(val ranked: List<Ranked>, val row: Row)
 
 /**
  * Ranks the row from the launches of the last 8 weeks, which it keeps in memory. The log is read from
@@ -94,12 +94,6 @@ class Predictor @Inject constructor(
     suspend fun policy(): RowPolicy {
         val s = settings.data.first()
         return RowPolicy(if (s.ranker.habitOnly) null else models.latest(), RowConfig(stickiness = s.stickiness(), slots = HomeLayouts.of(s).rowSlots))
-    }
-
-    /** How often [key] was opened in each hour of the day over the last 8 weeks. */
-    suspend fun hours(key: String): List<Int> {
-        refresh()
-        return mutex.withLock { ranker?.log?.hours(key, clock.millis()) }.orEmpty()
     }
 
     /**
@@ -136,8 +130,7 @@ class Predictor @Inject constructor(
         try {
             val ranked = (ranker ?: return null).rank(ctx, cands, policy.model)
             val row = RowRanker(policy.config).rank(ranked, filters, previous, justUsed = ctx.prevPkg)
-            val first = row.keys.firstOrNull()
-            return RankedRow(ranked, row, if (first == null) emptyList() else ranker!!.log.hours(first, ctx.ts))
+            return RankedRow(ranked, row)
         } finally {
             android.os.Trace.endSection()
             mutex.unlock()

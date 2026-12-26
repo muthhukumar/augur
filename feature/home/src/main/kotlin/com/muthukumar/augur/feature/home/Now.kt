@@ -1,10 +1,13 @@
 package com.muthukumar.augur.feature.home
 
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Back
 import com.muthukumar.augur.core.context.Installing
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.PermissionState
+import com.muthukumar.augur.core.context.Power
+import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.engine.Usual
 
 /** A permission Augur can't work without. */
@@ -23,7 +26,7 @@ enum class Missing(val title: String, val without: String) {
     }
 }
 
-/** Something the now line has to say. [id] tells one from the next, and is what swiping it away remembers. */
+/** Something home has to say now. [id] tells one from the next, and is what swiping it away remembers. */
 sealed interface Now {
     val id: Any
 
@@ -38,6 +41,14 @@ sealed interface Now {
     data class Playing(val music: Music, val app: AppEntry?) : Now { override val id get() = MUSIC }
     /** Nothing plays, but you usually listen about now. [asked]: it was told to start and hasn't yet. */
     data class Listen(val app: AppEntry, val usual: Usual, val asked: Boolean) : Now { override val id get() = MUSIC }
+    /** What he was busy with before a long stay somewhere else. [minutes] is how long ago he left it. */
+    data class Before(val back: Back, val minutes: Int) : Now { override val id get() = "before:${back.app.pkg}:${back.leftTs}" }
+    /** The hour he usually pays: [scan] opens the payment app's scanner, when the app offers that. */
+    data class Paying(val app: AppEntry, val scan: ShortcutEntry?, val day: Long) : Now { override val id get() = "pay:$day" }
+    /** Late in the evening: how long he would sleep from now. [from] and [alarm] are the ends of the night, as times. */
+    data class Night(val alarmTs: Long, val minutes: Int, val part: Float, val from: String, val alarm: String) : Now { override val id get() = "night:$alarmTs" }
+    /** When the battery runs out, or is full. */
+    data class Battery(val power: Power, val until: String, val day: Long) : Now { override val id get() = "battery:${power.charging}:$day" }
     /** An app that arrived and hasn't been opened. */
     data class New(val app: AppEntry) : Now { override val id get() = "new:${app.pkg}" }
     /** Augur's log has a hole: [range] is when ("Tue 14:00–16:30"). */

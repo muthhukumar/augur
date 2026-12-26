@@ -14,7 +14,7 @@ class HomeLayoutTest {
         val l = d.copy(
             order = listOf(HomeZone.DOCK, HomeZone.ROW, HomeZone.WIDGETS, HomeZone.SEARCH),
             search = SearchPosition.TOP, dockSlots = 7, dockLabels = true,
-            rowHidden = true, rowLines = 2, rowLabels = false,
+            rowHidden = true, rowLines = 1,
         )
         val s = HomeLayouts.write(AugurSettings.getDefaultInstance(), l)
         assertEquals(l, HomeLayouts.of(s))
@@ -22,9 +22,9 @@ class HomeLayoutTest {
         assertEquals(0, HomeLayouts.of(s).rowSlots)
     }
 
-    /** A layout saved by the version with cards and a row of 1-6 icons keeps its order and gets the tiles. */
+    /** A layout saved by the version with cards, or with tiles in three sizes, keeps its order and gets the tiles. */
     @Test fun `a layout from before the tiles still reads`() {
-        val old = HomeLayoutProto.newBuilder().addAllOrder(listOf("CARD", "ROW", "WIDGETS", "DOCK", "SEARCH")).setDockSlots(5).setRowLabels(true).build()
+        val old = HomeLayoutProto.newBuilder().addAllOrder(listOf("CARD", "ROW", "WIDGETS", "DOCK", "SEARCH")).setDockSlots(5).setRowLinesOfTiles(3).build()
         val l = HomeLayouts.of(AugurSettings.newBuilder().setHomeLayout(old).build())
         assertEquals(listOf(HomeZone.ROW, HomeZone.WIDGETS, HomeZone.DOCK, HomeZone.SEARCH), l.order)
         assertEquals(8, l.rowSlots)

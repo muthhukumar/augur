@@ -27,8 +27,8 @@ internal fun app(pkg: String, label: String = pkg) = AppEntry(pkg, label, Compon
 
 internal fun entry(pkg: String, slot: Int, p: Double = .1, label: String = pkg, why: String? = null) = RowEntry(Ranked(Cand(pkg), p, null, slot), app(pkg, label), null, why)
 
-internal fun row(vararg keys: String?, first: Double = .1) = LiveRow(
-    slots = keys.mapIndexed { i, k -> k?.let { entry(it, i + 1, if (i == 0) first else .1) } }, more = emptyList(),
+internal fun row(vararg keys: String?, p: List<Double> = emptyList()) = LiveRow(
+    slots = keys.mapIndexed { i, k -> k?.let { entry(it, i + 1, p.getOrElse(i) { .1 }) } }, more = emptyList(),
     p = emptyMap(), widgets = emptyList(), ctx = SNAPSHOT.toCtx(), snapshot = SNAPSHOT, placeName = null,
 )
 
@@ -37,6 +37,7 @@ internal open class FakeTouch : HomeTouch {
     val did = mutableListOf<String>()
     var held: Held? = null
     override suspend fun icon(app: AppEntry, px: Int): Bitmap? = null
+    override suspend fun sign(app: AppEntry, px: Int): Bitmap? = null
     override suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap? = null
     override fun open(entry: RowEntry, at: Rect?) { did += "open ${entry.key}" }
     override fun open(app: AppEntry, slot: Int, at: Rect?) { did += "dock ${app.pkg}" }

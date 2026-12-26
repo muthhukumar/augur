@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.graphics.drawable.Icon
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
@@ -62,7 +63,16 @@ data class Note(
     /** How far that task is, 0 to 1, when its notification says so. */
     val progress: Float? = null,
     internal val intent: PendingIntent? = null,
+    /** True when the notification is a conversation (a person or a group). */
+    val person: Boolean = false,
+    /** The first message of theirs that is still waiting; [postTs] when the notification arrived. */
+    val sinceTs: Long = postTs,
+    /** The conversation's picture, when its notification carries one. */
+    internal val face: Icon? = null,
 )
+
+/** A new note for the same key keeps when the wait first started. */
+internal fun Note.keepingSince(previous: Note?): Note = if (previous == null) this else copy(sinceTs = previous.sinceTs)
 
 /** What the listener sees: the notifications waiting per app, and the tasks in progress. */
 @Singleton
@@ -80,7 +90,11 @@ class NotificationStore @Inject constructor(
     val ongoing: StateFlow<List<Note>> = _ongoing.asStateFlow()
 
     internal fun set(notes: List<Note>) { all.value = notes.associateBy { it.key }; publish() }
-    internal fun put(note: Note) { all.update { it + (note.key to note) }; publish() }
+    internal fun put(note: Note) {
+        val kept = note.keepingSince(all.value[note.key])
+        all.update { it + (kept.key to kept) }
+        publish()
+    }
     internal fun remove(key: String) { all.update { it - key }; publish() }
 
     private fun publish() {
@@ -164,9 +178,7 @@ class AugurNotificationListener : NotificationListenerService() {
             if (lastWhen[sbn.key] == n.`when`) return
             lastWhen[sbn.key] = n.`when`
         }
-        val ranking = Ranking()
-        val conversation = (rankingMap.getRanking(sbn.key, ranking) && ranking.isConversation) ||
-            n.extras.getString(Notification.EXTRA_TEMPLATE) == Notification.MessagingStyle::class.java.name
+        val conversation = isConversation(sbn, rankingMap)
         // Who it is from: the conversation's shortcut id, else the title (a sender's name). Never the text.
         val who = n.shortcutId ?: (if (conversation) n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() else null)
         val ts = clock.millis()
@@ -198,7 +210,16 @@ class AugurNotificationListener : NotificationListenerService() {
             ongoing = kind,
             progress = if (max > 0 && !n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) n.extras.getInt(Notification.EXTRA_PROGRESS).toFloat() / max else null,
             intent = n.contentIntent,
+            person = isConversation(sbn, rankings),
+            face = n.getLargeIcon(),
         )
+    }
+
+    /** The listener's test for a conversation: its ranking says so, or it uses the messaging style. */
+    private fun isConversation(sbn: StatusBarNotification, rankingMap: RankingMap): Boolean {
+        val ranking = Ranking()
+        return (rankingMap.getRanking(sbn.key, ranking) && ranking.isConversation) ||
+            sbn.notification.extras.getString(Notification.EXTRA_TEMPLATE) == Notification.MessagingStyle::class.java.name
     }
 }
 
