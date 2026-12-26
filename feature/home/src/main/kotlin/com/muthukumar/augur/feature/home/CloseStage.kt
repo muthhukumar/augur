@@ -1,12 +1,14 @@
 package com.muthukumar.augur.feature.home
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -41,13 +43,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -60,7 +60,6 @@ import com.muthukumar.augur.core.design.AppSign
 import com.muthukumar.augur.core.design.AugurIcons
 import com.muthukumar.augur.core.design.Disc
 import com.muthukumar.augur.core.design.Ground
-import com.muthukumar.augur.core.design.Grounds
 import com.muthukumar.augur.core.design.glassDisc
 import com.muthukumar.augur.core.design.rememberAppHue
 import dev.tint.Icon
@@ -84,12 +83,8 @@ private const val DAY_MINUTES = 24 * 60
 
 /** Closing the day: one card, and in it what is happening right now, drawn as what it is. A question stops it. */
 @Composable
-internal fun Stage(c: Closing, shape: Shape, room: Dp, touch: NowTouch) {
+internal fun Stage(c: Closing, ground: Ground, room: Dp, touch: NowTouch) {
     val motion = Tint.motion
-    val asks = c.scene == Scene.NOT_MOVED || c.scene == Scene.NO_ALARM
-    val plain = Ground(Tint.colors.surface, Tint.colors.ink, Tint.colors.ink2)
-    val ground = if (asks) Grounds.wrong else plain
-    val color by animateColorAsState(ground.color, motion.page(), label = "stage")
     val rise = with(LocalDensity.current) { 10.dp.roundToPx() }
     val answers = when (c.scene) {
         Scene.NOT_MOVED -> listOf("Try again" to CloseTap.MOVE_AGAIN, "Leave them" to CloseTap.LEAVE_TASKS)
@@ -99,7 +94,7 @@ internal fun Stage(c: Closing, shape: Shape, room: Dp, touch: NowTouch) {
     }
     // As high as there is room for, so that it never covers who is waiting; the same for every scene, so nothing jumps.
     val height = (room - PADDING * 2 - ANSWER_HEIGHT - ANSWER_GAP).coerceIn(SCENE_LEAST, SCENE_HEIGHT)
-    Column(Modifier.fillMaxWidth().testTag("stage").clip(shape).background(color).padding(PADDING)) {
+    Column(Modifier.fillMaxWidth().padding(PADDING)) {
         AnimatedContent(
             // Moving and moved are one scene: the task goes across in it.
             c.scene, Modifier.fillMaxWidth().height(height),
@@ -122,11 +117,21 @@ internal fun Stage(c: Closing, shape: Shape, room: Dp, touch: NowTouch) {
                 }
             }
         }
-        if (answers.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = ANSWER_GAP), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            answers.forEachIndexed { i, (text, tap) -> Go(text, ground.copy(color = color), Modifier.weight(1f).height(ANSWER_HEIGHT), quiet = i > 0) { touch.close(tap) } }
+        val asked = remember { Asked(answers) }
+        if (answers.isNotEmpty()) asked.answers = answers
+        AnimatedVisibility(answers.isNotEmpty(), enter = fadeIn(motion.page()) + expandVertically(motion.page()), exit = fadeOut(motion.page()) + shrinkVertically(motion.page())) {
+            Row(Modifier.fillMaxWidth().padding(top = ANSWER_GAP), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                asked.answers.forEachIndexed { i, (text, tap) -> Go(text, ground, Modifier.weight(1f).height(ANSWER_HEIGHT), quiet = i > 0) { if (answers.isNotEmpty()) touch.close(tap) } }
+            }
         }
     }
 }
+
+/** The last answers there were, until they are out of sight. */
+private class Asked(var answers: List<Pair<String, CloseTap>>)
+
+/** It waits for him, because something went wrong. */
+internal val Closing.asks: Boolean get() = scene == Scene.NOT_MOVED || scene == Scene.NO_ALARM
 
 /** After midnight the day he closes was yesterday. */
 private val Closing.late: Boolean get() = startMinute < DAY_MINUTES / 2

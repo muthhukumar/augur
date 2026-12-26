@@ -1,5 +1,6 @@
 package com.muthukumar.augur.feature.home
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,8 +10,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Constraints
@@ -29,6 +32,10 @@ internal class HomeMeasure {
     var free by mutableIntStateOf(0)
     /** Whether the now line has a place of its own, rather than lying over what is above it. */
     var lineFits = false
+    /** How high the now line will be once nothing moves in it; below 0 it is as high as it is. */
+    var lineRests = -1
+    /** Whether there is room for the people who wait. */
+    var facesFit by mutableStateOf(true)
     /** The empty band between the top of the screen and home's highest part. */
     var freeTop by mutableIntStateOf(0)
     var freeBottom by mutableIntStateOf(0)
@@ -67,6 +74,7 @@ internal fun HomeStack(
     zones: List<HomeZone>, searchOnTop: Boolean, top: Int, moving: Boolean, measured: HomeMeasure, modifier: Modifier = Modifier, gone: () -> Boolean = { false },
     people: @Composable () -> Unit = {}, now: @Composable () -> Unit, zone: @Composable (HomeZone) -> Unit,
 ) {
+    val seen = animateFloatAsState(if (measured.facesFit) 1f else 0f, Tint.motion.page(), label = "faces")
     Layout(
         content = {
             for (z in zones) if (z != HomeZone.WIDGETS) key(Pane(z)) { Box(Modifier.layoutId(Pane(z)).clears().glass(PANE_SHAPE)) }
@@ -78,7 +86,7 @@ internal fun HomeStack(
             }
             if (searchOnTop) Box(Modifier.layoutId(TOP).gathered(), propagateMinConstraints = true) { zone(HomeZone.SEARCH) }
             Box(Modifier.layoutId(NOW).gathered(), propagateMinConstraints = true) { now() }
-            Box(Modifier.layoutId(PEOPLE).gathered()) { people() }
+            Box(Modifier.layoutId(PEOPLE).gathered().graphicsLayer { alpha = seen.value }) { people() }
         },
         modifier = modifier.fillMaxSize(),
     ) { parts, constraints ->
@@ -109,14 +117,16 @@ internal fun HomeStack(
         val there = zones.filter { it == HomeZone.WIDGETS || placed.getValue(it).height > 0 }
         val room = (h - freeTop - blocks(there).filter { it.first() != HomeZone.WIDGETS }.sumOf { height(it) + gap }).coerceAtLeast(0)
         val gridWidth = w + 2 * inset
+        // Whether there is room is decided for where the line comes to rest, once, and not on the way there.
+        val rests = if (measured.lineRests < 0) line.height else measured.lineRests
         val kept = if (moving && measured.lineFits) line.height + gap else 0
         placed[HomeZone.WIDGETS] = parts.first { it.layoutId == HomeZone.WIDGETS }
             .measure(Constraints(minWidth = gridWidth, maxWidth = gridWidth, maxHeight = (room - kept).coerceAtLeast(0)))
         val stack = blocks(there.filter { placed.getValue(it).height > 0 })
         val used = stack.sumOf(::height) + gap * (stack.size - 1).coerceAtLeast(0)
         val free = h - freeTop - used
-        val waiting = (if (faces.height > 0) faces.height + gap else 0).takeIf { free >= it + if (line.height > 0) OPEN_HEIGHT.roundToPx() + gap else 0 } ?: 0
-        val fits = free >= line.height + gap
+        val waiting = (if (faces.height > 0) faces.height + gap else 0).takeIf { free >= it + if (rests > 0) OPEN_HEIGHT.roundToPx() + gap else 0 } ?: 0
+        val fits = free >= maxOf(rests, 1) + gap
         val below = stack.firstOrNull { HomeZone.ROW in it } ?: stack.firstOrNull { it.first() != HomeZone.WIDGETS }
         val panes = stack.filter { it.first() != HomeZone.WIDGETS }.associateWith { b -> parts.first { it.layoutId == Pane(b.first()) }.measure(Constraints.fixed(w, height(b))) }
         val hairline = parts.first { it.layoutId == HAIRLINE }.measure(Constraints.fixed(w - 2 * side - 2 * edge, line1))
@@ -143,17 +153,19 @@ internal fun HomeStack(
                 }
                 if (block === below) {
                     lineY = y - gap - line.height
-                    if (fits && line.height > 0) y = lineY
+                    // What is above makes way as the line grows, the gap between them included.
+                    if (fits) y -= line.height + minOf(gap, line.height)
                 }
                 y -= gap
             }
             if (!gone) {
                 bar?.place(0, top)
                 if (line.height > 0) line.place(0, lineY, zIndex = 1f)
-                if (waiting > 0) faces.place(0, freeTop)
+                if (waiting > 0 || seen.value > 0f) faces.place(0, freeTop)
             }
             measured.gridWidth = gridWidth
             measured.gridRoom = room
+            measured.facesFit = waiting > 0 || faces.height == 0
             if (!moving) { measured.free = free - waiting; measured.lineFits = fits }
             measured.freeTop = freeTop + waiting
             measured.freeBottom = maxOf(measured.freeTop, (y + gap).coerceAtMost(h))

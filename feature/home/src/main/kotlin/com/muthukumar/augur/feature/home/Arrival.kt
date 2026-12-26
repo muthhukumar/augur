@@ -12,12 +12,19 @@ import androidx.compose.runtime.staticCompositionLocalOf
 internal class Arrival {
     private var at: Long? = null
     fun mark() { at = SystemClock.uptimeMillis() }
-    val isNow: Boolean get() = at?.let { SystemClock.uptimeMillis() - it < MOMENT_MS } == true
+    val isNow: Boolean get() = within(MOMENT_MS)
+    /** The app he comes from still covers home. A thing that comes later is seen coming, so it has to move. */
+    val isCovered: Boolean get() = within(COVERED_MS)
 
     /** [spec], or at once. */
     fun <T> spec(spec: FiniteAnimationSpec<T>): FiniteAnimationSpec<T> = if (isNow) snap() else spec
 
-    private companion object { const val MOMENT_MS = 450L }
+    private fun within(ms: Long) = at?.let { SystemClock.uptimeMillis() - it < ms } == true
+
+    private companion object {
+        const val MOMENT_MS = 450L
+        const val COVERED_MS = 200L
+    }
 }
 
 internal val LocalArrival = staticCompositionLocalOf { Arrival() }
