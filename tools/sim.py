@@ -10,7 +10,7 @@ tasks, reading and people to call on home; `--faces` has their pictures (0.jpg, 
 home: the simulator has none, and glass can't be judged on black (add `-- --appearance dark` for a dark one). `--db` is an exported database (Settings → Data): it becomes the debug build's
 database. `--at` is the hour it is there (0 to 23), by another time zone; the history keeps its times of day, so home does what
 it would do at that hour. `--alarm` sets the sample alarm. `--reset` forgets the simulator's Augur data first; `--first-run` does too,
-and starts in onboarding. Drive it with `EMU_OUT=/tmp/emu-augur emu …`.
+and starts in onboarding. Drive it with `EMU_OUT=/tmp/emu-augur kit emu …`.
 """
 import argparse, colorsys, hashlib, os, shutil, sqlite3, subprocess, sys, time, zipfile
 from datetime import datetime, timezone
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build/sim"
 SDK = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
 DATA = Path.home() / "Library/Application Support/apksim/cache/data/com.muthukumar.augur/default"
-EMU = Path.home() / "workspace/kit/scripts/emu"
+EMU = ("kit", "emu")
 
 APPS = {
     "com.twitter.android": "X", "com.anthropic.claude": "Claude", "com.muthukumar.northstar": "Northstar",
@@ -109,7 +109,7 @@ def stubs():
 
 
 def free_data():
-    """The simulator's process can outlive `emu stop`; a second one then starts on empty data, in onboarding."""
+    """The simulator's process can outlive `kit emu stop`; a second one then starts on empty data, in onboarding."""
     open_files = list((DATA / "databases").glob("*.db*"))
     for wait in range(40):
         held = subprocess.run(["lsof", "-t", *open_files], capture_output=True, text=True).stdout.split() if open_files else []
@@ -154,7 +154,7 @@ def main():
     os.environ["EMU_OUT"] = "/tmp/emu-augur"
     zone, behind = zone_at(a.at) if a.at is not None else (None, 0)
     apks = stubs()
-    subprocess.run([EMU, "stop"], stdout=subprocess.DEVNULL)
+    subprocess.run([*EMU, "stop"], stdout=subprocess.DEVNULL)
     free_data()
     if a.reset or a.first_run:
         shutil.rmtree(DATA, ignore_errors=True)
@@ -189,7 +189,7 @@ def main():
     if a.faces:
         shutil.copytree(a.faces, DATA / "files/sim-faces")
     os.environ["EMU_APKSIM_ARGS"] = " ".join(["--activity com.muthukumar.augur/.HomeActivity", *(f"--peer {p}" for p in apks), *(["--timezone", zone] if zone else []), *a.options])
-    sys.exit(subprocess.run([EMU, "launch", a.apk]).returncode)
+    sys.exit(subprocess.run([*EMU, "launch", a.apk]).returncode)
 
 
 main()
