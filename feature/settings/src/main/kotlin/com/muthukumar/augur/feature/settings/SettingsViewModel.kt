@@ -265,8 +265,8 @@ class SettingsViewModel @Inject constructor(
     private fun refreshWallpaper() { viewModelScope.launch { readWallpaper() } }
 
     private suspend fun readWallpaper() {
-        val choice = HomeTextChoice.entries.getOrElse(settings.data.first().wallpaper.homeText) { HomeTextChoice.AUTO }
-        _wallpaper.value = wallpapers.now(choice)
+        val set = settings.data.first().wallpaper
+        _wallpaper.value = wallpapers.now(HomeTextChoice.entries.getOrElse(set.homeText) { HomeTextChoice.AUTO }, set)
     }
 
     private fun updateWallpaper(change: WallpaperSettings.Builder.() -> Unit) {
@@ -289,6 +289,11 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** One of Augur's own, as wide as it is shown. */
+    suspend fun picture(picture: Picture, px: Int): Bitmap = wallpapers.picture(picture, px)
+
+    fun openPicture(picture: Picture) { viewModelScope.launch { _photo.value = Photo.Placing(wallpapers.picture(picture), picture = picture) } }
+
     fun closePhoto() { _photo.value = null }
 
     fun setPhoto(crop: CropRect, target: WallpaperTarget) {
@@ -296,10 +301,14 @@ class SettingsViewModel @Inject constructor(
         if (placing.setting != null) return
         _photo.value = placing.copy(setting = Setting(target, crop.right - crop.left, crop.bottom - crop.top), refused = false)
         viewModelScope.launch {
-            if (wallpapers.set(placing.image, crop, target)) {
+            val id = wallpapers.set(placing.image, crop, target)
+            if (id != 0) {
+                if (target != WallpaperTarget.LOCK) settings.updateData {
+                    it.toBuilder().setWallpaper(it.wallpaper.toBuilder().setPicture(placing.picture?.name.orEmpty()).setPictureId(if (placing.picture == null) 0 else id)).build()
+                }
                 readWallpaper()
                 _photo.value = null
-                tell("Wallpaper set", "on ${target.words}")
+                tell(placing.picture?.let { "${it.label} is set" } ?: "Wallpaper set", "on ${target.words}")
             } else {
                 _photo.value = placing.copy(refused = true)
             }

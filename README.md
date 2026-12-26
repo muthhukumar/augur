@@ -46,6 +46,8 @@ permissions.
   writes or it is time to call. A tap opens home again; holding it chooses another, or a different one every day. Home can
   also always start put away: it opens on a tap and stays open until the phone was locked for a while
   (how long, it learns from your own breaks).
+- **Wallpapers** — seventeen of its own, some of them in black and in white, set on home, the lock screen or both; or your
+  week, drawn as a wallpaper.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and

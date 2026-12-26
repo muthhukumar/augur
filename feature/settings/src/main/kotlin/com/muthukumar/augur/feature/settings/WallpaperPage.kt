@@ -2,6 +2,7 @@ package com.muthukumar.augur.feature.settings
 
 import android.app.WallpaperManager
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +62,7 @@ internal class WallpaperActions(
     val onRise: (Boolean) -> Unit = {},
     val onUseRhythm: () -> Unit = {},
     val onChoosePhoto: () -> Unit = {},
+    val onPicture: (Picture) -> Unit = {},
     val onAndroidPicker: () -> Unit = {},
     val onSetPhoto: (CropRect, WallpaperTarget) -> Unit = { _, _ -> },
     val onClosePhoto: () -> Unit = {},
@@ -76,7 +78,7 @@ internal fun WallpaperPage(vm: SettingsViewModel, onBack: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.openPhoto(uri) }
     val week = remember(learned.learned) { learned.learned?.rhythm() }
     WallpaperContent(
-        now, choices ?: WallpaperChoices(), week, HourOfWeek.of(System.currentTimeMillis(), vm.zone), photo,
+        now, choices ?: WallpaperChoices(), week, HourOfWeek.of(System.currentTimeMillis(), vm.zone), photo, vm::picture,
         WallpaperActions(
             onBack, vm::setHomeText, vm::setRhythmStyle, vm::setRhythmRise,
             onUseRhythm = {
@@ -84,6 +86,7 @@ internal fun WallpaperPage(vm: SettingsViewModel, onBack: () -> Unit) {
                 if (!context.open(preview)) context.open(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
             },
             onChoosePhoto = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPicture = vm::openPicture,
             onAndroidPicker = { context.open(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Set wallpaper")) },
             onSetPhoto = vm::setPhoto,
             onClosePhoto = vm::closePhoto,
@@ -93,11 +96,17 @@ internal fun WallpaperPage(vm: SettingsViewModel, onBack: () -> Unit) {
 
 /** [week] is null while it is being read; [hour] is now, counted from Monday 00:00. */
 @Composable
-internal fun WallpaperContent(now: WallpaperNow?, choices: WallpaperChoices, week: RhythmWeek?, hour: Int, photo: Photo?, on: WallpaperActions) = SettingsFrame(
+internal fun WallpaperContent(now: WallpaperNow?, choices: WallpaperChoices, week: RhythmWeek?, hour: Int, photo: Photo?, small: suspend (Picture, Int) -> Bitmap, on: WallpaperActions) = SettingsFrame(
     "Wallpaper", on.onBack,
     overlay = { if (photo is Photo.Placing) PlacePhoto(photo, on.onSetPhoto, on.onClosePhoto) },
 ) {
     item("now") { NowCard(now, choices.text, on.onText) }
+    item("pictures") {
+        Column {
+            Label("Augur's wallpapers")
+            PictureRow(now?.picture, small, on.onPicture)
+        }
+    }
     item("rhythm") {
         Column {
             Label("Your week as a wallpaper")

@@ -70,7 +70,7 @@ internal fun PlacePhoto(photo: Photo.Placing, onSet: (CropRect, WallpaperTarget)
                     view = view?.let { CropMath.transform(it, bw, bh, frame.width.toFloat(), frame.height.toFloat(), zoom, pan.x, pan.y, centre.x, centre.y) }
                 }
             }
-            .semantics { contentDescription = "Your photo as the wallpaper. Pinch to zoom, drag to move." },
+            .semantics { contentDescription = "${photo.picture?.label ?: "Your photo"} as the wallpaper. Pinch to zoom, drag to move." },
     ) {
         view?.let { v ->
             Canvas(Modifier.fillMaxSize()) {
@@ -88,7 +88,7 @@ internal fun PlacePhoto(photo: Photo.Placing, onSet: (CropRect, WallpaperTarget)
                     Text("Set it on", style = Tint.type.rowStrong)
                     Segmented(WallpaperTarget.entries.map { it.label }, target, { target = it }, Modifier.padding(top = 10.dp, bottom = 14.dp))
                     if (photo.refused) Text(
-                        "Android didn't take the photo. Try again, or set it on one screen at a time.",
+                        "Android didn't take it. Try again, or set it on one screen at a time.",
                         style = Tint.type.caption, color = c.error, modifier = Modifier.padding(bottom = 12.dp),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
