@@ -49,6 +49,8 @@ interface SearchHost {
     /** Asks Android for the address book; [contactsAllowed] changes when you answer. */
     fun askForContacts()
 
+    /** Search opened: has his own apps started, so that they are there when they are asked. */
+    suspend fun wake()
     /** Asks his own apps for [query], in the order they stand; each answers when it can. Empty when none of them is there. */
     fun ask(query: String): Flow<List<Asked>>
     /** Opens what [app] found, in that app. */

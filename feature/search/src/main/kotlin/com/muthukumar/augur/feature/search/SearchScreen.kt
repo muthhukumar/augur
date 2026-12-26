@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -45,7 +46,6 @@ import java.math.BigDecimal
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -55,8 +55,8 @@ import kotlinx.coroutines.withContext
 /** A finished search, and what it was for. */
 private class Found(val query: String, val index: SearchIndex, val results: List<SearchResult>)
 
-/** What search asked his own apps, for which text, and the order they answered with finds. */
-private class AskedNow(val query: String, val apps: List<Asked>, val order: List<String>)
+/** What stands on the page, and whether it says that nothing matches. */
+private class Stood { var results: List<SearchResult>? = null; var nothing = false }
 
 /**
  * Search or do. The field sits above the keyboard and everything else is one page, the [Sift]: all his apps, of which
@@ -96,7 +96,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     val query = field.text.toString()
     val text = query.trim()
     var found by remember { mutableStateOf<Found?>(null) }
-    var askedNow by remember { mutableStateOf<AskedNow?>(null) }
+    var answers by remember { mutableStateOf<Answers?>(null) }
     // The last search stays up (a frame at most) while the one for a new letter runs.
     LaunchedEffect(query, index, now) {
         val searched = index ?: return@LaunchedEffect
@@ -105,20 +105,22 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         found = Found(query, searched, results)
     }
 
+    // His own apps are there by the time he has typed something, so they answer sooner.
+    LaunchedEffect(host) { host.wake() }
+
     // A new letter cancels the old question; his own apps are asked after the last one.
     LaunchedEffect(text) {
-        if (text.isEmpty()) { askedNow = null; return@LaunchedEffect }
+        var last = answers?.takeIf { text.isNotEmpty() && it.suits(text) }
+        answers = last
+        if (text.isEmpty()) return@LaunchedEffect
         delay(ASK_DELAY_MS)
         var spoke = false
-        host.ask(text).collectLatest { apps ->
+        host.ask(text).collect { apps ->
             spoke = true
-            val order = askedNow?.takeIf { it.query == text }?.order.orEmpty()
-                .filter { key -> apps.any { it.app.key == key && !it.finds.isNullOrEmpty() } }
-                .toMutableList()
-            for (a in apps) if (!a.finds.isNullOrEmpty() && a.app.key !in order) order += a.app.key
-            askedNow = AskedNow(text, apps, order)
+            last = Answers.of(text, apps, last)
+            answers = last
         }
-        if (!spoke) askedNow = AskedNow(text, emptyList(), emptyList())
+        if (!spoke) answers = Answers.of(text, emptyList(), null)
     }
 
     val context = LocalContext.current
@@ -165,10 +167,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         val typed = field.text.toString()
         if (typed.isBlank()) return
         val trimmed = typed.trim()
-        fun merged(base: List<SearchResult>): List<SearchResult> {
-            val asking = askedNow?.takeIf { it.query == trimmed } ?: return base
-            return base.withAsked(asking.apps, asking.order, trimmed)
-        }
+        fun merged(base: List<SearchResult>) = answers?.takeIf { it.suits(trimmed) }?.let { base.withAsked(it.apps, it.order, trimmed) } ?: base
         val shown = found
         if (shown != null && shown.query == typed && shown.index === index) {
             merged(shown.results).firstOrNull()?.let { act(it, topIcon.now()) }
@@ -197,17 +196,27 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
 
     BackBeforeKeyboard(enabled = open && !covered, onClose)
     val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
-    val asking = askedNow?.takeIf { it.query == text }
-    val shownResults = remember(found, asking, text) {
+    val said = answers?.takeIf { it.suits(text) }
+    val fresh = remember(found, said, text) {
         val f = found?.takeIf { text.isNotEmpty() } ?: return@remember null // nothing typed, or nothing looked up yet: all apps stay
-        if (asking != null && f.query.trim() == text) f.results.withAsked(asking.apps, asking.order, text) else f.results
+        said?.let { f.results.withAsked(it.apps, it.order, text) } ?: f.results
     }
+    // One of his apps may still have it. Until it says so the page stays as it is, for a moment, instead of changing twice.
+    val bare = fresh?.bare == true
+    val settled = said != null && said.settled && said.query == text
+    var patient by remember(text) { mutableStateOf(true) }
+    LaunchedEffect(text) { delay(PATIENCE_MS); patient = false }
+    val stood = remember { Stood() }
+    val waits = bare && !settled && patient && stood.results?.bare != true
+    val shown = if (waits) stood.results else fresh
+    val nothing = bare && !waits && !fresh.isNullOrEmpty() && (settled || stood.nothing)
+    SideEffect { stood.results = shown; stood.nothing = nothing }
     val pull = rememberPullToClose(onClose)
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
-                Sift(text, shownResults, apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons, copied, topIcon, touch)
+                Sift(text, shown, nothing, apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons, copied, topIcon, touch)
             }
             SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }
@@ -238,4 +247,6 @@ private fun BackBeforeKeyboard(enabled: Boolean, onBack: () -> Unit) {
 
 private const val MINUTE_MS = 60_000L
 private const val ASK_DELAY_MS = 120L
+/** How long after a letter the page waits for an app that may have what nothing here matches. */
+private const val PATIENCE_MS = 400L
 private const val NO_APP_HUE = 25f

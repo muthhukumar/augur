@@ -34,7 +34,7 @@ class SiftTest {
             TintTheme {
                 Box(Modifier.size(360.dp, 500.dp)) {
                     Sift(
-                        "alarm", results, listOf(app("Maps")), emptyList(), emptyMap(), emptyMap(), null, 0L, SearchIcons({ _, _ -> null }, { _, _ -> null }, { null }), null, Bounds(),
+                        "alarm", results, false, listOf(app("Maps")), emptyList(), emptyMap(), emptyMap(), null, 0L, SearchIcons({ _, _ -> null }, { _, _ -> null }, { null }), null, Bounds(),
                         remember { SiftTouch({ _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }) },
                     )
                 }

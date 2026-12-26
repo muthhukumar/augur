@@ -95,7 +95,7 @@ internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String
     val locked = asked.filter { it.locked && it.likely }.map { SearchResult.Locked(it.app, query) }
     // Nothing here has it: then a locked app may, after the web.
     if (finds.isEmpty() && locked.isEmpty()) return if (none { it is SearchResult.Named || it is SearchResult.Do || it is SearchResult.Draft }) take(1) + asked.filter { it.locked }.map { SearchResult.Locked(it.app, query) } + drop(1) else this
-    val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && it.match == MatchKind.FUZZY }.let { if (it < 0) size else it }
+    val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && !it.match.close }.let { if (it < 0) size else it }
     val at = if (firstOrNull() is SearchResult.Named) weaker.coerceAtLeast(1) else weaker
     val before = subList(0, at)
     val after = subList(at, size)
@@ -148,12 +148,13 @@ internal class SearchIndex(
             else -> emptyList()
         }
         val named = named(text, likelihood)
-        val close = named.filter { it.match != MatchKind.FUZZY }
+        val close = named.filter { it.match.close }
         val out = ArrayList<SearchResult>()
         out += asked
         val found = asked.isNotEmpty() || close.isNotEmpty()
         if (!found && !contactsAllowed && person != null) out += SearchResult.AllowContacts(person)
-        out += named
+        // Nearly every name has the first letter somewhere: they would all come down for it, and leave with the next one.
+        out += named.filter { it.match != MatchKind.SCATTERED }.ifEmpty { named }
         if (complete) {
             if (!found) out += SearchResult.Web(text)
             if (asked.isEmpty() && close.none { it is SearchResult.App } && text.count { it.isLetter() } > 1) out += SearchResult.Store(text)
@@ -178,7 +179,7 @@ internal class SearchIndex(
 
     /** The first [max] in the address book whose name, or a word of it, starts with [q]. */
     private fun people(q: String, how: Reach, max: Int): List<SearchResult.Person> = contacts.mapNotNull { (contact, name) ->
-        SearchMatcher.matchPrepared(name, q)?.takeIf { it != MatchKind.FUZZY }?.let { SearchResult.Person(contact, how, it) }
+        SearchMatcher.matchPrepared(name, q)?.takeIf { it.close }?.let { SearchResult.Person(contact, how, it) }
     }.sortedWith(ORDER).take(max)
 
     private companion object {

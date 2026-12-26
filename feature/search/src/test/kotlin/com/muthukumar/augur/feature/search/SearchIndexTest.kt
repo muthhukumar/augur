@@ -46,6 +46,13 @@ class SearchIndexTest {
         assertEquals(listOf("Timer", "Sleep Timer"), rows("tim", p = mapOf("test.sleeptimer" to .9)).take(2))
     }
 
+    @Test fun `what only has the letters somewhere waits until nothing fits better`() {
+        assertEquals("nearly every name has an a", listOf("Amazon"), rows("a").filter { it in setOf("Amazon", "Maps", "Calendar", "Clock") })
+        // Its first letter was typed, so it was there already and stays.
+        assertEquals("Calculator", rows("clr").first())
+        assertEquals("WhatsApp", rows("happ").first())
+    }
+
     @Test fun `something to do comes before what matches by name`() {
         assertEquals("do", rows("timer 10").first())
         assertEquals("do", rows("12*450").first())

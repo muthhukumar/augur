@@ -58,7 +58,10 @@ internal class FieldPlan(private val apps: Int, private val people: Boolean, pri
     }
 }
 
-/** The results from the bottom up, best first. Several other apps stand side by side, where the best of them was. */
+/**
+ * The results from the bottom up, best first. The other apps stand side by side right above it, one alone too, and
+ * everything else in rows above them: so rows that come and go with a letter never move the apps.
+ */
 internal class ResultPlan(results: List<SearchResult>, width: Float) {
     val spots: Map<String, Spot>
     val high: Float
@@ -66,19 +69,15 @@ internal class ResultPlan(results: List<SearchResult>, width: Float) {
     init {
         val out = LinkedHashMap<String, Spot>()
         val step = (width - 2 * SIDE - BESIDE) / (BESIDES - 1)
-        val besides = results.drop(1).filterIsInstance<SearchResult.App>().takeIf { it.size > 1 }.orEmpty()
         var top = BOTTOM
-        results.forEachIndexed { i, r ->
-            when {
-                i == 0 -> { out[r.key] = Spot(Part.BEST, Part.BEST.edge, -(top + BEST)); top += BEST + 18f }
-                r !in besides -> { out[r.key] = Spot(Part.ROW, Part.ROW.edge, -(top + ROW)); top += ROW + 14f }
-                r === besides.first() -> besides.chunked(BESIDES).forEach { line ->
-                    top += NAME
-                    line.forEachIndexed { n, app -> out[app.key] = Spot(Part.BESIDE, SIDE + n * step, -(top + BESIDE)) }
-                    top += BESIDE + 16f
-                }
-            }
+        results.firstOrNull()?.let { out[it.key] = Spot(Part.BEST, Part.BEST.edge, -(top + BEST)); top += BEST + 18f }
+        val (besides, rows) = results.drop(1).partition { it is SearchResult.App }
+        for (line in besides.chunked(BESIDES)) {
+            top += NAME
+            line.forEachIndexed { n, app -> out[app.key] = Spot(Part.BESIDE, SIDE + n * step, -(top + BESIDE)) }
+            top += BESIDE + 16f
         }
+        for (r in rows) { out[r.key] = Spot(Part.ROW, Part.ROW.edge, -(top + ROW)); top += ROW + 14f }
         spots = out
         high = top
     }
