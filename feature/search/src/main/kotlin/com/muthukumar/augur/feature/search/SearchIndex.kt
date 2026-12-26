@@ -46,6 +46,16 @@ sealed interface SearchResult {
         override val p get() = 0.0
     }
 
+    /** Something one of his own apps found. */
+    data class Found(val app: AppEntry, val find: Find) : SearchResult {
+        override val key get() = "found:${app.pkg}:${find.id}"
+    }
+
+    /** A locked app that likely has what he wants; his finger opens it. */
+    data class Locked(val app: AppEntry, val query: String) : SearchResult {
+        override val key get() = "locked:${app.pkg}"
+    }
+
     /** An alarm, a timer, a sum or a typed number. */
     data class Do(val ask: Ask.Ready) : SearchResult {
         override val key get() = "do"
@@ -68,6 +78,38 @@ sealed interface SearchResult {
     data class Store(val text: String) : SearchResult {
         override val key get() = "store"
     }
+}
+
+/**
+ * What his own apps answered, kept with the rest of what search found. A likely locked app is first unless an app
+ * or an action starts with what is typed; their finds come after matching names and before the web and store; a
+ * find answered late stays further from the field than the ones already there.
+ */
+internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String>, query: String): List<SearchResult> {
+    if (asked.isEmpty()) return this
+    val byKey = asked.associateBy { it.app.key }
+    val finds = (order + asked.map { it.app.key }).distinct().flatMap { key ->
+        byKey[key]?.let { a -> a.finds.orEmpty().map { SearchResult.Found(a.app, it) } }.orEmpty()
+    }.distinctBy { it.key }
+    val locked = asked.filter { it.locked && it.likely }.map { SearchResult.Locked(it.app, query) }
+    if (finds.isEmpty() && locked.isEmpty()) return this
+    val fallback = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store }.let { if (it < 0) size else it }
+    val before = subList(0, fallback)
+    val after = subList(fallback, size)
+    val prefix = before.any {
+        when (it) {
+            is SearchResult.App -> it.match.kind == MatchKind.PREFIX
+            is SearchResult.Action -> it.match.kind == MatchKind.PREFIX
+            else -> false
+        }
+    }
+    return buildList(size + finds.size + locked.size) {
+        if (!prefix) addAll(locked)
+        addAll(before)
+        if (prefix) addAll(locked)
+        addAll(finds)
+        addAll(after)
+    }.distinctBy { it.key }
 }
 
 /**

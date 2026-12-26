@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +40,7 @@ import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.Tile
 import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.design.AppIcon
+import com.muthukumar.augur.core.design.AppSign
 import com.muthukumar.augur.core.design.AugurIcons
 import com.muthukumar.augur.core.design.rememberAppHue
 import dev.tint.HueMark
@@ -77,6 +79,11 @@ internal fun Results(
             val bounds = if (i == 0) topIcon else remember { Bounds() }
             val shape = if (i == 0) Tint.shapes.group else stackShape(first = i == results.lastIndex, last = i == 1)
             val look = look(result, tiles)
+            val tag = when (result) {
+                is SearchResult.Found -> "found:${result.app.pkg}:${result.find.id}"
+                is SearchResult.Locked -> "locked:${result.app.pkg}"
+                else -> null
+            }
             Column(
                 // The rows are drawn upwards, so the space under the second one parts it from the first.
                 Modifier.padding(bottom = if (i == 1) 5.dp else 0.dp).fillMaxWidth()
@@ -84,6 +91,7 @@ internal fun Results(
                         scale = .98f,
                         onLongClick = (result as? SearchResult.App)?.let { { onHold(it.app, bounds.now()) } },
                     ) { onAct(result, bounds.now()) }
+                    .then(if (tag != null) Modifier.testTag(tag) else Modifier)
                     .clip(shape).background(cardColor(result, top = i == 0, icons))
                     .padding(horizontal = 14.dp),
             ) {
@@ -116,6 +124,8 @@ private fun cardColor(result: SearchResult, top: Boolean, icons: SearchIcons): C
         is SearchResult.Person -> hueOf(result.contact.name)
         is SearchResult.Do -> result.ask.hue
         is SearchResult.Draft -> result.ask.hue
+        is SearchResult.Found -> rememberAppHue(result.app.key) { icons.app(result.app, it) }
+        is SearchResult.Locked -> rememberAppHue(result.app.key) { icons.app(result.app, it) }
         else -> null
     }
     return hue?.let { c.hue(it).surface } ?: c.surface2
@@ -144,6 +154,8 @@ private fun look(result: SearchResult, tiles: Map<Tile, TileState>): Look = when
         Look(number?.number.orEmpty(), emptyList(), if (number?.how == Reach.MESSAGE) "Opens a new message" else "Opens the dialler", number?.how?.verb.orEmpty(), number?.how?.icon)
     }
     is SearchResult.Draft -> Look(result.ask.time(), emptyList(), result.ask.missing, "")
+    is SearchResult.Found -> Look(result.find.title, emptyList(), result.find.detail, "Open")
+    is SearchResult.Locked -> Look("Look in ${result.app.label}", emptyList(), "It’s locked. Your finger opens it", "Look in")
     is SearchResult.AllowContacts -> Look(
         result.person?.let { "Find ${it.name.titleCased()} in your contacts" } ?: "Looking for a person?", emptyList(),
         "Allow contacts to ${if (result.person?.how == Reach.MESSAGE) "write to" else "call"} people by name. They stay on this phone and Augur stores none of them.",
@@ -201,7 +213,16 @@ private fun ResultRow(
                 ReturnKey(look.verb)
             }
         }
+        if (result is SearchResult.Found) FoundSign(result.app, icons)
         if (top && beside) ReturnKey(look.verb)
+    }
+}
+
+/** The app that found it, at the end of its find. */
+@Composable
+private fun FoundSign(app: AppEntry, icons: SearchIcons) {
+    AppSign(app.key, 24.dp, Tint.colors.ink2, load = { icons.sign(app, it) }) {
+        AppIcon(app.key, 24.dp) { icons.app(app, it) }
     }
 }
 

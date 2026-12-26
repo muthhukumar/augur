@@ -13,8 +13,15 @@
     <!-- Home: call a chosen person with one tap instead of opening the dialler. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- His own apps let only Augur ask them: they name its signing certificate. -->
+    <uses-permission android:name="com.muthukumar.northstar.permission.AUGUR" />
+    <uses-permission android:name="com.muthukumar.atlas.permission.AUGUR" />
 
     <queries>
+        <!-- His own apps, which answer on home and in search. -->
+        <package android:name="com.muthukumar.northstar" />
+        <package android:name="com.muthukumar.atlas" />
+        <package android:name="com.muthukumar.seal" />
         <!-- The apps that play music offer it to cars and assistants through this service. -->
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
@@ -75,6 +82,10 @@
         </service>
         <receiver
             android:name=".MotionReceiver"
+            android:exported="false" />
+        <!-- The end of a night he closed the day for. -->
+        <receiver
+            android:name=".MorningReceiver"
             android:exported="false" />
         <receiver
             android:name=".BootReceiver"

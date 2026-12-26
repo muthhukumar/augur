@@ -50,6 +50,7 @@ class NowFeed @Inject constructor(
     private val player: MusicPlayer,
     private val predictor: Predictor,
     private val moments: Moments,
+    private val today: DayFeed,
 ) {
     private val said = MutableStateFlow<String?>(null)
     private val away = MutableStateFlow<Set<Any>>(emptySet())
@@ -63,8 +64,8 @@ class NowFeed @Inject constructor(
     /** The app asked to play, until it does or can't. */
     private val asked = MutableStateFlow<String?>(null)
 
-    /** [place] is where the phone is, as far as home knows; it starts when the suggested apps are first there. */
-    fun things(now: Flow<Long>, permissions: Flow<PermissionState>, place: Flow<Long?>): Flow<List<Now>> {
+    /** [place] is where the phone is, as far as home knows; it starts when the suggested apps are first there. [visits] is when he came home. */
+    fun things(now: Flow<Long>, visits: Flow<Long>, permissions: Flow<PermissionState>, place: Flow<Long?>): Flow<List<Now>> {
         val urgent = combine(said, permissions.map(Missing::of).distinctUntilChanged()) { text, missing -> listOfNotNull(text?.let(Now::Said), missing?.let(Now::Needs)) }
         val tasks = combine(notes.ongoing.onEach { up -> tasksAway.update { left -> left.intersect(up.map { it.key }.toSet()) } }, tasksAway) { up, left ->
             up.filter { it.ongoing != OngoingKind.MEDIA && it.key !in left }.map { Now.Ongoing(it, catalog.find(it.pkg)) }
@@ -75,8 +76,12 @@ class NowFeed @Inject constructor(
         val apps = combine(installs.installing, installs.fresh(now)) { arriving, fresh -> arriving.map(Now::Arriving) to fresh.map(Now::New) }
         val questions = combine(log.gaps(), places.places(), settings.data, now) { gaps, places, s, t -> listOfNotNull(gap(gaps, s, t), place(places, s), settling(s, t)) }
         val habits = combine(usual(now), before(now), night(now), battery(now)) { app, back, night, power -> Known(listOfNotNull(app), listOfNotNull(back, night), listOfNotNull(power)) }
-        return combine(combine(urgent, habits, ::Pair), doing, apps, questions, away) { (first, known), busy, (arriving, fresh), last, gone ->
-            (first + known.first + arriving + busy + known.then + fresh + known.last + last).filter { it.id !in gone }
+        val day = today.things(now, visits, place)
+        return combine(combine(urgent, habits, day, ::Triple), doing, apps, questions, away) { (first, known, day), busy, (arriving, fresh), last, gone ->
+            // Closing the day tells about the alarm itself, and is alone while it plays.
+            if (day.first.any { it is Now.Close && it.closing != null }) return@combine day.first
+            val then = if (day.first.any { it is Now.Close || it is Now.Quiet }) known.then.filter { it !is Now.Night } else known.then
+            (first + day.first + known.first + arriving + busy + day.then + then + fresh + known.last + last).filter { it.id !in gone }
         }
             .distinctUntilChanged()
     }
@@ -130,7 +135,7 @@ class NowFeed @Inject constructor(
     /** Something didn't work, said until the next return home. */
     fun say(text: String) { said.value = text }
 
-    fun onShown() { said.value = null }
+    fun onShown() { said.value = null; today.onShown() }
 
     suspend fun dismiss(now: Now) {
         when (now) {
@@ -138,7 +143,10 @@ class NowFeed @Inject constructor(
             is Now.Ongoing -> tasksAway.update { it + now.note.key }
             is Now.Playing -> musicAway.value = now.music.startedTs
             is Now.Listen -> quietUntil.value = clock.millis() + QUIET_MS
-            is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Habit, is Now.Night, is Now.Battery -> away.update { it + now.id }
+            is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Habit, is Now.Night, is Now.Battery,
+            is Now.Do, is Now.Read, is Now.Quiet -> away.update { it + now.id }
+            is Now.Choose -> today.opened()
+            is Now.Close -> today.leaveOpen(now.day)
             is Now.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(now.ts).build() }
             is Now.NamePlace -> answered(now.placeId)
             Now.Settling -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }

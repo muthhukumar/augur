@@ -3,21 +3,26 @@ package com.muthukumar.augur.feature.home
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.Friend
+import com.muthukumar.augur.core.context.Northstar
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.RowEntry
+import com.muthukumar.augur.core.context.Seal
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.context.Tile
+import com.muthukumar.augur.core.context.Todo
 import com.muthukumar.augur.core.context.Waiter
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.data.LaunchSource
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.design.AugurHaptics
+import com.muthukumar.augur.feature.search.Find
 import com.muthukumar.augur.feature.search.SearchHost
 import kotlinx.coroutines.launch
 
@@ -92,6 +97,9 @@ internal class HomeHands(
         override fun drop(key: String) { haptics.tick(); vm.dropCaller(key) }
     }
 
+    /** Into one of his own apps, to the thing itself. */
+    private fun go(intent: Intent) { if (actions.start(intent)) vm.widgets.onLaunch() else { haptics.reject(); vm.say("That app isn’t on this phone anymore") } }
+
     // ---- what is going on now
 
     override fun open(now: Now) = when (now) {
@@ -104,12 +112,43 @@ internal class HomeHands(
         is Now.New -> attempt { vm.open(now.app, LaunchSource.ONGOING) }
         is Now.Before -> attempt { vm.open(now.back.app, LaunchSource.ONGOING) }
         is Now.Habit -> attempt { now.scan?.let { vm.open(it, LaunchSource.ONGOING) } ?: vm.open(now.app, LaunchSource.ONGOING) }
+        is Now.Do -> go(vm.northstar.intent(now.task.id))
+        is Now.Read -> go(vm.atlas.intent(now.reading.id, note = false))
+        is Now.Close -> close(CloseTap.BEGIN)
+        is Now.Choose, is Now.Quiet -> Unit
         is Now.Night -> use(Tile.ALARM, null)
         is Now.Battery -> attempt { actions.start(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
         is Now.Gap -> actions.open(Door.LOG)
         is Now.NamePlace -> actions.open(Door.PLACES)
         Now.Settling -> actions.open(Door.LEARNED)
     }
+
+    // ---- his day
+
+    override fun finish(task: Now.Do) { haptics.confirm(); attempt { vm.day.finish(task.task) } }
+    override fun undo(task: Now.Do) { haptics.tick(); attempt { vm.day.undo(task.task, task.mark) } }
+    override fun back(task: Now.Do, at: BackWhen) { haptics.confirm(); attempt { vm.day.back(task.task, at) } }
+    override suspend fun choose(task: Todo): Boolean {
+        haptics.confirm()
+        return vm.choose(task).also { if (!it) { haptics.reject(); vm.say("Northstar didn’t save it") } }
+    }
+
+    override fun close(tap: CloseTap) {
+        haptics.tick()
+        when (tap) {
+            CloseTap.BEGIN -> vm.day.close()
+            CloseTap.MOVE_AGAIN -> vm.day.move()
+            CloseTap.LEAVE_TASKS -> vm.day.leaveTasks()
+            CloseTap.SET_ALARM -> vm.day.setAlarm(actions::start)
+            CloseTap.NO_ALARM -> vm.day.noAlarm()
+            CloseTap.ALLOW -> actions.start(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            CloseTap.STAY_LOUD -> vm.day.stayLoud()
+        }
+    }
+
+    override fun wake() { haptics.confirm(); vm.viewModelScope.launch { vm.day.wake() } }
+    override fun loud(): List<Friend> = vm.callers.value.map { it.friend }
+    override fun hushed(): List<AppEntry> = vm.row.value?.slots.orEmpty().mapNotNull { it?.app }.distinctBy { it.pkg }
 
     override fun dismiss(now: Now) = vm.dismiss(now)
     override fun name(place: Now.NamePlace, name: String) { haptics.confirm(); vm.name(place, name) }
@@ -167,6 +206,10 @@ internal class HomeHands(
         override suspend fun people() = vm.recentPeople()
         override suspend fun contacts() = vm.contacts()
         override fun askForContacts() = actions.askForContacts()
+        override fun ask(query: String) = vm.ask(query)
+        override fun open(app: AppEntry, find: Find) { start(if (app.pkg == Northstar.PKG) vm.northstar.intent(find.id) else vm.atlas.intent(find.id.substringAfter(':'), note = find.id.startsWith("note:"))) }
+        override fun lookIn(app: AppEntry, query: String) { start(Seal.intent(query)) }
+        override suspend fun sign(app: AppEntry, px: Int) = vm.sign(app, px)
         override suspend fun icon(app: AppEntry, px: Int) = vm.icon(app, px)
         override suspend fun icon(shortcut: ShortcutEntry, px: Int) = vm.icon(shortcut, px)
         override suspend fun photo(contact: Contact) = vm.photo(contact)

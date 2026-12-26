@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AppLauncher
+import com.muthukumar.augur.core.context.Atlas
 import com.muthukumar.augur.core.context.Calls
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.ContactBook
@@ -27,6 +28,7 @@ import com.muthukumar.augur.core.context.LiveRow
 import com.muthukumar.augur.core.context.Moments
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.MusicPlayer
+import com.muthukumar.augur.core.context.Northstar
 import com.muthukumar.augur.core.context.Note
 import com.muthukumar.augur.core.context.NotificationStore
 import com.muthukumar.augur.core.context.OngoingKind
@@ -43,6 +45,7 @@ import com.muthukumar.augur.core.context.TileOutcome
 import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.context.TileSuggestion
 import com.muthukumar.augur.core.context.ToCall
+import com.muthukumar.augur.core.context.Todo
 import com.muthukumar.augur.core.context.Waiter
 import com.muthukumar.augur.core.data.HomeDao
 import com.muthukumar.augur.core.data.HomeLayout
@@ -53,8 +56,10 @@ import com.muthukumar.augur.core.data.LogDao
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.data.TileSource
 import com.muthukumar.augur.core.data.settings.TileSettings
+import com.muthukumar.augur.feature.search.Asked
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -103,6 +108,10 @@ class HomeViewModel @Inject constructor(
     private val player: MusicPlayer,
     private val limitsStore: Limits,
     private val moments: Moments,
+    val day: DayFeed,
+    val northstar: Northstar,
+    val atlas: Atlas,
+    private val box: OneBox,
     val calls: Calls,
     val tiles: TileController,
     val widgets: HomeWidgets,
@@ -145,7 +154,7 @@ class HomeViewModel @Inject constructor(
     /** The people he calls, who to call now first. */
     val callers: StateFlow<List<ToCall>> = calls.people(cameHome).kept(emptyList())
     val chosenCallers: StateFlow<List<String>> = calls.chosen.kept(emptyList())
-    val things: StateFlow<List<Now>> = feed.things(_now, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
+    val things: StateFlow<List<Now>> = feed.things(_now, cameHome, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
 
     private val _cover = MutableStateFlow<Cover>(Cover.None)
     val cover: StateFlow<Cover> = _cover.asStateFlow()
@@ -388,9 +397,14 @@ class HomeViewModel @Inject constructor(
     // ---------------------------------------------------------------- the now line
 
     fun dismiss(now: Now) { viewModelScope.launch { feed.dismiss(now) } }
+    /** In the view model: it is saved even when the card has gone. */
+    suspend fun choose(task: Todo): Boolean = viewModelScope.async { day.choose(task) }.await()
     fun name(place: Now.NamePlace, name: String) { viewModelScope.launch { feed.name(place, name) } }
 
     // ---------------------------------------------------------------- search
+
+    /** Asks his own apps for [query]. */
+    fun ask(query: String): Flow<List<Asked>> = box.ask(query)
 
     fun likelihood(key: String): Double = rows.latest()?.p?.get(key) ?: 0.0
 

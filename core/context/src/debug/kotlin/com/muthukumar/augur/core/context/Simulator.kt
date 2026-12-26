@@ -14,12 +14,17 @@ import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.provider.CallLog
 import android.view.Gravity
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import androidx.core.os.bundleOf
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 
 /**
  * apksim (`make sim`) has other apps on the device but no `LauncherApps` for them, so a debug build
@@ -117,6 +122,50 @@ internal object Simulator {
         (1..13).flatMap { d ->
             listOf(RawCall("9000000000", now - d * 86_400_000L + d * 60_000, CallLog.Calls.OUTGOING_TYPE), RawCall("9000000001", now - d * 86_400_000L - 3 * 3_600_000, CallLog.Calls.INCOMING_TYPE)).take(if (d % 3 == 0) 1 else 2)
         }
+    }
+
+    /** There is no Do Not Disturb: it only looks as if. */
+    fun quiet(context: Context): Boolean = samples(context)
+
+    /** The alarm `tools/sim.py --alarm 06:45` set. */
+    fun alarm(context: Context): Long? = context.filesDir.resolve("sim-alarm").takeIf { samples(context) && it.exists() }?.let { file ->
+        val now = ZonedDateTime.now()
+        now.with(LocalTime.parse(file.readText().trim())).let { if (it > now) it else it.plusDays(1) }.toInstant().toEpochMilli()
+    }
+
+    private class Task(val id: String, val title: String, var day: Long, val minute: Int = -1, val place: String = "", var open: Boolean = true)
+
+    private val tasks by lazy {
+        val today = LocalDate.now().toEpochDay()
+        listOf(
+            Task("bank", "Call the bank about the card", today - 1, place = "Money"), Task("charger", "Buy a charger", today),
+            Task("invoice", "Send the invoice to Ravi", today, place = "Work"), Task("rent", "Pay the rent", today, minute = 23 * 60 + 58, place = "Home"),
+        )
+    }
+    private var star: String? = null
+
+    /** Northstar and Atlas aren't there: this answers for them, and remembers what it is told until it stops. */
+    fun door(context: Context, authority: String, method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (!samples(context)) return null
+        Thread.sleep(120) // about what the real one takes
+        fun task(t: Task) = bundleOf("id" to t.id, "title" to t.title, "day" to t.day, "minute" to t.minute, "evening" to false, "place" to t.place)
+        fun reading(id: String, title: String, site: String, minutes: Int, progress: Float, today: Boolean) =
+            bundleOf("id" to id, "title" to title, "site" to site, "minutes" to minutes, "progress" to progress, "today" to today, "detail" to site, "kind" to "link", "note" to false)
+        val readings = listOf(reading("tide", "Why tide tables are never wrong", "example.com", 6, 0f, true), reading("maps", "How paper maps were folded", "example.org", 9, .4f, false))
+        val named = tasks.firstOrNull { it.id == arg }
+        if (authority.startsWith(Atlas.PKG)) return bundleOf("ready" to true, "items" to ArrayList(if (method == "find") readings.filter { it.getString("title")!!.contains(arg!!, true) } else readings))
+        return when (method) {
+            "today" -> {
+                val today = LocalDate.now().toEpochDay()
+                bundleOf("done" to 2 + tasks.count { !it.open }, "tasks" to ArrayList(tasks.filter { it.open && it.day <= today }.map(::task)), "star" to star?.takeIf { s -> tasks.any { it.id == s && it.open } }, "eveningFrom" to 18 * 60)
+            }
+            "find" -> bundleOf("tasks" to ArrayList(tasks.filter { it.title.contains(arg!!, true) }.map(::task)))
+            "finish" -> bundleOf("ok" to (named?.open == true)).also { named?.open = false }
+            "reopen" -> bundleOf("ok" to (named != null)).also { named?.open = true }
+            "star" -> bundleOf("ok" to (named != null)).also { star = named?.id }
+            "move" -> { extras!!.getStringArray("ids")!!.forEach { id -> tasks.first { it.id == id }.day = extras.getLong("day") }; bundleOf("ok" to true) }
+            else -> return null
+        }.apply { putBoolean("ready", true) }
     }
 
     fun start(context: Context, app: AppEntry): Boolean {

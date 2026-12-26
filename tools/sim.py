@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Runs Augur's home in the simulator with a phone's worth of apps, and real history if you have an export.
 
-    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--samples] [--wallpaper picture] [--faces folder] [--reset | --first-run] [-- apksim options]
+    python3 tools/sim.py [--db augur.db] [--apk app-debug.apk] [--samples] [--at 23] [--alarm 06:45] [--wallpaper picture] [--faces folder] [--reset | --first-run] [-- apksim options]
 
 The simulator (apksim) has no other apps, so home has nothing to suggest. This builds a tiny stub app for each
 entry in APPS (same package name and label, an activity that says its name) and puts them on the device next to
-Augur, which draws them with their real icons (sim_icons.py). `--samples` puts sample notifications, music, an install
-and people to call on home; `--faces` has their pictures (0.jpg, 1.jpg, ...). `--wallpaper` is a picture behind
+Augur, which draws them with their real icons (sim_icons.py). `--samples` puts sample notifications, music, an install,
+tasks, reading and people to call on home; `--faces` has their pictures (0.jpg, 1.jpg, ...). `--wallpaper` is a picture behind
 home: the simulator has none, and glass can't be judged on black (add `-- --appearance dark` for a dark one). `--db` is an exported database (Settings → Data): it becomes the debug build's
-database. `--reset` forgets the simulator's Augur data first; `--first-run` does too,
+database. `--at` is the hour it is there (0 to 23), by another time zone; the history keeps its times of day, so home does what
+it would do at that hour. `--alarm` sets the sample alarm. `--reset` forgets the simulator's Augur data first; `--first-run` does too,
 and starts in onboarding. Drive it with `EMU_OUT=/tmp/emu-augur emu …`.
 """
-import argparse, colorsys, hashlib, os, shutil, subprocess, sys, time, zipfile
+import argparse, colorsys, hashlib, os, shutil, sqlite3, subprocess, sys, time, zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import sim_icons
@@ -119,6 +121,23 @@ def free_data():
     sys.exit(f"The simulator (pid {' '.join(held)}) still has Augur's data open.")
 
 
+def moved(db, hours):
+    """Moves every time in the log by [hours], so that it is the same time of day in the simulator's zone as it was here."""
+    with sqlite3.connect(db) as log:
+        for (table,) in log.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' AND name NOT LIKE 'room%'").fetchall():
+            for _, column, *_ in log.execute(f'PRAGMA table_info("{table}")').fetchall():
+                if column == "ts" or column.endswith("Ts"):
+                    log.execute(f'UPDATE OR IGNORE "{table}" SET "{column}" = "{column}" + ? WHERE "{column}" > 1000000000000', (int(hours * 3_600_000),))
+
+
+def zone_at(hour):
+    """The whole-hour time zone where it is [hour] now, and how far it is behind this one, in hours."""
+    now = datetime.now().astimezone()
+    utc = datetime.now(timezone.utc).hour
+    offset = (hour - utc + 11) % 24 - 11  # -11 to 12
+    return f"Etc/GMT{-offset:+d}" if offset else "Etc/UTC", now.utcoffset().total_seconds() / 3600 - offset
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", type=Path)
@@ -126,11 +145,14 @@ def main():
     ap.add_argument("--samples", action="store_true")
     ap.add_argument("--wallpaper", type=Path)
     ap.add_argument("--faces", type=Path)
+    ap.add_argument("--at", type=int, choices=range(24), metavar="HOUR")
+    ap.add_argument("--alarm", metavar="HH:MM")
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("--first-run", action="store_true")
     ap.add_argument("options", nargs="*", help="more apksim options, after --")
     a = ap.parse_args()
     os.environ["EMU_OUT"] = "/tmp/emu-augur"
+    zone, behind = zone_at(a.at) if a.at is not None else (None, 0)
     apks = stubs()
     subprocess.run([EMU, "stop"], stdout=subprocess.DEVNULL)
     free_data()
@@ -142,6 +164,8 @@ def main():
         for f in db.glob("sim.db*"):
             f.unlink()
         shutil.copy(a.db, db / "sim.db")
+        if behind:
+            moved(db / "sim.db", behind)
     # The simulator's keystore doesn't outlive a run: a database keyed in the last one can't be opened again.
     if not (db / "sim.db").exists():
         for f in [*db.glob("augur.db*"), *(DATA / "no_backup").glob("augur.db*")]:
@@ -157,12 +181,14 @@ def main():
     shutil.copytree(OUT / "icons", DATA / "files/sim-icons", dirs_exist_ok=True)
     samples = DATA / "files/sim-samples"
     samples.touch() if a.samples else samples.unlink(missing_ok=True)
+    alarm = DATA / "files/sim-alarm"
+    alarm.write_text(a.alarm) if a.alarm else alarm.unlink(missing_ok=True)
     wallpaper = DATA / "files/sim-wallpaper"
     shutil.copy(a.wallpaper, wallpaper) if a.wallpaper else wallpaper.unlink(missing_ok=True)
     shutil.rmtree(DATA / "files/sim-faces", ignore_errors=True)
     if a.faces:
         shutil.copytree(a.faces, DATA / "files/sim-faces")
-    os.environ["EMU_APKSIM_ARGS"] = " ".join(["--activity com.muthukumar.augur/.HomeActivity", *(f"--peer {p}" for p in apks), *a.options])
+    os.environ["EMU_APKSIM_ARGS"] = " ".join(["--activity com.muthukumar.augur/.HomeActivity", *(f"--peer {p}" for p in apks), *(["--timezone", zone] if zone else []), *a.options])
     sys.exit(subprocess.run([EMU, "launch", a.apk]).returncode)
 
 

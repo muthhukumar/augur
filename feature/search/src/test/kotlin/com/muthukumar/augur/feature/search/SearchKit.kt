@@ -16,7 +16,9 @@ import com.muthukumar.augur.core.context.Tile
 import com.muthukumar.augur.core.context.TileState
 import com.muthukumar.augur.core.data.LaunchSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 
 internal fun app(label: String) = "test.${label.filter(Char::isLetterOrDigit).lowercase()}".let { pkg ->
     AppEntry(pkg, label, ComponentName(pkg, "$pkg.Main"), Process.myUserHandle(), 0)
@@ -46,9 +48,12 @@ internal class FakeHost(
     private val handles: Boolean = true,
     private val picture: (key: String, px: Int) -> Bitmap? = { _, _ -> null },
     private val peopleReady: CompletableDeferred<Unit>? = null,
+    private val answers: (query: String) -> Flow<List<Asked>> = { flowOf(emptyList()) },
+    private val signs: (key: String, px: Int) -> Bitmap? = { _, _ -> null },
 ) : SearchHost {
     val did = ArrayList<String>()
     val started = ArrayList<Intent>()
+    val askedFor = ArrayList<String>()
 
     override val apps = MutableStateFlow(apps)
     override val tileStates = MutableStateFlow(states)
@@ -63,7 +68,14 @@ internal class FakeHost(
     }
     override suspend fun contacts() = contacts
     override fun askForContacts() { did += "ask" }
+    override fun ask(query: String): Flow<List<Asked>> {
+        askedFor += query
+        return answers(query)
+    }
+    override fun open(app: AppEntry, find: Find) { did += "find ${app.label} ${find.id}" }
+    override fun lookIn(app: AppEntry, query: String) { did += "lookIn ${app.label} $query" }
     override suspend fun icon(app: AppEntry, px: Int) = picture(app.label, px)
+    override suspend fun sign(app: AppEntry, px: Int) = signs(app.label, px)
     override suspend fun icon(shortcut: ShortcutEntry, px: Int) = picture(shortcut.label, px)
     override suspend fun photo(contact: Contact): Bitmap? = null
     override fun open(app: AppEntry, source: LaunchSource, bounds: Rect?) { did += "open ${app.label} $source" }

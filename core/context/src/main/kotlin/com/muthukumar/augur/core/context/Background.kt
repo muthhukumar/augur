@@ -24,6 +24,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Qualifier
@@ -101,8 +102,13 @@ class IngestWorker @AssistedInject constructor(
 @AndroidEntryPoint
 class BootReceiver : BroadcastReceiver() {
     @Inject lateinit var motion: MotionTracker
+    @Inject lateinit var night: NightMode
+    @Inject @AppScope lateinit var scope: CoroutineScope
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) motion.register()
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        motion.register()
+        val pending = goAsync()
+        scope.launch { try { night.check() } finally { pending.finish() } }
     }
 }
 

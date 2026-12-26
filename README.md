@@ -30,6 +30,10 @@ permissions.
 - **What is going on now** — above the suggested apps, at most three things, the first one open: calls,
   directions, installs with their real progress, an app you open about now on most days, the app you were
   in before a long detour, how long until your alarm at night, when the battery runs out, new apps, and anything Augur needs.
+- **Your day** — with Northstar and Atlas on the phone, home shows the
+  task for now (done, or given back in an hour, this evening, when you're home), asks in the morning which one matters
+  most, and offers what you saved to read at night. "Close the day" moves what's left to tomorrow, checks the alarm and
+  turns the phone quiet and grey until it rings. The hours are yours, learned from when you put the phone away.
 - **People you call** — you choose who, Augur learns when from the phone's call log. At the time you usually
   talk, or after a missed call, that person opens up with a call button. A tap on a face calls.
 - **People, not numbers** — who is waiting for an answer, by face.
@@ -41,6 +45,8 @@ permissions.
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
   every app with an A–Z strip to scrub.
+  It asks your own apps too: what Northstar and Atlas find stands among the results, and what sounds like it is in
+  Seal opens Seal, which looks for it behind your finger and tells Augur nothing.
 - **Hold an app** — it grows into a card: how often you opened it, your limit, its notifications, its
   shortcuts, and "Not now".
 - **On-device context** — event logging and context sampling into an encrypted Room database.

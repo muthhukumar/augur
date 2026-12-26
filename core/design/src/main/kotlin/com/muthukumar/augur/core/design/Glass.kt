@@ -10,6 +10,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dev.tint.Tint
 import dev.tint.oklch
@@ -50,4 +52,13 @@ data class Disc(val hi: Color, val low: Color, val ink: Color) {
         /** More than he wanted. */
         val over = Disc(oklch(.72f, .17f, 18f), oklch(.53f, .2f, 18f), oklch(.99f, .01f, 18f))
     }
+}
+
+/** A disc of glass with [radius] in the middle: light on its upper left, a bright edge at the top. */
+fun DrawScope.glassDisc(hi: Color, low: Color, radius: Float) {
+    val down = Offset(.42f * radius, .91f * radius)
+    drawCircle(Brush.linearGradient(0f to hi, .6f to low, start = center - down, end = center + down), radius)
+    val line = 1.dp.toPx()
+    fun white(part: Float) = Color.White.copy(alpha = part * hi.alpha)
+    drawCircle(Brush.verticalGradient(0f to white(.6f), .3f to white(.24f), 1f to white(.2f), startY = center.y - radius, endY = center.y + radius), radius - line / 2, style = Stroke(line))
 }

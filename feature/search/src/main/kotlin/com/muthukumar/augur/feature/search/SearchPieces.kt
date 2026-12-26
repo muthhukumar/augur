@@ -39,6 +39,7 @@ import kotlin.math.abs
 @Stable
 internal class SearchIcons(
     val app: suspend (AppEntry, Int) -> Bitmap?,
+    val sign: suspend (AppEntry, Int) -> Bitmap?,
     val shortcut: suspend (ShortcutEntry, Int) -> Bitmap?,
     val photo: suspend (Contact) -> Bitmap?,
 )
