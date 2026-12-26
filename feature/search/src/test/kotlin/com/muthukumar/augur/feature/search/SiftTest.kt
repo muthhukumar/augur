@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -34,7 +35,7 @@ class SiftTest {
                 Box(Modifier.size(360.dp, 500.dp)) {
                     Sift(
                         "alarm", results, listOf(app("Maps")), emptyList(), emptyMap(), emptyMap(), null, 0L, SearchIcons({ _, _ -> null }, { _, _ -> null }, { null }), null, Bounds(),
-                        { _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> },
+                        remember { SiftTouch({ _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }) },
                     )
                 }
             }

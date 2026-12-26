@@ -2,7 +2,6 @@ package com.muthukumar.augur.core.design
 
 import android.graphics.Bitmap
 import android.util.LruCache
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -10,25 +9,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.scale
 import dev.tint.Tint
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Icons already loaded once, so they are there on the first frame (search opening, a list scrolling back). */
+/**
+ * Icons already loaded once, so they are there on the first frame (search opening, a list scrolling back). Room for every
+ * app at search's size: with less, opening search threw out the icons it was about to show.
+ */
 object IconMemo {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
@@ -39,22 +46,26 @@ object IconMemo {
 /**
  * An icon loaded off the main thread, with a soft placeholder until it arrives. A remembered one shows
  * at once and is still reloaded, so an updated icon replaces it. TalkBack reads what holds it.
+ * [faded] takes the colour out of it and dims it, from 0 to 1: for an app that isn't meant to stand out.
  */
 @Composable
-fun AppIcon(key: Any, size: Dp, modifier: Modifier = Modifier, load: suspend (sizePx: Int) -> Bitmap?) {
+fun AppIcon(key: Any, size: Dp, modifier: Modifier = Modifier, faded: () -> Float = { 0f }, load: suspend (sizePx: Int) -> Bitmap?) {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val bitmap by produceState(IconMemo.get(key, px), key, px) {
-        value = load(px)?.also { IconMemo.put(key, px, it) }
+        value = load(px)?.also { IconMemo.put(key, px, it); it.prepareToDraw() }
     }
-    val b = bitmap
-    if (b != null) Image(b.asImageBitmap(), contentDescription = null, modifier = modifier.size(size))
-    else Box(modifier.size(size).clip(CircleShape).background(Tint.colors.surface2))
-}
-
-/** Takes the colour out of an icon and dims it, by [part] from 0 to 1: for an app that isn't meant to stand out. */
-fun Modifier.faded(part: Float): Modifier = if (part == 0f) this else graphicsLayer {
-    alpha = 1f - .58f * part
-    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - part) })
+    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    if (image == null) { Box(modifier.size(size).clip(CircleShape).background(Tint.colors.surface2)); return }
+    // Drawn with its own paint: a layer for each icon made a page of them slow.
+    Box(modifier.size(size).drawBehind {
+        val part = faded()
+        val scale = min(this.size.width / image.width, this.size.height / image.height)
+        val drawn = IntSize((image.width * scale).roundToInt(), (image.height * scale).roundToInt())
+        drawImage(
+            image, dstOffset = IntOffset(((this.size.width - drawn.width) / 2).roundToInt(), ((this.size.height - drawn.height) / 2).roundToInt()), dstSize = drawn, alpha = 1f - .58f * part,
+            colorFilter = if (part == 0f) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - part) }),
+        )
+    })
 }
 
 /** The hue an app's things are drawn in: its icon's own. */

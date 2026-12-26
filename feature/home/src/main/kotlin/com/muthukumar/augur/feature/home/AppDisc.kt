@@ -27,7 +27,6 @@ import com.muthukumar.augur.core.context.RowEntry
 import com.muthukumar.augur.core.design.AppIcon
 import com.muthukumar.augur.core.design.AppSign
 import com.muthukumar.augur.core.design.Disc
-import com.muthukumar.augur.core.design.faded
 import com.muthukumar.augur.core.design.glassDisc
 import com.muthukumar.augur.core.design.rememberAppHue
 import dev.tint.Tint
@@ -83,7 +82,7 @@ private const val SIGN_INK = .88f
 
 @Composable
 private fun Sign(app: AppEntry, size: Dp, ink: Color, lit: Boolean, touch: HomeTouch, modifier: Modifier = Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
-    AppSign(app.key, size, ink, load = { touch.sign(app, it) }) { AppIcon(app.key, size, Modifier.faded(if (lit) 0f else .8f)) { touch.icon(app, it) } }
+    AppSign(app.key, size, ink, load = { touch.sign(app, it) }) { AppIcon(app.key, size, faded = { if (lit) 0f else .8f }) { touch.icon(app, it) } }
 }
 
 /** Draws only what lies below [part] of the disc's height. */

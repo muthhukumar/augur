@@ -183,6 +183,18 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
         }
     }
 
+    val actNow by rememberUpdatedState<(SearchResult, Rect?) -> Unit>(::act)
+    val touch = remember(host) {
+        SiftTouch(
+            app = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
+            person = host::open,
+            tile = { haptics.confirm(); host.use(it) },
+            act = { result, bounds -> actNow(result, bounds) },
+            reach = { how, number -> start(how.intent(number)) },
+            hold = host::hold,
+        )
+    }
+
     BackBeforeKeyboard(enabled = open && !covered, onClose)
     val icons = remember(host) { SearchIcons(host::icon, host::icon, host::photo) }
     val asking = askedNow?.takeIf { it.query == text }
@@ -195,15 +207,7 @@ fun SearchScreen(host: SearchHost, open: Boolean = true, covered: Boolean = fals
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pull)) {
-                Sift(
-                    text, shownResults, apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons, copied, topIcon,
-                    onApp = { app, bounds -> host.open(app, LaunchSource.APP_LIST, bounds) },
-                    onPerson = host::open,
-                    onTile = { haptics.confirm(); host.use(it) },
-                    onAct = ::act,
-                    onReach = { how, number -> start(how.intent(number)) },
-                    onHold = host::hold,
-                )
+                Sift(text, shownResults, apps, people, tiles, waiting, lastOpened, now.toInstant().toEpochMilli(), icons, copied, topIcon, touch)
             }
             SearchField(field, open, onGo = ::go, onClear = { field.clearText() })
         }

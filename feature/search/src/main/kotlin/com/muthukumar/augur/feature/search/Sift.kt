@@ -2,9 +2,6 @@ package com.muthukumar.augur.feature.search
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector4D
-import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,19 +13,25 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,6 +47,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
@@ -51,6 +56,7 @@ import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -76,7 +82,7 @@ import dev.tint.Tint
 import dev.tint.pressable
 import java.math.BigDecimal
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /** The line of actions, and the space between it and the apps above. */
 private const val ACTIONS = 44f
@@ -88,22 +94,30 @@ private const val SHRUNK = .7f
 /** How much is left of the other apps while a letter is held. */
 private const val OTHERS = .2f
 /** Every picture is drawn at its largest size once, and scaled from there. */
-private val PICTURE = ResultPlan.BEST.dp
+internal val PICTURE = ResultPlan.BEST.dp
 
-/** One thing on the page: an app or somebody from the field, or a [result] that isn't one of them. */
-private data class Thing(val key: String, val app: AppEntry? = null, val person: ShortcutEntry? = null, val result: SearchResult? = null, val spot: Spot, val here: Boolean = true)
+/** A thing on the page as it looks: an app or somebody from the field, or a [result]. Where it stands is no part of it, so moving draws nothing anew. */
+@Immutable
+private data class Seen(val app: AppEntry?, val person: ShortcutEntry?, val result: SearchResult?, val part: Part)
 
-/** A place between the field and the results: [among] is 0 in the field, 1 among the results. All in dp. */
-private data class At(val x: Float, val y: Float, val size: Float, val among: Float)
-private val AT = TwoWayConverter<At, AnimationVector4D>({ AnimationVector4D(it.x, it.y, it.size, it.among) }, { At(it.v1, it.v2, it.v3, it.v4) })
+/** [seen] and its [spot]; [index] is the app's place A–Z, -1 for anything else. */
+private class Thing(val key: String, app: AppEntry? = null, person: ShortcutEntry? = null, result: SearchResult? = null, val spot: Spot, val here: Boolean = true, val index: Int = -1, seen: Seen? = null) {
+    val seen = seen ?: Seen(app, person, result, spot.part)
+    fun leaves() = Thing(key, spot = spot, here = false, index = index, seen = seen)
+}
+
 private fun Spot.at() = At(x, y, size, if (part == Part.FIELD) 0f else 1f)
 
-/** A thing's place while it moves. */
+/** What he can do here. One object for as long as the page is open. */
 @Stable
-private class Piece(from: At, alpha: Float) {
-    val at = Animatable(from, AT)
-    val there = Animatable(alpha)
-}
+internal class SiftTouch(
+    val app: (AppEntry, Rect?) -> Unit,
+    val person: (ShortcutEntry, Rect?) -> Unit,
+    val tile: (Tile) -> Unit,
+    val act: (SearchResult, Rect?) -> Unit,
+    val reach: (Reach, String) -> Unit,
+    val hold: (AppEntry, Rect?) -> Unit,
+)
 
 /** Keeps the results that have just gone until they are out of sight. */
 private class Leaving {
@@ -111,13 +125,14 @@ private class Leaving {
     private val going = LinkedHashMap<String, Thing>()
 
     fun with(now: List<Thing>): List<Thing> {
-        for (t in last) going[t.key] = t.copy(here = false)
+        for (t in last) going[t.key] = t.leaves()
         for (t in now) going -= t.key
         last = now
         return now + going.values
     }
 
-    fun left(key: String) { going -= key }
+    /** Lets go of those that are [gone]; true when there were any. */
+    fun sweep(gone: (String) -> Boolean): Boolean = going.keys.removeAll(gone)
 }
 
 /**
@@ -126,6 +141,7 @@ private class Leaving {
  * best result is always right above the text field. There are no boxes and no second page: a thing keeps its picture
  * and only its place and size change, so he can follow it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Sift(
     query: String,
@@ -139,30 +155,27 @@ internal fun Sift(
     icons: SearchIcons,
     copied: BigDecimal?,
     best: Bounds,
-    onApp: (AppEntry, Rect?) -> Unit,
-    onPerson: (ShortcutEntry, Rect?) -> Unit,
-    onTile: (Tile) -> Unit,
-    onAct: (SearchResult, Rect?) -> Unit,
-    onReach: (Reach, String) -> Unit,
-    onHold: (AppEntry, Rect?) -> Unit,
-) = BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
-    val width = maxWidth.value
+    touch: SiftTouch,
+) = Box(Modifier.fillMaxSize().clipToBounds()) {
     val density = LocalDensity.current
     val motion = Tint.motion
     val typing = results != null
-    var room by remember { mutableIntStateOf(constraints.maxHeight) }
+    val window = LocalWindowInfo.current.containerSize
+    val room = remember { Room(window) }
+    LaunchedEffect(room) { delay(Room.WAIT_MS); room.waited() }
+    val width by remember(room, density) { derivedStateOf { room.now.width / density.density } }
+    fun high(px: Int) = px / density.density - BASE - TOP
     val az = remember(apps) { AzList(apps) }
     val hasPeople = people == null || people.isNotEmpty()
-    val height by remember(density) { derivedStateOf { room / density.density - BASE - TOP } }
-    val fits by remember(az, hasPeople, width) { derivedStateOf { FieldPlan(az.apps.size, hasPeople, width, height).fits } }
+    val fits by remember(az, hasPeople, density) { derivedStateOf { FieldPlan(az.apps.size, hasPeople, width, high(room.tight)).fits } }
     val field = remember(az, hasPeople, width, fits) { FieldPlan(az.apps.size, hasPeople, width, if (fits) Float.MAX_VALUE else 0f) }
     val plan = remember(results, width) { ResultPlan(results.orEmpty(), width) }
 
     // How far he scrolled: the field down from its top, the results up from the best one, which every letter starts from again.
     var down by remember { mutableFloatStateOf(0f) }
     var up by remember(query) { mutableFloatStateOf(0f) }
-    fun mostDown() = (field.high - height).coerceAtLeast(0f)
-    fun mostUp() = (plan.high + TOP - room / density.density).coerceAtLeast(0f)
+    fun mostDown(height: Int = room.now.height) = (field.high - high(height)).coerceAtLeast(0f)
+    fun mostUp() = (plan.high + TOP - room.now.height / density.density).coerceAtLeast(0f)
     val source = remember { MutableInteractionSource() }
     HideKeyboardOnDrag(source)
     val scroll = rememberScrollableState { px ->
@@ -174,8 +187,8 @@ internal fun Sift(
     // The lines of the field that can be seen, and a few around them; the rest isn't there.
     val lines by remember(field) {
         derivedStateOf {
-            val first = (down.coerceAtMost(mostDown()) / FieldPlan.PITCH).toInt() - 2
-            if (fits) 0..Int.MAX_VALUE else first..first + (height / FieldPlan.PITCH).toInt() + 5
+            val first = (down.coerceAtMost(mostDown(room.soon)) / FieldPlan.PITCH).toInt() - 2
+            if (fits) 0..Int.MAX_VALUE else first..first + (high(room.soon) / FieldPlan.PITCH).toInt() + 5
         }
     }
     val leaving = remember { Leaving() }
@@ -187,41 +200,48 @@ internal fun Sift(
         az.apps.forEachIndexed { i, app ->
             val key = "app:${app.key}"
             val result = found[key]
-            if (result != null || field.line(i) in lines) out += Thing(key, app, result = result, spot = if (result != null) plan.spots.getValue(key) else field.app(i), here = !typing || result != null)
+            if (result != null || field.line(i) in lines) out += Thing(key, app, result = result, spot = if (result != null) plan.spots.getValue(key) else field.app(i), here = !typing || result != null, index = i)
         }
         out + leaving.with(results.orEmpty().filter { it !is SearchResult.App }.map { Thing(it.key, result = it, spot = plan.spots.getValue(it.key)) })
     }
 
     // Where things are right now, so that what an app found can come out of it.
     val pieces = remember { HashMap<String, Piece>() }
+    val drift = remember(motion) { Drift(motion.pageStiffness) }
+    LaunchedEffect(things, drift) {
+        for (t in things) {
+            val to = t.spot.at()
+            pieces[t.key]?.aim(if (t.here) to else to.copy(y = to.y + FALL, size = to.size * SHRUNK), t.here)
+        }
+        drift.run(pieces.values) { if (leaving.sweep { pieces[it]?.gone != false }) gone++ }
+    }
     val pointed = remember { mutableStateOf<Int?>(null) }
     val open by animateFloatAsState(if (typing) 1f else 0f, motion.page(), label = "open")
+    val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    val bar = WindowInsets.navigationBars
     Layout(
         content = {
             for (t in things) key(t.key) {
+                val seen = t.seen
                 val piece = remember {
-                    val from = (t.result as? SearchResult.Found)?.let { pieces["app:${it.app.key}"]?.at?.value }
-                    val field = t.app?.let { app -> az.apps.indexOf(app).takeIf { it >= 0 }?.let { field.app(it).at() } }
+                    val from = (seen.result as? SearchResult.Found)?.let { pieces["app:${it.app.key}"]?.at }
+                    val home = if (t.index >= 0) field.app(t.index).at() else null
                     // A result comes out of the app that found it, an app from its place in the field.
-                    Piece(from ?: field ?: t.spot.at().let { if (t.person == null) it.copy(y = it.y - 24f) else it }, if (t.result == null && t.here) 1f else 0f).also { pieces[t.key] = it }
-                }
-                LaunchedEffect(t.spot, t.here) {
-                    launch {
-                        val to = t.spot.at()
-                        piece.at.animateTo(if (t.here) to else to.copy(y = to.y + FALL, size = to.size * SHRUNK), motion.page())
-                    }
-                    piece.there.animateTo(if (t.here) 1f else 0f, motion.page())
-                    if (!t.here && t.app == null && t.person == null) { leaving.left(t.key); gone++ }
+                    Piece(from ?: home ?: t.spot.at().let { if (seen.person == null) it.copy(y = it.y - 24f) else it }, if (seen.result == null && t.here) 1f else 0f, t.here).also { pieces[t.key] = it }
                 }
                 DisposableEffect(piece) { onDispose { if (pieces[t.key] === piece) pieces -= t.key } }
-                val dim = t.app != null && !typing && pointed.value.let { it != null && it != az.letterAt(az.apps.indexOf(t.app)) }
+                val dim = remember(az, t.index, typing) {
+                    val letter = if (t.index >= 0 && !typing) az.letterAt(t.index) else null
+                    derivedStateOf { letter != null && pointed.value.let { it != null && it != letter } }
+                }
                 ThingOnPage(
-                    t, piece, Modifier.layoutId(piece), dim, tiles, waiting, dust = t.app?.let { lastOpened?.get(it.pkg) }?.let { dust(it, now) } ?: 0f, icons, copied, width,
-                    if (t.spot.part == Part.BEST) best else remember { Bounds() }, onApp, onPerson, onAct, onReach, onHold,
+                    seen, piece, Modifier.layoutId(piece), dim, tiles, waiting, dust = seen.app?.let { lastOpened?.get(it.pkg) }?.let { dust(it, now) } ?: 0f, icons, copied, width,
+                    if (seen.part == Part.BEST) best else remember { Bounds() }, touch,
                 )
             }
         },
-        modifier = Modifier.fillMaxSize().onSizeChanged { room = it.height }
+        modifier = Modifier.fillMaxSize().onSizeChanged { room.sized(it, ime.getBottom(density), target.getBottom(density), bar.getBottom(density)) }
             // Apps that scroll go under the actions, not behind them.
             .drawWithContent { clipRect(bottom = if (fits) size.height else size.height - (BASE - 8f).dp.toPx() * (1f - open)) { this@drawWithContent.drawContent() } }
             .scrollable(scroll, Orientation.Vertical, interactionSource = source)
@@ -230,16 +250,18 @@ internal fun Sift(
         val placed = parts.map { it.measure(Constraints(maxWidth = c.maxWidth)) }
         layout(c.maxWidth, c.maxHeight) {
             val h = c.maxHeight / density.density
-            val fieldTop = TOP + (h - BASE - TOP - field.high).coerceAtLeast(0f) - if (fits) 0f else down.coerceAtMost((field.high - (h - BASE - TOP)).coerceAtLeast(0f))
-            val bottom = h + up
+            val spare = h - BASE - TOP - field.high
             things.forEachIndexed { i, t ->
                 val piece = parts[i].layoutId as Piece
-                val shown = piece.there.value
-                if (!t.here && shown < .01f) return@forEachIndexed // out of sight: nothing to touch or to read out
-                val at = piece.at.value
-                placed[i].placeWithLayer(
-                    (at.x * density.density).roundToInt(), ((lerp(fieldTop, bottom, at.among) + at.y) * density.density).roundToInt(), zIndex = if (t.here) 1f else 0f,
-                ) { alpha = shown }
+                if (piece.gone) return@forEachIndexed
+                placed[i].placeWithLayer(0, 0, zIndex = if (t.here) 1f else 0f) {
+                    val fieldTop = TOP + spare.coerceAtLeast(0f) - if (fits) 0f else down.coerceAtMost((-spare).coerceAtLeast(0f))
+                    piece.frame
+                    translationX = (piece.x * density.density).roundToInt().toFloat()
+                    translationY = ((lerp(fieldTop, h + up, piece.among) + piece.y) * density.density).roundToInt().toFloat()
+                    alpha = piece.there
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
             }
         }
     }
@@ -248,7 +270,7 @@ internal fun Sift(
         "Nothing on this phone matches “$query”", color = Tint.colors.ink2,
         modifier = Modifier.align(Alignment.BottomStart).padding(start = SIDE.dp, end = SIDE.dp, bottom = plan.high.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
-    AnimatedVisibility(!typing, Modifier.align(Alignment.BottomCenter), enter = fadeIn(motion.page()), exit = fadeOut(motion.page())) { Actions(tiles, onTile, gap = ((width - 2 * SIDE - 6 * ACTIONS) / 5).dp) }
+    AnimatedVisibility(!typing, Modifier.align(Alignment.BottomCenter), enter = fadeIn(motion.page()), exit = fadeOut(motion.page())) { Actions(tiles, touch.tile, gap = ((width - 2 * SIDE - 6 * ACTIONS) / 5).dp) }
     val keyboard = LocalSoftwareKeyboardController.current
     if (!typing && !fits && az.letters.size > 1) {
         val here by remember(az, field) { derivedStateOf { az.letterAt(((down.coerceAtMost(mostDown()) / FieldPlan.PITCH).roundToInt() * field.columns).coerceAtMost(az.apps.lastIndex)) } }
@@ -261,48 +283,50 @@ internal fun Sift(
     }
 }
 
-/** A picture with its words. The picture's size and the words' place follow [piece] without anything being drawn anew. */
+/** A picture with its words. Both follow [piece] in their layers alone. */
 @Composable
 private fun ThingOnPage(
-    t: Thing, piece: Piece, modifier: Modifier, dim: Boolean, tiles: Map<Tile, TileState>, waiting: Map<String, List<Note>>, dust: Float, icons: SearchIcons, copied: BigDecimal?, width: Float,
-    bounds: Bounds, onApp: (AppEntry, Rect?) -> Unit, onPerson: (ShortcutEntry, Rect?) -> Unit, onAct: (SearchResult, Rect?) -> Unit, onReach: (Reach, String) -> Unit, onHold: (AppEntry, Rect?) -> Unit,
+    t: Seen, piece: Piece, modifier: Modifier, dim: State<Boolean>, tiles: Map<Tile, TileState>, waiting: Map<String, List<Note>>, dust: Float, icons: SearchIcons, copied: BigDecimal?, width: Float,
+    bounds: Bounds, touch: SiftTouch,
 ) {
     val motion = Tint.motion
-    val part = t.spot.part
+    val part = t.part
     val look = t.result?.let { look(it, tiles, copied) }
     // The words stay as they were while they fade out, after the thing has gone back to the field.
     val said = remember { arrayOfNulls<Pair<Look, Part>>(1) }
     if (look != null) said[0] = look to part
     val (words, spoken) = said[0] ?: (null to part)
-    val speaks by animateFloatAsState(if (look != null && t.here) 1f else 0f, motion.page(), label = "speaks")
-    val shade by animateFloatAsState(dust.takeIf { part == Part.FIELD } ?: 0f, motion.page(), label = "dust")
-    val lit by animateFloatAsState(if (dim) OTHERS else 1f, motion.page(), label = "lit")
+    val speaks = animateFloatAsState(if (look != null) 1f else 0f, motion.page(), label = "speaks")
+    val heard by remember { derivedStateOf { speaks.value > 0f } }
+    val shade = animateFloatAsState(dust.takeIf { part == Part.FIELD } ?: 0f, motion.page(), label = "dust")
+    val lit = animateFloatAsState(if (dim.value) OTHERS else 1f, motion.page(), label = "lit")
     val name = t.app?.label ?: t.person?.let { "${it.label}, ${it.appLabel}" }
     val act = {
         when {
-            t.result != null -> onAct(t.result, bounds.now())
-            t.app != null -> onApp(t.app, bounds.now())
-            t.person != null -> onPerson(t.person, bounds.now())
+            !piece.here -> Unit // on its way out
+            t.result != null -> touch.act(t.result, bounds.now())
+            t.app != null -> touch.app(t.app, bounds.now())
+            t.person != null -> touch.person(t.person, bounds.now())
         }
     }
     Layout(
         content = {
-            Picture(t, words, waiting, icons, Modifier.layoutId("picture").then(bounds.track), shade)
+            Picture(t, words, waiting, icons, Modifier.layoutId("picture").then(bounds.track)) { shade.value }
             if (words != null) Words(words, spoken, Modifier.layoutId("words"))
-            t.result?.let { r -> if (part != Part.BESIDE) Beside(r, words!!.title, onReach, Modifier.layoutId("more")) }
+            t.result?.let { r -> if (part != Part.BESIDE) Beside(r, words!!.title, touch.reach, Modifier.layoutId("more")) }
         },
         modifier = modifier
             .then(tagOf(t.result)?.let { Modifier.testTag(it) } ?: Modifier)
-            .pressable(enabled = t.here, scale = if (part == Part.FIELD || part == Part.BESIDE) .92f else .98f, onLongClick = t.app?.let { { onHold(it, bounds.now()) } }, onClick = act)
+            .pressable(scale = if (part == Part.FIELD || part == Part.BESIDE) .92f else .98f, onLongClick = t.app?.let { { if (piece.here) touch.hold(it, bounds.now()) } }, onClick = act)
             .then(if (part == Part.FIELD && name != null) Modifier.semantics { contentDescription = name } else Modifier),
     ) { parts, _ ->
-        val size = t.spot.size.dp.roundToPx()
+        val size = part.size.dp.roundToPx()
         val picture = parts.first { it.layoutId == "picture" }.measure(Constraints.fixed(PICTURE.roundToPx(), PICTURE.roundToPx()))
         val wide = part == Part.BEST || part == Part.ROW
         val gap = 14.dp.roundToPx()
-        val all = if (wide) (width.dp - (t.spot.x + 8f).dp).roundToPx() else size
+        val all = if (wide) (width - part.edge - 8f).dp.roundToPx() else size
         val more = parts.firstOrNull { it.layoutId == "more" }?.measure(Constraints())
-        val said = parts.firstOrNull { it.layoutId == "words" }?.measure(
+        val told = parts.firstOrNull { it.layoutId == "words" }?.measure(
             Constraints(
                 maxWidth = when {
                     spoken == Part.BESIDE -> ((width - 2 * SIDE) / ResultPlan.BESIDES - 4f).dp.roundToPx()
@@ -312,14 +336,21 @@ private fun ThingOnPage(
             ),
         )
         layout(all, if (part == Part.BESIDE) size + ResultPlan.NAME.dp.roundToPx() else size) {
-            val current = piece.at.value.size.dp.toPx()
-            picture.placeWithLayer(0, 0) { transformOrigin = TransformOrigin(0f, 0f); scaleX = current / picture.width; scaleY = scaleX; alpha = lit }
-            if (said != null && speaks > 0f) {
-                val x = if (spoken == Part.BESIDE) (current - said.width) / 2 else current + gap
-                val y = if (spoken == Part.BESIDE) current + 5.dp.toPx() else (current - said.height) / 2
-                said.placeWithLayer(x.roundToInt(), y.roundToInt()) { alpha = speaks }
+            fun GraphicsLayerScope.current(): Float { piece.frame; return piece.size.dp.toPx() }
+            picture.placeWithLayer(0, 0) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = current() / picture.width; scaleY = scaleX
+                alpha = lit.value
+                compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            more?.placeWithLayer(all - more.width, (size - more.height) / 2) { alpha = speaks }
+            if (told != null && heard) told.placeWithLayer(0, 0) {
+                val across = current()
+                translationX = (if (spoken == Part.BESIDE) (across - told.width) / 2 else across + gap).roundToInt().toFloat()
+                translationY = (if (spoken == Part.BESIDE) across + 5.dp.toPx() else (across - told.height) / 2).roundToInt().toFloat()
+                alpha = speaks.value
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            more?.placeWithLayer(all - more.width, (size - more.height) / 2) { alpha = speaks.value }
         }
     }
 }
@@ -348,7 +379,7 @@ private fun Beside(result: SearchResult, name: String, onReach: (Reach, String) 
 
 /** An app's icon, somebody's face, or what kind of thing it is. */
 @Composable
-private fun Picture(t: Thing, look: Look?, waiting: Map<String, List<Note>>, icons: SearchIcons, modifier: Modifier, dust: Float) = Box(modifier) {
+private fun Picture(t: Seen, look: Look?, waiting: Map<String, List<Note>>, icons: SearchIcons, modifier: Modifier, dust: () -> Float) = Box(modifier) {
     val result = t.result
     val app = t.app ?: (result as? SearchResult.Found)?.app ?: (result as? SearchResult.Locked)?.app
     val person = t.person ?: (result as? SearchResult.Shortcut)?.shortcut
