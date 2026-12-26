@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -133,6 +135,28 @@ class SearchScreenTest {
         field.performImeAction()
         rule.waitUntil(5_000) { host.did.isNotEmpty() }
         assertEquals(listOf("ask"), host.did)
+    }
+
+    private fun waitFor(text: String) = rule.waitUntil(5_000) { rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun `deleting a letter shows the new best result`() {
+        show(FakeHost(listOf("Calculator", "Calendar", "Camera").map(::app) + (1..20).map { app("Card %02d".format(it)) }))
+        field.performTextInput("cam")
+        waitFor("Camera")
+        field.performTextReplacement("ca")
+        waitFor("Card 01")
+        rule.onNodeWithText("Calculator").assertIsDisplayed()
+    }
+
+    @Test fun `typing on after scrolling shows the best result again`() {
+        show(FakeHost((1..25).map { app("Map %02d".format(it)) }))
+        field.performTextInput("m")
+        waitFor("Map 01")
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(15)
+        rule.onNodeWithText("Map 01").assertDoesNotExist()
+        field.performTextInput("a")
+        waitFor("Map 01")
+        rule.onNodeWithText("Map 01").assertIsDisplayed()
     }
 
     @Test fun `dragging along the letters brings each one to the top`() {
