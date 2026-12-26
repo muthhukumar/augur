@@ -17,7 +17,7 @@ check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "SDK: $$ANDROID_HOME $$ANDROID_SDK_ROOT"
 
 emu:              ## Boot the shared emulator if it isn't running
-	kit emu boot
+	kit android-emu
 
 sim:              ## Home in the simulator with real app icons, sample notifications and your history: make sim [DB=augur.db] [LOCAL=1]
 	./gradlew :app:assembleDebug -PnoBump -q $(TINT)
