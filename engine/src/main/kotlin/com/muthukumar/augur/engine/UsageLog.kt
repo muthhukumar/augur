@@ -91,6 +91,9 @@ class UsageLog(zone: ZoneId) {
     /** The app opened before launch [i] in its screen session, or null when it was the first after an unlock. */
     fun prevPkg(i: Int): String? = prev[i].takeIf { it != UNLOCK }?.let { names[it] }
 
+    /** The package key of launch [i]: shortcuts count for their app. */
+    internal fun pkgAt(i: Int): Int = pkgs[i]
+
     /** The last app opened in [session] before position [before], or [UNLOCK]. */
     private fun lastIn(session: Long, before: Int): Int {
         var i = before - 1

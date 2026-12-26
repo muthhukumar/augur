@@ -118,15 +118,9 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     val tileStates by vm.tileStates.collectAsStateWithLifecycle()
     val tiles by vm.tileSettings.collectAsStateWithLifecycle()
     val limits by vm.limits.collectAsStateWithLifecycle()
-    val justLeft by vm.justLeft.collectAsStateWithLifecycle()
     val waiters by vm.waiters.collectAsStateWithLifecycle()
-    val cameHome = remember(visit) { now }
     val counts: (String) -> Int = { waiting[it]?.size ?: 0 }
-    val facts: (RowEntry) -> TileFacts = { e ->
-        // Only an app he had left for a while when he came home: the one he came from isn't news.
-        val left = justLeft[e.app.pkg]?.takeIf { cameHome - it >= MINUTE_MS }
-        TileFacts(limits[e.app.pkg], left?.let { ((now - it) / MINUTE_MS).toInt() }, counts(e.app.pkg))
-    }
+    val facts: (RowEntry) -> TileFacts = { e -> TileFacts(limits[e.app.pkg], counts(e.app.pkg)) }
 
     val density = LocalDensity.current
     val measured = remember { HomeMeasure() }
@@ -192,8 +186,6 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
         }
     }
 }
-
-private const val MINUTE_MS = 60_000L
 
 /** The card of the app he holds, on home or in search. */
 @Composable

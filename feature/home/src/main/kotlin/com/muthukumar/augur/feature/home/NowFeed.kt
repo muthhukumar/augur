@@ -74,7 +74,7 @@ class NowFeed @Inject constructor(
         }
         val apps = combine(installs.installing, installs.fresh(now)) { arriving, fresh -> arriving.map(Now::Arriving) to fresh.map(Now::New) }
         val questions = combine(log.gaps(), places.places(), settings.data, now) { gaps, places, s, t -> listOfNotNull(gap(gaps, s, t), place(places, s), settling(s, t)) }
-        val habits = combine(paying(now), before(now), night(now), battery(now)) { pay, back, night, power -> Known(listOfNotNull(pay), listOfNotNull(back, night), listOfNotNull(power)) }
+        val habits = combine(usual(now), before(now), night(now), battery(now)) { app, back, night, power -> Known(listOfNotNull(app), listOfNotNull(back, night), listOfNotNull(power)) }
         return combine(combine(urgent, habits, ::Pair), doing, apps, questions, away) { (first, known), busy, (arriving, fresh), last, gone ->
             (first + known.first + arriving + busy + known.then + fresh + known.last + last).filter { it.id !in gone }
         }
@@ -84,10 +84,10 @@ class NowFeed @Inject constructor(
     /** What Augur alone knows about this moment, by how pressing it is. */
     private class Known(val first: List<Now>, val then: List<Now>, val last: List<Now>)
 
-    private fun paying(now: Flow<Long>): Flow<Now?> = combine(moments.pay(now), now) { p, t -> p?.let { Now.Paying(it.app, it.scan, day(t)) } }.onStart { emit(null) }
+    private fun usual(now: Flow<Long>): Flow<Now?> =
+        combine(moments.habit(now), now) { u, t -> u?.let { Now.Habit(it.app, it.scan, it.days, it.of, day(t)) } }.onStart { emit(null) }
 
-    private fun before(now: Flow<Long>): Flow<Now?> =
-        combine(moments.back(now), now) { b, t -> b?.let { Now.Before(it, ((t - it.leftTs) / MINUTE_MS).toInt().coerceAtLeast(1)) } }.onStart { emit(null) }
+    private fun before(now: Flow<Long>): Flow<Now?> = moments.back(now).map { b -> b?.let(Now::Before) }.onStart { emit(null) }
 
     /** The night is drawn from ten, when home starts to count down, to the alarm. */
     private fun night(now: Flow<Long>): Flow<Now?> = combine(moments.sleep(now), now) { s, t ->
@@ -138,7 +138,7 @@ class NowFeed @Inject constructor(
             is Now.Ongoing -> tasksAway.update { it + now.note.key }
             is Now.Playing -> musicAway.value = now.music.startedTs
             is Now.Listen -> quietUntil.value = clock.millis() + QUIET_MS
-            is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Paying, is Now.Night, is Now.Battery -> away.update { it + now.id }
+            is Now.Needs, is Now.Arriving, is Now.New, is Now.Before, is Now.Habit, is Now.Night, is Now.Battery -> away.update { it + now.id }
             is Now.Gap -> settings.updateData { it.toBuilder().setDismissedGapTs(now.ts).build() }
             is Now.NamePlace -> answered(now.placeId)
             Now.Settling -> settings.updateData { it.toBuilder().setFirstRunDismissed(true).build() }
