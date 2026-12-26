@@ -53,6 +53,10 @@ interface LogDao {
     @Query("SELECT MAX(ts) FROM UsageEvent")
     fun newestEvent(): Flow<Long?>
 
+    /** When the screen went off and when the phone was unlocked, since [from]. */
+    @Query("SELECT ts, type FROM UsageEvent WHERE type IN (${UsageEventType.SCREEN_NON_INTERACTIVE}, ${UsageEventType.KEYGUARD_HIDDEN}) AND ts >= :from ORDER BY ts, id")
+    suspend fun locks(from: Long): List<LockEvent>
+
     @Query("SELECT * FROM ScreenOn ORDER BY id DESC LIMIT 1")
     suspend fun latestScreenOn(): ScreenOn?
 

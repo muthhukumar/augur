@@ -25,6 +25,7 @@ import com.muthukumar.augur.core.context.InstallWatcher
 import com.muthukumar.augur.core.context.Limit
 import com.muthukumar.augur.core.context.Limits
 import com.muthukumar.augur.core.context.LiveRow
+import com.muthukumar.augur.core.context.LongBreak
 import com.muthukumar.augur.core.context.Moments
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.MusicPlayer
@@ -64,18 +65,16 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -117,6 +116,7 @@ class HomeViewModel @Inject constructor(
     private val player: MusicPlayer,
     private val limitsStore: Limits,
     private val moments: Moments,
+    private val longBreak: LongBreak,
     val day: DayFeed,
     val own: OwnFeed,
     val northstar: Northstar,
@@ -158,7 +158,11 @@ class HomeViewModel @Inject constructor(
         emit(true)
     }.kept(false)
 
-    val layout: StateFlow<HomeLayout> = settings.data.map(HomeLayouts::of).shapes(Shape.LAYOUT).kept(HomeLayout.DEFAULT)
+    val layout: StateFlow<HomeLayout> = flow {
+        // Augur itself starts anew: so does home.
+        settings.updateData { s -> HomeLayouts.of(s).let { if (it.startsAway && !it.putAway) HomeLayouts.write(s, it.copy(putAway = true)) else s } }
+        emitAll(settings.data.map(HomeLayouts::of))
+    }.shapes(Shape.LAYOUT).kept(HomeLayout.DEFAULT)
     val tileSettings: StateFlow<TileSettings> = settings.data.map { it.tiles }.kept(TileSettings.getDefaultInstance())
 
     val dock: StateFlow<List<AppEntry?>> = combine(catalog.apps, homeDao.appMeta(), layout) { apps, meta, l ->
@@ -229,11 +233,11 @@ class HomeViewModel @Inject constructor(
 
     fun tick() { _now.value = clock.millis() }
 
-    private val _pressed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    /** The home button, while home was already in front. */
-    val pressed: SharedFlow<Unit> = _pressed.asSharedFlow()
+    /** He comes back to the phone after leaving it alone for longer than [breakAfter]. */
+    val longBreaks: Flow<Unit> = longBreak.over
+    val breakAfter: StateFlow<Long> = longBreak.after
 
-    fun homePressed() { _held.value = null; _cover.value = Cover.None; _pressed.tryEmit(Unit) }
+    fun homePressed() { _held.value = null; _cover.value = Cover.None }
 
     fun show(c: Cover) {
         _refused.value = null

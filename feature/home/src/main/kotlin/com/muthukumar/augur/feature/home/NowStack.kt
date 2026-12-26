@@ -49,9 +49,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.onSizeChanged
@@ -408,7 +411,7 @@ private val OngoingKind.icon: TintIcon
         OngoingKind.PROGRESS -> Icons.Download
     }
 
-/** An app arriving: its icon, filled from the bottom as far as its installer has got. */
+/** An app arriving: its icon, filled with [Water] as far as its installer has got. */
 @Composable
 private fun ArrivingIcon(app: Installing, size: Dp) {
     val fill = @Composable { alpha: Float, modifier: Modifier ->
@@ -418,9 +421,16 @@ private fun ArrivingIcon(app: Installing, size: Dp) {
             Icon(Icons.Package, tint = Tint.colors.surface, size = size * .5f)
         }
     }
+    val water = LocalWater.current
+    val body = remember { Path() }
+    val line = remember { Path() }
     Box(Modifier.size(size)) {
         fill(.25f, Modifier)
-        fill(1f, Modifier.fillMaxSize().drawWithContent { clipRect(top = this.size.height * (1f - app.progress)) { this@drawWithContent.drawContent() } })
+        fill(1f, Modifier.fillMaxSize().drawWithContent {
+            water.shape(body, line, center, this.size.minDimension / 2, app.progress, own = 1f)
+            clipPath(body) { this@drawWithContent.drawContent() }
+            drawPath(line, Color.White.copy(alpha = .5f), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
+        })
     }
 }
 

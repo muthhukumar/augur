@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -37,8 +40,8 @@ private const val DISC_PART = .88f
 
 /**
  * One app on the glass, the same everywhere on home: a small sign, and under it a disc of the app's colour when he
- * probably wants it now ([lit]). With a daily [limit] the disc fills up from the bottom, past it it is crimson; no
- * numbers. It says nothing to TalkBack: what holds it does.
+ * probably wants it now ([lit]). With a daily [limit] the disc fills up from the bottom like a glass, with [Water] that
+ * moves; past it it is crimson and full. No numbers. It says nothing to TalkBack: what holds it does.
  */
 @Composable
 internal fun AppDisc(app: AppEntry, entry: RowEntry?, lit: Boolean, limit: Limit?, waiting: Boolean, touch: HomeTouch, modifier: Modifier = Modifier, size: Dp = DISC_CELL) {
@@ -57,10 +60,21 @@ internal fun AppDisc(app: AppEntry, entry: RowEntry?, lit: Boolean, limit: Limit
     val ink by animateColorAsState(disc.ink, motion.page(), label = "ink")
     val full by animateFloatAsState(limit?.part ?: 1f, motion.page(), label = "full")
     val rest = c.ink.copy(alpha = .13f)
+    val water = LocalWater.current
+    val rhythm = remember(app.key) { (app.key.hashCode() and 0xFF) / 40f }
+    val body = remember { Path() }
+    val line = remember { Path() }
     Box(
         modifier.size(size).clearAndSetSemantics { }.drawBehind {
             if (limit != null) drawCircle(rest, this.size.minDimension * DISC_PART / 2)
-            if (hi.alpha > 0f) upTo(full) { glassDisc(hi, low, this.size.minDimension * DISC_PART / 2) }
+            val r = this.size.minDimension * DISC_PART / 2
+            if (hi.alpha == 0f || full == 0f) return@drawBehind
+            if (full == 1f) { glassDisc(hi, low, r); return@drawBehind }
+            water.shape(body, null, center, r, full, rhythm, behind = true)
+            clipPath(body) { drawCircle(hi.copy(alpha = hi.alpha * .4f), r) }
+            water.shape(body, line, center, r, full, rhythm)
+            clipPath(body) { glassDisc(hi, low, r) }
+            drawPath(line, Color.White.copy(alpha = .5f * hi.alpha), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
         },
         contentAlignment = Alignment.Center,
     ) {
@@ -70,7 +84,10 @@ internal fun AppDisc(app: AppEntry, entry: RowEntry?, lit: Boolean, limit: Limit
         // The same sign twice: as it looks on what is still free, and over it, up to where the disc is filled.
         else if (limit != null && ink != c.ink) {
             Sign(app, sign, c.ink, lit, touch)
-            Sign(app, sign, ink, lit, touch, Modifier.size(size).drawWithContent { upTo(full) { this@drawWithContent.drawContent() } })
+            Sign(app, sign, ink, lit, touch, Modifier.size(size).drawWithContent {
+                if (full == 1f) drawContent()
+                else if (full > 0f) { water.shape(body, null, center, this.size.minDimension * DISC_PART / 2, full, rhythm); clipPath(body) { this@drawWithContent.drawContent() } }
+            })
         } else Sign(app, sign, ink, lit || limit != null, touch)
         // Something waits here. Who it is, home says with their faces; how many doesn't matter.
         if (waiting) Box(Modifier.align(Alignment.TopEnd).padding(size * .1f).size(8.dp).clip(CircleShape).background(if (lit) ink else c.ink))
@@ -83,12 +100,6 @@ private const val SIGN_INK = .88f
 @Composable
 private fun Sign(app: AppEntry, size: Dp, ink: Color, lit: Boolean, touch: HomeTouch, modifier: Modifier = Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
     AppSign(app.key, size, ink, load = { touch.sign(app, it) }) { AppIcon(app.key, size, faded = { if (lit) 0f else .8f }) { touch.icon(app, it) } }
-}
-
-/** Draws only what lies below [part] of the disc's height. */
-private inline fun DrawScope.upTo(part: Float, draw: DrawScope.() -> Unit) {
-    val r = size.minDimension * DISC_PART / 2
-    if (part >= 1f) draw() else clipRect(top = center.y + r - 2 * r * part) { draw() }
 }
 
 /** A suggested app's icon, or a shortcut's with its app in the corner. */

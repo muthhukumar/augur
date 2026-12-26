@@ -83,14 +83,14 @@ internal fun ColumnScope.HomeMenu(
     MenuItem("Settings", AugurIcons.Gear, onClick = onSettings)
 }
 
-/** What home is once it is put away. When it is, the change shows behind the menu at once. */
+/** What home is once it is put away. When it is, the change shows behind the menu at once. [breakAfter] is how long he leaves the phone alone before home starts anew. */
 @Composable
-internal fun ColumnScope.AwayMenu(layout: HomeLayout, today: AwayForm, onChange: (HomeLayout) -> Unit) {
+internal fun ColumnScope.AwayMenu(layout: HomeLayout, today: AwayForm, breakAfter: Long, onChange: (HomeLayout) -> Unit) {
     MenuTitle("When home is put away", "A tap opens it, holding it opens this")
     for (form in AwayForm.entries) MenuItem(form.title, form.icon, trailing = if (form == today) "Now" else null) { onChange(layout.copy(awayForm = form)) }
     MenuDivider()
     Toggle("Another one every day", layout.awayForm == null) { onChange(layout.copy(awayForm = if (it) null else today)) }
-    Toggle("Always start put away", layout.startsAway, "It goes back once you open something") { onChange(layout.copy(startsAway = it)) }
+    Toggle("Always start put away", layout.startsAway, "Again once the phone was locked for ${breakAfter / 60_000} min") { onChange(layout.copy(startsAway = it)) }
 }
 
 private val AwayForm.icon get() = when (this) { AwayForm.BUBBLE -> AugurIcons.Bubble; AwayForm.HOLE -> AugurIcons.Hole; AwayForm.CAT -> AugurIcons.Cat }
