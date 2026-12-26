@@ -161,7 +161,7 @@ fail() {
   cat >&2 <<EOF
 
 The app must ship its own mark, not android-app-template's placeholder circle.
-  1. Design the mark — design-language: ~/kit/design-language (or the app's own design/).
+  1. Design the mark — in the app's own design/ folder.
   2. Export it as res/drawable/ic_launcher_foreground.xml: 108dp viewport, artwork inside the
      66dp safe zone, and res/drawable/ic_launcher_monochrome.xml (single colour) for Android 13+
      themed icons. Keep res/mipmap-anydpi-v26/ic_launcher.xml pointing at both layers.

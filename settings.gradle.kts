@@ -5,12 +5,12 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-// The UI is Tint (github.com/muthhukumar/tint), read from GitHub Packages (private). Reading it needs a
-// token with read:packages: TINT_PACKAGES_TOKEN (the CI secret), a gpr.key Gradle property, or the gh
-// CLI's login (gh auth refresh -h github.com -s read:packages).
-// -PtintLocal builds against the Tint sources in ../tint instead, so no token is needed and Tint
-// changes show up at once (a composite build; AGP and Kotlin must match Tint's).
-val tintLocal = providers.gradleProperty("tintLocal").isPresent
+// The UI is Tint (https://github.com/muthhukumar/tint). Build against the Tint checkout beside
+// this repo (../tint) with a composite build; -PtintLocal also forces it. If ../tint is absent,
+// the published dev.tint:tint package is read from GitHub Packages, which needs a token with
+// read:packages: TINT_PACKAGES_TOKEN, a gpr.key Gradle property, or the gh CLI's login.
+val tintDir = settingsDir.resolve("../tint")
+val tintLocal = providers.gradleProperty("tintLocal").isPresent || tintDir.isDirectory
 fun packagesToken(): String =
     providers.environmentVariable("TINT_PACKAGES_TOKEN").orNull?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty("gpr.key").orNull
@@ -31,7 +31,7 @@ dependencyResolutionManagement {
         }
     }
 }
-if (tintLocal) includeBuild("../tint") {
+if (tintLocal) includeBuild(tintDir) {
     dependencySubstitution { substitute(module("dev.tint:tint")).using(project(":tint")) }
 }
 

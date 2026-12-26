@@ -1,11 +1,13 @@
 """The real icons of the simulator's stub apps, fetched once into build/sim/icons/<package>.png.
 
-An app you have in ~/apps gives its own launcher icon, any other its Google Play picture. An app
-that is only on Samsung phones gets the closest one there is (CLOSEST).
+An app checked out under AUGUR_APPS_DIR (root of the app repos) gives its own launcher icon, any other its
+Google Play picture. An app that is only on Samsung phones gets the closest one there is (CLOSEST).
 """
-import concurrent.futures, re, subprocess, urllib.request
+import concurrent.futures, os, re, subprocess, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+APPS_DIR = os.environ.get("AUGUR_APPS_DIR")
 
 MINE = {
     "com.muthukumar.northstar": "northstar/android", "com.muthukumar.parcel": "parcel", "com.muthukumar.seal": "seal/android",
@@ -71,7 +73,7 @@ def svg(foreground, background):
 
 
 def mine(pkg, png):
-    res = Path.home() / "workspace/apps" / MINE[pkg] / "app/src/main/res"
+    res = Path(APPS_DIR) / MINE[pkg] / "app/src/main/res"
     sources = [*res.glob("values/*.xml"), *res.glob("drawable/ic_launcher_background.xml")]
     found = re.search(r'ic_launcher_background">(#\w+)<|<solid android:color="(#\w+)"', "\n".join(p.read_text() for p in sources))
     picture = png.with_suffix(".svg")
@@ -94,7 +96,7 @@ def fetch(packages, folder):
         if png.exists():
             return
         try:
-            if pkg in MINE:
+            if pkg in MINE and APPS_DIR and (Path(APPS_DIR) / MINE[pkg]).is_dir():
                 mine(pkg, png)
             elif pkg in DIRECT:
                 png.write_bytes(get(DIRECT[pkg]))

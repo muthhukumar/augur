@@ -3,10 +3,10 @@ JBR := /Applications/Android Studio.app/Contents/jbr/Contents/Home
 JAVA_HOME := $(shell if [ -x "$(JBR)/bin/java" ]; then echo "$(JBR)"; else printf '%s' "$${JAVA_HOME}"; fi)
 export JAVA_HOME
 
-# Tint comes from GitHub Packages (see README). LOCAL=1 builds against the Tint checkout in ../tint.
+# Tint is built from the checkout beside this repo (../tint); LOCAL=1 forces -PtintLocal.
 TINT := $(if $(LOCAL),-PtintLocal,)
 
-# Prints only what went wrong; one module or test: kit gw :feature:home:testDebugUnitTest --tests '*Home*'
+# Prints only what went wrong; one module or test: ./gradlew :feature:home:testDebugUnitTest --tests '*Home*'
 
 .PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
@@ -27,13 +27,13 @@ install:          ## Debug build installed on the emulator (no version bump)
 	./gradlew :app:installDebug -PnoBump $(TINT)
 
 apk:              ## Debug APK
-	kit gw :app:assembleDebug
+	./gradlew :app:assembleDebug -PnoBump $(TINT)
 
 release:          ## Signed release APK (bumps version.properties)
 	./gradlew :app:assembleRelease $(TINT)
 
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
-	kit gw :engine:test :eval:test testDebugUnitTest
+	./gradlew :engine:test :eval:test testDebugUnitTest $(TINT)
 
 replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
 	./gradlew :eval:run -q $(TINT) --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
@@ -50,9 +50,9 @@ benchmark:        ## Macrobenchmark (cold start, return home, ranker) on the con
 battery:          ## Battery check on the connected device after a normal day: wakelocks, background location, jobs. BUGREPORT=1 also saves a bugreport for Battery Historian
 	python3 tools/battery_check.py$(if $(BUGREPORT), --bugreport)
 
-publish:          ## Publishing is a push to main: CI builds, signs and makes a GitHub Release for Parcel
-	@echo "Publish by pushing to main: .github/workflows/release-apk.yml builds, signs and releases it; Parcel installs it."
-	@echo "First time: follow the publish-apk skill (workflow + 4 RELEASE_* secrets). Check with: make releases"
+publish:          ## Publishing is a push to main: CI builds, signs and makes a GitHub Release
+	@echo "Publish by pushing to main: .github/workflows/release-apk.yml builds, signs and releases it."
+	@echo "First time: add the workflow's 4 RELEASE_* secrets in GitHub Actions. Check with: make releases"
 	@exit 1
 
 releases:         ## Latest release runs and the newest GitHub Release

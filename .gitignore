@@ -23,5 +23,7 @@ keystore.properties
 # Design gallery publish output
 design/.publish/
 
-# TasteLab's own session files
-.tastelab/sessions/
+# Internal notes and design sketches (kept local, not published)
+PROGRESS.md
+.tastelab/
+google-services.json
