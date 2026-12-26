@@ -6,8 +6,7 @@ export JAVA_HOME
 # Tint comes from GitHub Packages (see README). LOCAL=1 builds against the Tint checkout in ../tint.
 TINT := $(if $(LOCAL),-PtintLocal,)
 
-# Prints only what went wrong; one module or test: $(GW) :feature:home:testDebugUnitTest --tests '*Home*'
-GW := $(HOME)/workspace/kit/scripts/gw
+# Prints only what went wrong; one module or test: kit gw :feature:home:testDebugUnitTest --tests '*Home*'
 
 .PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
@@ -18,7 +17,7 @@ check:            ## Verify the toolchain (JDK, SDK, Gradle)
 	@echo "SDK: $$ANDROID_HOME $$ANDROID_SDK_ROOT"
 
 emu:              ## Boot the shared emulator if it isn't running
-	$(HOME)/workspace/kit/scripts/emu boot
+	kit emu boot
 
 sim:              ## Home in the simulator with real app icons, sample notifications and your history: make sim [DB=augur.db] [LOCAL=1]
 	./gradlew :app:assembleDebug -PnoBump -q $(TINT)
@@ -28,13 +27,13 @@ install:          ## Debug build installed on the emulator (no version bump)
 	./gradlew :app:installDebug -PnoBump $(TINT)
 
 apk:              ## Debug APK
-	$(GW) :app:assembleDebug
+	kit gw :app:assembleDebug
 
 release:          ## Signed release APK (bumps version.properties)
 	./gradlew :app:assembleRelease $(TINT)
 
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
-	$(GW) :engine:test :eval:test testDebugUnitTest
+	kit gw :engine:test :eval:test testDebugUnitTest
 
 replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
 	./gradlew :eval:run -q $(TINT) --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
