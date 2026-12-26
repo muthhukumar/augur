@@ -2,6 +2,7 @@ package com.muthukumar.augur.feature.home
 
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.Back
+import com.muthukumar.augur.core.context.Game
 import com.muthukumar.augur.core.context.Installing
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Note
@@ -10,6 +11,8 @@ import com.muthukumar.augur.core.context.Power
 import com.muthukumar.augur.core.context.Reading
 import com.muthukumar.augur.core.context.ShortcutEntry
 import com.muthukumar.augur.core.context.Todo
+import com.muthukumar.augur.core.context.Updated
+import com.muthukumar.augur.core.context.Vocab
 import com.muthukumar.augur.engine.Usual
 
 /** A permission Augur can't work without. */
@@ -58,6 +61,12 @@ sealed interface Now {
     data class Choose(val tasks: List<Todo>, val app: AppEntry?, val day: Long) : Now { override val id get() = "open:$day" }
     /** Something he saved to read, on the evening of [day]. */
     data class Read(val reading: Reading, val app: AppEntry?, val day: Long) : Now { override val id get() = "read:${reading.id}:$day" }
+    /** A word from Fluency, in the morning. [told] is what he answered. */
+    data class Word(val word: Vocab, val app: AppEntry?, val told: Told?, val day: Long) : Now { override val id get() = "word:${word.id}:$day" }
+    /** Braine's next game, in the evening, until he has played one that day. */
+    data class Play(val game: Game, val app: AppEntry?, val day: Long) : Now { override val id get() = "play:$day" }
+    /** One of his apps was updated; [app] is null for Augur itself. */
+    data class Fresh(val update: Updated, val app: AppEntry?) : Now { override val id get() = "updated:${update.pkg}:${update.at}" }
     /** Time to close the day: [done] tasks finished, [left] to move. [closing] is how far it has got. */
     data class Close(val app: AppEntry?, val done: Int, val left: Int, val alarm: String?, val day: Long, val closing: Closing?) : Now { override val id get() = "close:$day" }
     /** The day is closed: grey and quiet [until] his alarm, [left] from now. */

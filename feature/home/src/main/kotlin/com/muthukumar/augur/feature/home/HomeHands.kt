@@ -114,6 +114,9 @@ internal class HomeHands(
         is Now.Habit -> attempt { now.scan?.let { vm.open(it, LaunchSource.ONGOING) } ?: vm.open(now.app, LaunchSource.ONGOING) }
         is Now.Do -> go(vm.northstar.intent(now.task.id))
         is Now.Read -> go(vm.atlas.intent(now.reading.id, note = false))
+        is Now.Word -> now.app?.let { app -> attempt { vm.open(app, LaunchSource.ONGOING) } } ?: Unit
+        is Now.Play -> go(vm.own.play(now.game))
+        is Now.Fresh -> { vm.dismiss(now); now.app?.let { app -> attempt { vm.open(app, LaunchSource.ONGOING) } } ?: Unit }
         is Now.Close -> close(CloseTap.BEGIN)
         is Now.Choose, is Now.Quiet -> Unit
         is Now.Night -> use(Tile.ALARM, null)
@@ -122,6 +125,8 @@ internal class HomeHands(
         is Now.NamePlace -> actions.open(Door.PLACES)
         Now.Settling -> actions.open(Door.LEARNED)
     }
+
+    override fun answer(word: Now.Word, knew: Boolean) { haptics.confirm(); attempt { vm.own.answer(word.word, knew) } }
 
     // ---- his day
 

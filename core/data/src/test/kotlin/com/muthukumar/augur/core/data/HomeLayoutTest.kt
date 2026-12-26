@@ -14,12 +14,22 @@ class HomeLayoutTest {
         val l = d.copy(
             order = listOf(HomeZone.DOCK, HomeZone.ROW, HomeZone.WIDGETS, HomeZone.PEOPLE, HomeZone.SEARCH),
             search = SearchPosition.TOP, dockSlots = 7, peopleHidden = true,
-            rowHidden = true, rowLines = 1, putAway = true,
+            rowHidden = true, rowLines = 1, putAway = true, awayForm = AwayForm.CAT, startsAway = true,
         )
         val s = HomeLayouts.write(AugurSettings.getDefaultInstance(), l)
         assertEquals(l, HomeLayouts.of(s))
         assertEquals(listOf(HomeZone.DOCK, HomeZone.WIDGETS), HomeLayouts.of(s).visible)
         assertEquals(0, HomeLayouts.of(s).rowSlots)
+    }
+
+    @Test fun `home put away is the same thing every day, or another one each day`() {
+        assertEquals(AwayForm.BUBBLE, HomeLayouts.of(AugurSettings.newBuilder().setHomeLayout(HomeLayoutProto.getDefaultInstance()).build()).awayForm)
+        assertEquals(setOf(AwayForm.HOLE), (20_000L..20_006L).map(d.copy(awayForm = AwayForm.HOLE)::formOn).toSet())
+        val daily = d.copy(awayForm = null)
+        assertEquals(daily, HomeLayouts.of(HomeLayouts.write(AugurSettings.getDefaultInstance(), daily)))
+        val week = (20_000L..20_006L).map(daily::formOn)
+        assertEquals("all of them come round", AwayForm.entries.toSet(), week.take(3).toSet())
+        assertTrue("never the same two days in a row", week.zipWithNext().none { (a, b) -> a == b })
     }
 
     /** A layout saved by the version with cards, or with tiles in three sizes, keeps its order. A part that is new since goes where it belongs. */

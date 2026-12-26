@@ -140,6 +140,60 @@ class Atlas @Inject constructor(@ApplicationContext private val context: Context
     companion object { const val PKG = "com.muthukumar.atlas" }
 }
 
+/** A word to learn, from Fluency. [said] is how it sounds, [today] how many he answered on home today. */
+data class Vocab(val id: String, val word: String, val pos: String, val meaning: String, val example: String, val said: String, val today: Int)
+
+/** The next word Fluency wants to ask him. */
+@Singleton
+class Fluency @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun word(visits: Flow<Long>): Flow<Vocab?> = door.live("word", visits) {
+        door.read("word")?.let { b ->
+            fun text(key: String) = b.getString(key).orEmpty()
+            Vocab(text("id"), text("word"), text("pos"), text("meaning"), text("example"), text("said"), b.getInt("today"))
+        }
+    }
+
+    /** What he answered: Fluency asks a word he knew later, and one he didn't soon. */
+    suspend fun answer(id: String, knew: Boolean): Boolean = door.does(if (knew) "knew" else "again", id)
+
+    companion object { const val PKG = "com.muthukumar.fluency" }
+}
+
+/** A game of Braine's, [line] is what it is about. [played]: he finished one today. */
+data class Game(val id: String, val title: String, val line: String, val played: Boolean)
+
+/** The game Braine has next for him. */
+@Singleton
+class Braine @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun game(visits: Flow<Long>): Flow<Game?> = door.live("game", visits) {
+        door.read("game")?.let { Game(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("line").orEmpty(), it.getBoolean("played")) }
+    }
+
+    /** Opens Braine in the game itself. */
+    fun intent(id: String): Intent = Intent().setClassName(PKG, "$PKG.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("play", id)
+
+    companion object { const val PKG = "com.braine.app" }
+}
+
+/** One of his apps that Parcel updated [at]. [news] says what is new, and is empty when its release doesn't. */
+data class Updated(val pkg: String, val label: String, val version: String, val news: String, val at: Long)
+
+/** What Parcel updated in the last day, newest first. */
+@Singleton
+class Parcel @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun updates(visits: Flow<Long>): Flow<List<Updated>?> = door.live("updates", visits) {
+        door.read("updates")?.items("items")?.map { Updated(it.getString("pkg").orEmpty(), it.getString("label").orEmpty(), it.getString("version").orEmpty(), it.getString("news").orEmpty(), it.getLong("at")) }
+    }
+
+    companion object { const val PKG = "com.muthukumar.parcel" }
+}
+
 /**
  * Seal is locked, so it is never asked: Augur only knows what kind of words belong there, and hands them over when he
  * wants to look. His finger opens Seal, and what is found stays in Seal.

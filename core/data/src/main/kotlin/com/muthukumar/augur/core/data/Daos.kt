@@ -189,6 +189,13 @@ interface LogDao {
     )
     fun newApps(fromTs: Long): Flow<List<PackageTs>>
 
+    /** Apps updated since [fromTs] and not opened since, newest first. */
+    @Query(
+        "SELECT pkg, MAX(ts) AS ts FROM PackageEvent WHERE `change` = 'UPDATED' AND ts >= :fromTs " +
+            "AND NOT EXISTS (SELECT 1 FROM Launch WHERE Launch.pkg = PackageEvent.pkg AND Launch.ts >= PackageEvent.ts) GROUP BY pkg ORDER BY ts DESC",
+    )
+    fun updatedApps(fromTs: Long): Flow<List<PackageTs>>
+
     /** Home launches since [fromTs], each with how many apps the row showed then. */
     @Query(
         "SELECT l.ts AS ts, l.source AS source, l.slot AS slot, s.rowSize AS rowSize FROM Launch l LEFT JOIN ScreenOn s ON s.id = l.screenOnId " +
