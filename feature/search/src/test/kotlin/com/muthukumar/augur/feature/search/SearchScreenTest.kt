@@ -15,10 +15,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -28,7 +28,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -92,7 +91,7 @@ class SearchScreenTest {
         field.performImeAction()
         rule.runOnIdle { assertTrue(host.started.isEmpty()) }
         field.performTextInput("0")
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Set it", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Alarm in", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         field.performImeAction()
         rule.waitUntil(5_000) { host.started.isNotEmpty() }
         val alarm = host.started.single()
@@ -102,18 +101,13 @@ class SearchScreenTest {
 
     @Test fun `apps show at once while people load and don't move when they arrive`() {
         val gate = CompletableDeferred<Unit>()
-        val host = FakeHost(
-            listOf(app("Maps")),
-            people = listOf(shortcut("Amma", "Messages", person = true)),
-            peopleReady = gate,
-        )
+        val host = FakeHost(listOf(app("Maps")), people = listOf(shortcut("Amma", "Messages", person = true)), peopleReady = gate)
         show(host)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Maps")).fetchSemanticsNodes().isNotEmpty() }
-        val before = rule.onNodeWithText("Maps").fetchSemanticsNode().boundsInRoot.top
+        waitIcon("Maps")
+        val before = top(hasContentDescription("Maps"))
         rule.runOnIdle { gate.complete(Unit) }
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Amma")).fetchSemanticsNodes().isNotEmpty() }
-        val after = rule.onNodeWithText("Maps").fetchSemanticsNode().boundsInRoot.top
-        assertEquals(before, after, 0.5f)
+        waitIcon("Amma, Messages")
+        assertEquals(before, top(hasContentDescription("Maps")), 0.5f)
     }
 
     @Test fun `Return sets the alarm, and says so when no app can`() {
@@ -157,6 +151,9 @@ class SearchScreenTest {
 
     private fun waitFor(text: String) = rule.waitUntil(5_000) { rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
 
+    /** An app in the field has no words, only a name for TalkBack. */
+    private fun waitIcon(name: String) = rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
+
     private fun waitTag(tag: String) = rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
     /** Lets the main looper and Compose clock move past the ask delay and animations. */
@@ -179,38 +176,46 @@ class SearchScreenTest {
     }
 
     @Test fun `typing on after scrolling shows the best result again`() {
-        showSmall(FakeHost((1..25).map { app("Map %02d".format(it)) }))
+        showSmall(FakeHost((1..60).map { app("Map %02d".format(it)) }))
         field.performTextInput("m")
         waitFor("Map 01")
-        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
-        rule.onNodeWithText("Map 01").assertDoesNotExist()
+        pass(600)
+        rule.onNodeWithTag("sift").performTouchInput { repeat(3) { swipe(topCenter, bottomCenter, 300) } }
+        pass(600)
+        rule.onNodeWithText("Map 01").assertIsNotDisplayed()
         field.performTextInput("a")
-        waitFor("Map 01")
+        pass(600)
         rule.onNodeWithText("Map 01").assertIsDisplayed()
     }
 
     @Test fun `dragging along the letters brings each one to the top`() {
         showSmall(FakeHost(alphabet))
-        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Letters")).fetchSemanticsNodes().isNotEmpty() }
+        waitIcon("Letters")
+        val first = top(hasContentDescription("A one"))
         val letters = rule.onNodeWithContentDescription("Letters")
         letters.performTouchInput { down(center); moveBy(Offset(0f, viewConfiguration.touchSlop + 2f)) }
         // Half way down 26 letters.
-        rule.onNodeWithText("N one").assertExists()
-        rule.onNodeWithText("L two").assertDoesNotExist()
+        assertEquals(first, top(hasContentDescription("N one")), 0.5f)
         letters.performTouchInput { up() }
     }
 
     @Test fun `a swipe in from the letters' edge is left to Android, a tap goes to the letter`() {
-        show(FakeHost(alphabet))
-        waitFor("A one")
+        showSmall(FakeHost(alphabet))
+        waitIcon("Letters")
+        val first = top(hasContentDescription("A one"))
         val letters = rule.onNodeWithContentDescription("Letters")
         letters.performTouchInput { down(center); repeat(5) { moveBy(Offset(-20f, 2f)) }; up() }
-        rule.onNodeWithText("A one").assertExists()
+        assertEquals(first, top(hasContentDescription("A one")), 0.5f)
         letters.performTouchInput { down(center); moveBy(Offset(0f, 4f)); cancel() }
-        rule.onNodeWithText("A one").assertExists()
+        assertEquals(first, top(hasContentDescription("A one")), 0.5f)
         letters.performTouchInput { click(center) }
-        rule.onNodeWithText("N one").assertExists()
-        rule.onNodeWithText("A one").assertDoesNotExist()
+        assertEquals(first, top(hasContentDescription("N one")), 0.5f)
+    }
+
+    @Test fun `with room for all apps there are no letters`() {
+        show(FakeHost(listOf("Maps", "Notes").map(::app)))
+        waitIcon("Maps")
+        rule.onNodeWithContentDescription("Letters").assertDoesNotExist()
     }
 
     @Test fun `the field lets the keyboard go as soon as search closes`() {
@@ -230,17 +235,17 @@ class SearchScreenTest {
         val day = 24L * 60 * 60 * 1000
         val host = FakeHost(listOf(old), lastOpened = mapOf(old.pkg to ZonedDateTime.now().toInstant().toEpochMilli() - 60 * day))
         show(host)
-        waitFor("Old Map")
+        waitIcon("Old Map")
         rule.waitForIdle()
-        rule.onNodeWithText("Old Map").performTouchInput { click() }
+        rule.onNodeWithContentDescription("Old Map").performTouchInput { click() }
         rule.runOnIdle { assertEquals(listOf("open Old Map APP_LIST"), host.did) }
     }
 
     @Test fun `holding an app opens its card and holding an action does nothing`() {
         val host = FakeHost(listOf(app("Maps")))
         show(host)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Maps")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Maps").performTouchInput { longClick() }
+        waitIcon("Maps")
+        rule.onNodeWithContentDescription("Maps").performTouchInput { longClick() }
         rule.runOnIdle { assertEquals(listOf("hold Maps"), host.did) }
         rule.onNodeWithContentDescription(Tile.LOCK.label, substring = true).performTouchInput { longClick() }
         rule.runOnIdle { assertEquals(1, host.did.size) }
@@ -248,9 +253,9 @@ class SearchScreenTest {
 
     @Test fun `pulling down at the top closes, a scroll that ends there doesn't`() {
         val host = FakeHost(alphabet)
-        show(host)
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("A one")).fetchSemanticsNodes().isNotEmpty() }
-        val page = rule.onNode(hasScrollToIndexAction())
+        showSmall(host)
+        waitIcon("A one")
+        val page = rule.onNodeWithTag("sift")
         page.performTouchInput { swipe(center, center.copy(y = center.y - 200f), 600) }
         page.performTouchInput { swipe(center, center.copy(y = bottom - 10f), 600) }
         rule.runOnIdle { assertTrue(host.did.isEmpty()) }
@@ -285,7 +290,6 @@ class SearchScreenTest {
         waitFor("Look up “pan”")
         assertTrue(top(hasText("Look in Seal")) > top(hasText("Look up “pan”")))
         rule.onNode(hasTestTag("locked:${seal.pkg}")).assertExists()
-        rule.onNode(hasContentDescription("Seal, locked")).assertExists()
     }
 
     @Test fun `a likely locked app isn't first when an app starts with what is typed`() {
@@ -303,7 +307,7 @@ class SearchScreenTest {
         assertTrue(top(hasText("Pancake")) > top(hasText("Look in Seal")))
     }
 
-    @Test fun `a late answer moves neither the first result nor the apps it came from`() {
+    @Test fun `a late answer doesn't move the first result`() {
         val maps = app("Maps")
         val northstar = app("Northstar")
         val gate = CompletableDeferred<Unit>()
@@ -320,88 +324,16 @@ class SearchScreenTest {
         field.performTextInput("map")
         pass()
         waitFor("Maps")
-        waitTag("asked:${northstar.pkg}")
-        rule.onNode(hasContentDescription("Northstar, looking")).assertExists()
+        pass(600)
         val before = top(hasText("Maps"))
-        val app = top(hasTestTag("asked:${northstar.pkg}"))
         rule.runOnIdle { gate.complete(Unit) }
         pass()
         waitFor("Update PAN address")
         assertEquals(before, top(hasText("Maps")), 0.5f)
-        assertEquals(app, top(hasTestTag("asked:${northstar.pkg}")), 0.5f)
     }
 
     /** The space that is left above a keyboard. */
     private fun showSmall(host: FakeHost) = rule.setContent { TintTheme { Box(Modifier.size(360.dp, 400.dp)) { SearchScreen(host) } } }
-
-    @Test fun `an answer that comes first is in sight, however long the list is`() {
-        val seal = app("Seal")
-        val gate = CompletableDeferred<Unit>()
-        val host = FakeHost(
-            listOf(seal), contacts = (1L..8L).map { contact(it, "Anu Pan $it") }, shortcuts = (1..12).map { shortcut("Japan $it", "Notes") },
-            answers = { flow { gate.await(); emit(listOf(Asked(seal, null, locked = true, likely = true))) } },
-        )
-        showSmall(host)
-        field.performTextInput("pan")
-        pass()
-        rule.runOnIdle { gate.complete(Unit) }
-        pass()
-        waitFor("Look in Seal")
-        val row = rule.onNodeWithTag("locked:${seal.pkg}").fetchSemanticsNode()
-        assertEquals("all of it, not a sliver", row.size.height.toFloat(), row.boundsInRoot.height, 0.5f)
-        field.performImeAction()
-        rule.runOnIdle { assertEquals(listOf("lookIn Seal pan"), host.did) }
-    }
-
-    @Test fun `an answer leaves him where he scrolled to`() {
-        val northstar = app("Northstar")
-        val gate = CompletableDeferred<Unit>()
-        val host = FakeHost(
-            listOf(northstar), shortcuts = (1..12).map { shortcut("Japan $it", "Notes") },
-            answers = { flow { gate.await(); emit(listOf(Asked(northstar, listOf(Find("f1", "Update PAN address", "A task, for Friday"))))) } },
-        )
-        showSmall(host)
-        field.performTextInput("japan")
-        pass()
-        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
-        val before = rule.onNodeWithText("Japan 7").fetchSemanticsNode().boundsInRoot.top
-        rule.runOnIdle { gate.complete(Unit) }
-        pass(600)
-        assertEquals(before, rule.onNodeWithText("Japan 7").fetchSemanticsNode().boundsInRoot.top, 0.5f)
-    }
-
-    @Test fun `typing keeps the line above the field where it is`() {
-        val northstar = app("Northstar")
-        show(FakeHost(listOf(northstar), answers = { flowOf(listOf(Asked(northstar, null))) }))
-        waitFor("Northstar")
-        val before = top(hasContentDescription(Tile.LOCK.label, substring = true))
-        field.performTextInput("pan")
-        pass(600)
-        waitTag("asked:${northstar.pkg}")
-        assertEquals(before, top(hasTestTag("asked:${northstar.pkg}")), 0.5f)
-        rule.onNode(hasContentDescription(Tile.LOCK.label, substring = true)).assertDoesNotExist()
-    }
-
-    @Test fun `new text removes old finds at once and the lineup stays`() {
-        val northstar = app("Northstar")
-        val find = Find("f1", "Update PAN address", "A task, for Friday")
-        val host = FakeHost(
-            listOf(northstar),
-            answers = { query -> if (query == "pan") flowOf(listOf(Asked(northstar, listOf(find)))) else flowOf(listOf(Asked(northstar, null))) },
-        )
-        show(host)
-        field.performTextInput("pan")
-        pass()
-        waitFor("Update PAN address")
-        field.performTextReplacement("map")
-        rule.waitForIdle()
-        rule.onNode(hasText("Update PAN address")).assertDoesNotExist()
-        rule.onNode(hasTestTag("asked:${northstar.pkg}")).assertExists()
-        pass()
-        rule.waitUntil(5_000) { host.askedFor.contains("map") }
-        rule.onNode(hasText("Update PAN address")).assertDoesNotExist()
-        rule.onNode(hasTestTag("asked:${northstar.pkg}")).assertExists()
-    }
 
     @Test fun `a tap on a find opens it in its app`() {
         val northstar = app("Northstar")
@@ -438,76 +370,46 @@ class SearchScreenTest {
         rule.runOnIdle { assertEquals(listOf("lookIn Seal pan"), host.did) }
     }
 
-    @Test fun `a tap on an app in the lineup without finds opens it`() {
-        val atlas = app("Atlas")
-        val host = FakeHost(listOf(atlas), answers = { flowOf(listOf(Asked(atlas, emptyList()))) })
-        show(host)
-        field.performTextInput("pan")
-        pass()
-        waitTag("asked:${atlas.pkg}")
-        rule.onNode(hasContentDescription("Atlas, nothing")).assertExists()
-        rule.onNode(hasTestTag("asked:${atlas.pkg}")).performTouchInput { click() }
-        rule.runOnIdle { assertEquals(listOf("open Atlas SEARCH"), host.did) }
+    @Test fun `what matches comes down and grows, the rest leaves, and all come back`() {
+        show(FakeHost(listOf("Camera", "Clock", "Maps").map(::app)))
+        waitIcon("Maps")
+        val icon = rule.onNodeWithContentDescription("Camera").fetchSemanticsNode().boundsInRoot
+        field.performTextInput("cam")
+        waitFor("Camera")
+        pass(600)
+        val best = rule.onNodeWithText("Camera").fetchSemanticsNode().boundsInRoot
+        assertTrue("$best is bigger than $icon", best.height > icon.height)
+        rule.onNodeWithContentDescription("Maps").assertIsNotDisplayed()
+        rule.onNodeWithContentDescription("Clock").assertIsNotDisplayed()
+        field.performTextReplacement("")
+        pass(600)
+        assertEquals(icon, rule.onNodeWithContentDescription("Camera").fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithContentDescription("Maps").assertIsDisplayed()
     }
 
-    @Test fun `a tap on a locked app in the lineup looks in it`() {
-        val seal = app("Seal")
-        val host = FakeHost(listOf(seal), answers = { flowOf(listOf(Asked(seal, null, locked = true))) })
-        show(host)
-        field.performTextInput("pan")
-        pass()
-        waitTag("asked:${seal.pkg}")
-        rule.onNode(hasText("Look in Seal")).assertDoesNotExist()
-        rule.onNode(hasTestTag("asked:${seal.pkg}")).performTouchInput { click() }
-        rule.runOnIdle { assertEquals(listOf("lookIn Seal pan"), host.did) }
-    }
-
-    @Test fun `a tap on an app in the lineup scrolls to its first find`() {
-        val apps = (1..20).map { app("Map %02d".format(it)) }
+    @Test fun `new text removes old finds`() {
         val northstar = app("Northstar")
         val find = Find("f1", "Update PAN address", "A task, for Friday")
-        val host = FakeHost(apps + northstar, answers = { flowOf(listOf(Asked(northstar, listOf(find)))) })
-        showSmall(host)
-        field.performTextInput("map")
-        pass()
-        waitFor("Map 01")
-        waitTag("asked:${northstar.pkg}")
-        rule.onNode(hasTestTag("found:${northstar.pkg}:f1")).assertDoesNotExist()
-        rule.onNode(hasTestTag("asked:${northstar.pkg}")).performTouchInput { click() }
-        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("found:${northstar.pkg}:f1")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasTestTag("found:${northstar.pkg}:f1")).assertIsDisplayed()
-    }
-
-    @Test fun `nothing typed has no lineup`() {
-        val northstar = app("Northstar")
-        val host = FakeHost(listOf(northstar), answers = { flowOf(listOf(Asked(northstar, null))) })
-        show(host)
-        pass()
-        rule.onNode(hasTestTag("asked:${northstar.pkg}")).assertDoesNotExist()
-        assertTrue(host.askedFor.isEmpty())
-    }
-
-    @Test fun `the lineup tells TalkBack what each app is doing`() {
-        val northstar = app("Northstar")
-        val atlas = app("Atlas")
-        val seal = app("Seal")
-        val maps = app("Maps")
-        val host = FakeHost(
-            listOf(northstar, atlas, seal, maps),
-            answers = { flowOf(listOf(
-                Asked(northstar, listOf(Find("1", "One", "first"), Find("2", "Two", "second"))),
-                Asked(atlas, emptyList()),
-                Asked(seal, null, locked = true),
-                Asked(maps, null),
-            )) },
-        )
-        show(host)
+        show(FakeHost(listOf(northstar), answers = { query -> flowOf(listOf(Asked(northstar, if (query == "pan") listOf(find) else null))) }))
         field.performTextInput("pan")
         pass()
-        waitTag("asked:${northstar.pkg}")
-        rule.onNode(hasContentDescription("Northstar, 2 found")).assertExists()
-        rule.onNode(hasContentDescription("Atlas, nothing")).assertExists()
-        rule.onNode(hasContentDescription("Seal, locked")).assertExists()
-        rule.onNode(hasContentDescription("Maps, looking")).assertExists()
+        waitFor("Update PAN address")
+        field.performTextReplacement("map")
+        pass(600)
+        rule.onNode(hasText("Update PAN address")).assertDoesNotExist()
+    }
+
+    @Test fun `a locked app is offered when nothing here matches, after the web`() {
+        val seal = app("Seal")
+        val maps = app("Maps")
+        show(FakeHost(listOf(maps, seal), answers = { flowOf(listOf(Asked(seal, null, locked = true))) }))
+        field.performTextInput("map")
+        pass()
+        waitFor("Maps")
+        rule.onNode(hasText("Look in Seal")).assertDoesNotExist()
+        field.performTextReplacement("quilt")
+        pass()
+        waitFor("Look in Seal")
+        assertTrue(top(hasText("Look in Seal")) < top(hasText("Look up “quilt”")))
     }
 }
