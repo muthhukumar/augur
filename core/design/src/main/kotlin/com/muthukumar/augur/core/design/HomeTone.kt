@@ -4,8 +4,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * How home's foreground reads over the wallpaper (launcher step 6, part 1 §4): light or dark text,
- * and how strong the bottom scrim is. Sheets, search and Settings keep following the system theme.
+ * How home reads over the wallpaper: light or dark text, and how strong the scrim behind the bottom
+ * parts is. Search and Settings follow the system theme.
  */
 data class HomeTone(val lightText: Boolean, val scrimAlpha: Float)
 
@@ -13,7 +13,7 @@ data class HomeTone(val lightText: Boolean, val scrimAlpha: Float)
 enum class HomeTextChoice(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark") }
 
 object HomeLegibility {
-    /** The scrim's end alpha before it adapts: the M0 tokens (dark 0x8C, light 0x73). */
+    /** The scrim's end alpha before it adapts. */
     const val BASE_DARK = 0x8C / 255f
     const val BASE_LIGHT = 0x73 / 255f
 
@@ -54,7 +54,7 @@ object HomeLegibility {
         return 0.2126f * lin((argb shr 16) and 0xFF) + 0.7152f * lin((argb shr 8) and 0xFF) + 0.0722f * lin(argb and 0xFF)
     }
 
-    /** homeText in dark (#F5F5F5) and light (#111111). */
-    private val TEXT_LIGHT_LUM = luminance(0xFFF5F5F5.toInt())
-    private val TEXT_DARK_LUM = luminance(0xFF111111.toInt())
+    /** Tint's ink in dark and light. */
+    private val TEXT_LIGHT_LUM = luminance(0xFFF4F4F1.toInt())
+    private val TEXT_DARK_LUM = luminance(0xFF111112.toInt())
 }

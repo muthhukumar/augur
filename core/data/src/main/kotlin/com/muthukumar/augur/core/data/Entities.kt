@@ -34,21 +34,19 @@ object UsageEventType {
 }
 
 /**
- * Step 5: CLIP = the clipboard chip; ONGOING = the ongoing pill (a return to a task in progress,
- * outside the row's "guess" pool, so the row's hit rate leaves it out); PEEK = "Open" on a peek.
+ * ONGOING = a return to a task in progress from the now line. CLIP and PEEK are no longer written
+ * (the clipboard chip and the widget peek are gone); rows with them stay.
  */
 enum class LaunchSource { PREDICTION_ROW, DOCK, SEARCH, APP_LIST, WIDGET, NOTIFICATION, OTHER, CLIP, ONGOING, PEEK }
 enum class Motion { STILL, WALKING, RUNNING, BICYCLE, VEHICLE, UNKNOWN }
-/** PEOPLE = the People line in zero-query search (step 5 idea 3). */
 enum class ShownSurface { ROW, STACK, SEARCH_ZERO, TILES, PEOPLE }
-/** Where a tile was used (launcher step 4). STRIP = the predicted actions strip above the row. */
+/** Where an action was used. STRIP = the predicted ones in the search bar. SHEET and MENU are no longer written. */
 enum class TileSource { STRIP, SEARCH, SHEET, MENU, DOUBLE_TAP }
 /**
- * Step 5: BOUNCE = a row app tapped and left at once (a strong NOT_NOW, with its slot); PEEK_SAVED
- * = a peek that ended without opening the app (a saved launch); PEEK_OPENED = one that opened it.
+ * BOUNCE = a row app tapped and left at once (a strong NOT_NOW, with its slot). PEEK_* are no longer
+ * written; rows with them stay.
  */
 enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP, BOUNCE, PEEK_SAVED, PEEK_OPENED }
-enum class ExperimentArm { A, B }
 
 // ------------------------------------------------------------------ raw tables (append-only)
 
@@ -90,8 +88,7 @@ data class ScreenOn(
     val unlockTs: Long?,
     val homeShownTs: Long?,
     val contextId: Long,
-    val experimentArm: ExperimentArm?,
-    /** Row slots on screen when the session started (DB v8): the N in "top-N in the visible row". */
+    /** How many apps the row showed when the session started (DB v8). */
     val rowSize: Int? = null,
 )
 
@@ -109,7 +106,6 @@ data class ContextSnapshot(
     /** `AudioManager.RINGER_MODE_*`. */
     val ringer: Int,
     val prevPkg: String?,
-    val modeId: Long?,
     /** The connected Bluetooth audio device (car, earbuds, watch) as a salted hash, or null (DB v12). */
     @ColumnInfo(defaultValue = "NULL") val bluetooth: String? = null,
     /** The end of the calendar event going on, and the start of the next within 12 hours; never a title (DB v12). */
@@ -210,16 +206,16 @@ data class TileUse(
 )
 
 /**
- * A clip home saw on the clipboard (step 5 idea 1, DB v11): its type and when it was copied, never
- * its text. [kind] is `engine.ClipKind`; [clipTs] is `ClipDescription.getTimestamp()`; [ts] is when
- * home saw it. One row per clip.
+ * Music was played: which app, from when to when, and the moment it started in. Never what was played.
+ * It is how home knows when and where you usually listen (DB v12).
  */
-@Entity(indices = [Index("ts"), Index(value = ["clipTs"], unique = true)])
-data class ClipSeen(
+@Entity(indices = [Index("ts")])
+data class MusicPlay(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ts: Long,
-    val clipTs: Long,
-    val kind: String,
+    val untilTs: Long,
+    val pkg: String,
+    val contextId: Long,
 )
 
 // ------------------------------------------------------------------ before the log
@@ -250,14 +246,13 @@ data class Place(
 
 // ------------------------------------------------------------------ user choices (M2)
 
-/** Per-app user choices: dock slot (0–4), focus tag, places where the app is never suggested. */
+/** Per-app user choices: dock slot (0–6) and places where the app is never suggested. */
 @Entity(primaryKeys = ["pkg"])
 data class AppMeta(
     val pkg: String,
     val label: String,
     val installedTs: Long,
     val pinnedSlot: Int?,
-    val focusTagged: Boolean,
     val excludedPlaces: List<Long>,
 )
 
@@ -281,14 +276,6 @@ data class WidgetSlot(
     @ColumnInfo(defaultValue = "-1") val stack: Int = -1,
 )
 
-/** The widget a peek shows for an app (step 5 idea 6, DB v11): bound on its first peek, off the grid. */
-@Entity(primaryKeys = ["pkg"])
-data class PeekWidget(
-    val pkg: String,
-    val appWidgetId: Int,
-    val provider: String,
-)
-
 // ------------------------------------------------------------------ evaluation (M3)
 
 /**
@@ -310,7 +297,7 @@ data class ReplayResult(
     @ColumnInfo(defaultValue = "NULL") val rest: Double? = null,
 )
 
-// ------------------------------------------------------------------ the learned ranker, modes
+// ------------------------------------------------------------------ the learned ranker
 
 /**
  * One trained ranker. [weights] is `engine.RankerModel.encode()`. [replayTop4] is how that week's check scored it.
@@ -323,23 +310,4 @@ data class LinearModelRow(
     val replayTop4: Double?,
     /** Launches it learned from (the 8 weeks before [trainedTs]). */
     val examples: Int,
-)
-
-/**
- * A detected routine (spec: `Mode`). [signature] is `engine.Signature.encode()` (2-hour block ×
- * place × motion); [daysKind] is `engine.DaysKind` for its label. A proposal is unconfirmed until
- * the user saves it. A confirmed mode can set its own dock ([dockPkgs], empty = the main dock) and
- * default widget.
- */
-@Entity(indices = [Index("signature", unique = true)])
-data class Mode(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String,
-    val signature: String,
-    val daysKind: String,
-    val dockPkgs: List<String>,
-    val widgetId: Int?,
-    val confirmed: Boolean,
-    val proposedTs: Long,
-    val confirmedTs: Long?,
 )

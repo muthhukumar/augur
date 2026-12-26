@@ -14,8 +14,8 @@ import javax.inject.Singleton
 /**
  * Settings → Data → Event-log retention (spec default: keep forever). Pruning drops raw log rows
  * older than the window: usage events, launches, screen sessions and the rows that hang off them,
- * corrections, notifications and place observations. Places, trained rankers and modes keep
- * what they learned; the row learns from the last 8 weeks, which every choice here keeps.
+ * corrections, notifications and place observations. Places and trained rankers keep what they
+ * learned; the row learns from the last 8 weeks, which every choice here keeps.
  */
 @Singleton
 class LogRetention @Inject constructor(
@@ -40,7 +40,7 @@ class LogRetention @Inject constructor(
         val n = db.withTransaction {
             m.pruneEvents(before) + m.pruneLaunches(before) + m.pruneShown(before) + m.pruneScreenOns(before) +
                 m.pruneFeedback(before) + m.pruneContexts(before) + m.pruneNotifications(before) + m.pruneObservations(before) +
-                m.pruneTileUses(before) + m.pruneClips(before) + m.prunePackageEvents(before)
+                m.pruneTileUses(before) + m.prunePackageEvents(before) + m.pruneMusic(before)
         }
         settings.updateData { it.toBuilder().setLastPruneTs(now).build() }
         Log.i(TAG, "pruned $n rows older than ${s.retentionDays} d")
@@ -57,9 +57,9 @@ class LogRetention @Inject constructor(
 
 /**
  * Settings → Data → Erase all learning. Empties the log and everything learned from it: the usage
- * from before the log, places, modes, weekly checks and trained rankers. Your own choices
- * stay: the dock, focus tags and hours, the widget stack and how steady the row is. Ingestion restarts
- * from now, so the system's usage history isn't pulled back in.
+ * from before the log, places, weekly checks and trained rankers. Your own choices stay: the dock,
+ * the widgets and how steady the row is. Ingestion restarts from now, so the system's usage history
+ * isn't pulled back in.
  */
 class LearningEraser @Inject constructor(
     private val db: AugurDatabase,
@@ -71,8 +71,8 @@ class LearningEraser @Inject constructor(
         val m = db.maintenanceDao()
         db.withTransaction {
             m.clearShown(); m.clearFeedback(); m.clearLaunches(); m.clearEvents(); m.clearScreenOns(); m.clearContexts()
-            m.clearNotifications(); m.clearObservations(); m.clearTileUses(); m.clearClips(); m.clearPlaces(); m.clearExcludedPlaces()
-            m.clearPackageEvents(); m.clearSeeds(); m.clearReplays(); m.clearModels(); m.clearModes()
+            m.clearNotifications(); m.clearObservations(); m.clearTileUses(); m.clearPlaces(); m.clearExcludedPlaces()
+            m.clearPackageEvents(); m.clearMusic(); m.clearSeeds(); m.clearReplays(); m.clearModels()
         }
         val now = clock.millis()
         settings.updateData {
@@ -81,8 +81,6 @@ class LearningEraser @Inject constructor(
                 .setLastCountedHomeLaunchId(0)
                 .clearRanker()
                 .clearPlacePrompted()
-                .clearModeSnoozed().clearModeDeclined().setModeDetectionTs(0).setModeDetectionSummary("")
-                .clearExperiment()
                 .build()
         }
         predictor.invalidate()

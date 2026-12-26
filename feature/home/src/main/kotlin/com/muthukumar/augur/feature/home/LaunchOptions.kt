@@ -11,7 +11,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 
-/** Opens apps growing out of the icon or row that was tapped (system scale-up animation). */
+/** Opens apps growing out of what was tapped. */
 class LaunchOptions(private val view: View) {
     fun rect(b: Rect?): android.graphics.Rect? =
         b?.let { android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
@@ -27,10 +27,12 @@ fun rememberLaunchOptions(): LaunchOptions {
     return remember(view) { LaunchOptions(view) }
 }
 
-/** Where a tappable thing sits in the window. A plain holder, so layout never recomposes. */
-class Bounds { var value: Rect? = null }
+/** Where something sits in the window. A plain holder, so layout never recomposes. */
+class Bounds {
+    var value: Rect? = null
+        private set
+    val modifier: Modifier = Modifier.onGloballyPositioned { value = it.boundsInWindow() }
+}
 
 @Composable
 fun rememberBounds(): Bounds = remember { Bounds() }
-
-fun Modifier.trackBounds(b: Bounds): Modifier = onGloballyPositioned { b.value = it.boundsInWindow() }

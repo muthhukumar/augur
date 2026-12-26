@@ -2,6 +2,7 @@ package com.muthukumar.augur.core.data
 
 import androidx.room.AutoMigration
 import androidx.room.Database
+import androidx.room.DeleteColumn
 import androidx.room.DeleteTable
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
@@ -12,14 +13,22 @@ import androidx.sqlite.execSQL
 
 /**
  * v12: the ranker reads the launch log itself, so its derived count tables go, and so do the models and
- * results of the ladder it replaced: they can't be read as the new ranker's. Every raw table stays.
+ * results of the ladder it replaced: they can't be read as the new ranker's. The tables and columns of
+ * features that are gone go with them: routines, the A/B experiment, focus hours, the clipboard chip and
+ * the widget peek. The log of what you used stays whole.
  */
+@DeleteTable("Mode")
+@DeleteTable("ClipSeen")
+@DeleteTable("PeekWidget")
+@DeleteColumn(tableName = "ScreenOn", columnName = "experimentArm")
+@DeleteColumn(tableName = "ContextSnapshot", columnName = "modeId")
+@DeleteColumn(tableName = "AppMeta", columnName = "focusTagged")
 @DeleteTable("AppCount")
 @DeleteTable("TransitionCount")
 @DeleteTable("FeatureCount")
 @DeleteTable("BanditTrial")
 @DeleteTable("BanditArm")
-internal class DropDerivedCounts : AutoMigrationSpec {
+internal class ToLearnedRanker : AutoMigrationSpec {
     override fun onPostMigrate(connection: SQLiteConnection) {
         connection.execSQL("DELETE FROM `LinearModel`")
         connection.execSQL("DELETE FROM `ReplayResult`")
@@ -34,19 +43,18 @@ internal class DropDerivedCounts : AutoMigrationSpec {
     // v6 (M5): BanditTrial, BanditArm, LinearModel, Mode. v7 (M6): Shown.slot. v8: ScreenOn.rowSize.
     // v9 (launcher step 3): WidgetSlot grid columns. v10 (step 4): TileUse.
     // v11 (step 5): ClipSeen, PeekWidget, Feedback.slot.
-    // v12 (learned ranker): PackageEvent, UsageSeed, ReplayResult.rest, ContextSnapshot.bluetooth and its event times; the count and bandit tables go.
+    // v12 (learned ranker): PackageEvent, UsageSeed, MusicPlay, ReplayResult.rest, ContextSnapshot.bluetooth and its event times; see ToLearnedRanker for what goes.
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
-        AutoMigration(from = 11, to = 12, spec = DropDerivedCounts::class),
+        AutoMigration(from = 11, to = 12, spec = ToLearnedRanker::class),
     ],
     entities = [
         UsageEvent::class, Launch::class, ScreenOn::class, ContextSnapshot::class, Shown::class,
         Feedback::class, NotificationEvent::class, PlaceObservation::class,
         UsageSeed::class, PackageEvent::class,
         Place::class, AppMeta::class, WidgetSlot::class, ReplayResult::class, NonLaunchPackage::class,
-        LinearModelRow::class, Mode::class, TileUse::class,
-        ClipSeen::class, PeekWidget::class,
+        LinearModelRow::class, TileUse::class, MusicPlay::class,
     ],
 )
 @TypeConverters(Converters::class)
@@ -76,8 +84,6 @@ internal class Converters {
     @TypeConverter fun packageChange(v: String): PackageChange = PackageChange.valueOf(v)
     @TypeConverter fun tileSource(v: TileSource): String = v.name
     @TypeConverter fun tileSource(v: String): TileSource = TileSource.valueOf(v)
-    @TypeConverter fun arm(v: ExperimentArm?): String? = v?.name
-    @TypeConverter fun arm(v: String?): ExperimentArm? = v?.let(ExperimentArm::valueOf)
 
     // BSSIDs are colon-separated hex, so a comma is a safe separator.
     @TypeConverter fun strings(v: List<String>): String = v.joinToString(",")

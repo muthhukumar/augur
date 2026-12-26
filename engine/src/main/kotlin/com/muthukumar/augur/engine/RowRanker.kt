@@ -12,20 +12,16 @@ data class RowConfig(
 )
 
 /**
- * The corrections and guardrails that remove candidates. Keys are [Cand.key]s, except
- * [focusTagged], which holds packages: a tagged app's shortcuts are hidden with it.
- * - [focusTagged] only applies while [focusActive];
+ * The corrections that remove candidates, by [Cand.key].
  * - [neverHere]: `NEVER_HERE` at the current place;
  * - [notNow]: `NOT_NOW` in this context bucket within the last 2 hours, or opened and left at once
  *   twice in a row ([Bounce.hidden]).
  */
 data class Filters(
-    val focusActive: Boolean = false,
-    val focusTagged: Set<String> = emptySet(),
     val neverHere: Set<String> = emptySet(),
     val notNow: Set<String> = emptySet(),
 ) {
-    fun removes(c: Cand) = (focusActive && c.pkg in focusTagged) || c.key in neverHere || c.key in notNow
+    fun removes(c: Cand) = c.key in neverHere || c.key in notNow
 
     companion object {
         const val NOT_NOW_MS = 2 * 60 * 60 * 1000L
@@ -34,14 +30,14 @@ data class Filters(
 
 /**
  * [slots]: what the row shows, null only when there aren't enough candidates. [more]: the next ranks,
- * for the row's second page.
+ * which fill a slot that empties or a row that just got bigger.
  */
 data class Row(val slots: List<Ranked?>, val more: List<Ranked>) {
     val keys: List<String?> get() = slots.map { it?.cand?.key }
 }
 
 /**
- * Builds the row ([RowConfig.slots]; 0–6 from the home layout) from a ranking. Run on screen-on and
+ * Builds the row ([RowConfig.slots], from the home layout) from a ranking. Run on screen-on and
  * on return home only, never while the row is being used. Every slot is filled.
  */
 class RowRanker(private val config: RowConfig = RowConfig()) {
@@ -83,8 +79,13 @@ class RowRanker(private val config: RowConfig = RowConfig()) {
             placed += pick.cand.key
         }
 
-        // The second page: the best the row doesn't show.
-        val more = eligible.filter { it.cand.key !in placed }.take(config.slots).mapIndexed { i, r -> r.copy(slot = config.slots + i + 1) }
+        // The best the row doesn't show.
+        val more = eligible.filter { it.cand.key !in placed }.take(maxOf(config.slots, MORE)).mapIndexed { i, r -> r.copy(slot = config.slots + i + 1) }
         return Row(slots.mapIndexed { i, r -> r?.copy(slot = i + 1) }, more)
+    }
+
+    private companion object {
+        /** Enough to fill the largest row from an empty one. */
+        const val MORE = 8
     }
 }

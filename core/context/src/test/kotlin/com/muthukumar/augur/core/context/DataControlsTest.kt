@@ -18,7 +18,6 @@ import com.muthukumar.augur.core.data.UsageEvent
 import com.muthukumar.augur.core.data.UsageEventType.ACTIVITY_RESUMED
 import com.muthukumar.augur.core.data.UsageSeed
 import com.muthukumar.augur.core.data.WidgetSlot
-import com.muthukumar.augur.core.data.settings.FocusDay
 import com.muthukumar.augur.core.data.settings.RankerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,8 +70,8 @@ class DataControlsTest {
     /** One screen session at [ts] with a context, an event and a home launch. */
     private suspend fun sessionAt(ts: Long) {
         val log = db.logDao()
-        val ctx = log.insertContext(ContextSnapshot(0, ts, 0, false, null, Motion.STILL, false, false, 2, null, null))
-        val so = log.insertScreenOn(ScreenOn(0, ts, ts, ts, ctx, null))
+        val ctx = log.insertContext(ContextSnapshot(0, ts, 0, false, null, Motion.STILL, false, false, 2, null))
+        val so = log.insertScreenOn(ScreenOn(0, ts, ts, ts, ctx))
         log.insertEvent(UsageEvent(0, ts, "maps", null, ACTIVITY_RESUMED, so))
         log.insertLaunch(Launch(0, ts, "maps", null, LaunchSource.PREDICTION_ROW, 1, so, true))
     }
@@ -102,15 +101,14 @@ class DataControlsTest {
         assertEquals(2, db.logDao().launchCount())
     }
 
-    @Test fun `erase empties the log and learning but keeps the dock, tags, widgets and focus hours`() = runBlocking {
+    @Test fun `erase empties the log and learning but keeps the dock and widgets`() = runBlocking {
         sessionAt(now - day)
         db.seedDao().insert(listOf(UsageSeed("maps", 3.0, now - day)))
         val placeId = db.placeDao().insertPlace(Place(0, "Office", listOf("aa:bb"), null, null, 50f, 4))
-        db.homeDao().upsertAppMeta(AppMeta("maps", "Maps", 0, 0, true, listOf(placeId)))
+        db.homeDao().upsertAppMeta(AppMeta("maps", "Maps", 0, 0, listOf(placeId)))
         db.homeDao().upsertWidget(WidgetSlot(7, "pkg/.W", 0, null))
         settings.updateData {
-            it.toBuilder().setLastIngestedTs(now - day).setRanker(RankerState.newBuilder().setHabitOnly(true).setCheckedTs(now - day))
-                .addFocusDays(FocusDay.newBuilder().setDay(0).setEnabled(true).setStartMin(540).setEndMin(780)).build()
+            it.toBuilder().setLastIngestedTs(now - day).setRanker(RankerState.newBuilder().setHabitOnly(true).setCheckedTs(now - day)).build()
         }
 
         LearningEraser(db, settings, Predictor(db, settings, ModelStore(db), clock, ZoneOffset.UTC), clock).erase()
@@ -121,12 +119,10 @@ class DataControlsTest {
         assertTrue(db.placeDao().allPlaces().isEmpty())
         val meta = db.homeDao().appMeta("maps")!!
         assertEquals(0, meta.pinnedSlot)
-        assertTrue(meta.focusTagged)
         assertTrue(meta.excludedPlaces.isEmpty())
         assertEquals(1, db.homeDao().widgetList().size)
         val s = settings.data.first()
         assertEquals(now, s.lastIngestedTs) // the system's history isn't pulled back in
         assertEquals(RankerState.getDefaultInstance(), s.ranker)
-        assertEquals(1, s.focusDaysCount)
     }
 }

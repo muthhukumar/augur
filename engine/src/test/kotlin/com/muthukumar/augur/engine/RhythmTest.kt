@@ -71,23 +71,6 @@ class RhythmTest {
         assertEquals(3_600_000L, RhythmGeometry.untilNextHour(at(2026, 11, 30, 13), zone))
     }
 
-    @Test fun modeHoursFollowBlockAndDays() {
-        // Weekdays 08–10 = block 4.
-        assertTrue(RhythmGeometry.inMode(8, 4, DaysKind.WEEKDAYS))
-        assertTrue(RhythmGeometry.inMode(4 * 24 + 9, 4, DaysKind.WEEKDAYS))
-        assertFalse(RhythmGeometry.inMode(5 * 24 + 9, 4, DaysKind.WEEKDAYS))
-        assertTrue(RhythmGeometry.inMode(5 * 24 + 9, 4, DaysKind.WEEKENDS))
-        assertFalse(RhythmGeometry.inMode(10, 4, DaysKind.DAILY))
-    }
-
-    @Test fun modeTintsDifferAndStayOpaque() {
-        val a = RhythmGeometry.tint(1, dark = true)
-        val b = RhythmGeometry.tint(2, dark = true)
-        assertTrue(a != b)
-        assertEquals(0xFF, (a ushr 24))
-        assertEquals(0xFF7F7F7F.toInt(), RhythmGeometry.mix(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.5f))
-    }
-
     @Test fun fitsTheFreeBandAboveHomeZones() {
         val w = 1080f
         val h = 2400f

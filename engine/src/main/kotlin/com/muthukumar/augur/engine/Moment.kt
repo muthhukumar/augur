@@ -14,30 +14,33 @@ import kotlin.math.roundToInt
  * [weight] is what ships: fitted by the replay CLI on five weeks of real use (20 Nov – 26 Dec 2026), and
  * what the weekly training on the phone starts from.
  */
-enum class Signal(val weight: Double) {
+enum class Signal(val weight: Double, val clue: Clue) {
     /** Opens from home, halving every week. */
-    HABIT(0.60),
+    HABIT(0.60, Clue.HABIT),
     /** Opens of any kind in the last few hours. */
-    LATELY(0.36),
+    LATELY(0.36, Clue.HABIT),
     /** Open a moment ago (fades within the hour). */
-    JUST_NOW(0.77),
+    JUST_NOW(0.77, Clue.BEFORE),
     /** …and the phone was locked since: you're coming back to it. */
-    BACK_TO_IT(0.88),
+    BACK_TO_IT(0.88, Clue.BEFORE),
     /** The app you just left. */
-    JUST_LEFT(-0.52),
+    JUST_LEFT(-0.52, Clue.BEFORE),
     /** First opened in the last three days. */
-    NEW(0.15),
+    NEW(0.15, Clue.HABIT),
     /** Usual at this time of day, weekdays and weekends apart. */
-    TIME(0.32),
+    TIME(0.32, Clue.TIME),
     /** Usual at this place at about this time. */
-    PLACE_TIME(0.45),
+    PLACE_TIME(0.45, Clue.PLACE),
     /** Usual at this place. */
-    PLACE(0.32),
+    PLACE(0.32, Clue.PLACE),
     /** Usual after the app you were in (or first thing after unlocking), however it's opened. */
-    AFTER(0.29),
+    AFTER(0.29, Clue.BEFORE),
     /** …and opened from home. */
-    AFTER_FROM_HOME(0.42),
+    AFTER_FROM_HOME(0.42, Clue.BEFORE),
 }
+
+/** The [Signal]s in the four kinds a person would name. */
+enum class Clue { HABIT, BEFORE, TIME, PLACE }
 
 /**
  * One moment home may be looked at: everything the ranker needs about every app, read from the first

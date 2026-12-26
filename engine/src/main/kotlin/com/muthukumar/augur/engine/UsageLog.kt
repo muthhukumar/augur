@@ -101,6 +101,25 @@ class UsageLog(zone: ZoneId) {
         return UNLOCK
     }
 
+    /** How often [key] was opened in each hour of the day in the [Moment.WINDOW_MS] before [now]. */
+    fun hours(key: String, now: Long): List<Int> {
+        val counts = IntArray(24)
+        val i = indexOf(key)
+        if (i >= 0) for (n in before(now - Moment.WINDOW_MS) until size) if (app[n] == i) counts[hour[n].toInt()]++
+        return counts.asList()
+    }
+
+    /** The launches of [keys] since [from], each as listening of no length. */
+    internal fun opens(keys: Set<String>, from: Long): List<Listen> {
+        val wanted = keys.mapNotNullTo(HashSet()) { index[it] }
+        if (wanted.isEmpty()) return emptyList()
+        return (before(from) until size).filter { app[it] in wanted }.map { Listen(names[app[it]], ts[it], ts[it], place[it].takeIf { p -> p != NO_PLACE }) }
+    }
+
+    /** Whether anything was opened at [placeId] from [from] to [until]. */
+    internal fun usedAt(placeId: Long?, from: Long, until: Long): Boolean =
+        (before(from) until before(until)).any { place[it] == (placeId ?: NO_PLACE) }
+
     /** How many launches happened before [now] (what a ranking made then may read). */
     fun before(now: Long): Int {
         var lo = 0

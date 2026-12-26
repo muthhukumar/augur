@@ -7,54 +7,46 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.ColdStartSeeder
 import com.muthukumar.augur.core.context.HomeSession
 import com.muthukumar.augur.core.context.MotionTracker
 import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Permissions
 import com.muthukumar.augur.core.data.AppMeta
 import com.muthukumar.augur.core.data.HomeDao
+import com.muthukumar.augur.core.data.LogDao
 import com.muthukumar.augur.core.data.SettingsStore
-import com.muthukumar.augur.core.data.settings.FocusDay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Clock
 import javax.inject.Inject
 
-/** Focus hours as edited in step 5: the same window on each selected weekday. */
-data class FocusHours(val days: Set<Int>, val startMin: Int, val endMin: Int) {
-    val summary: String
-        get() {
-            val d = when (days) {
-                (0..4).toSet() -> "Weekdays"
-                (0..6).toSet() -> "Every day"
-                emptySet<Int>() -> "Off"
-                else -> days.sorted().joinToString(", ") { DAYS[it] }
-            }
-            return d
-        }
-    val window: String get() = "%02d:%02d–%02d:%02d".format(startMin / 60, startMin % 60, endMin / 60, endMin % 60)
-
-    companion object {
-        val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        /** Spec default: weekdays 09:00–13:00. */
-        val DEFAULT = FocusHours((0..4).toSet(), 9 * 60, 13 * 60)
-    }
+/** The steps, by the number stored in `AugurSettings.onboarding_step`. */
+internal object Step {
+    const val WELCOME = 1
+    const val USAGE = 2
+    const val PLACES = 3
+    const val NOTIFICATIONS = 4
+    const val DOCK = 5
+    const val HOME = 6
 }
 
 /**
- * Onboarding (spec: 6 screens, one ask each). Required permissions block progress; optional ones
- * can be skipped. Step 5 sets the dock, focus tags and focus hours; after step 6 cold-start
- * seeding and the first ingestion run, and home opens.
+ * Onboarding, one ask per step. What Augur can't work without holds its step; notification access can be
+ * skipped. Once Augur is the default home, the phone's own record of app use is read ([firstRead]) and
+ * home opens ([ready]).
  */
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
@@ -62,164 +54,157 @@ class OnboardingViewModel @Inject constructor(
     private val permissionsReader: Permissions,
     private val catalog: AppCatalog,
     private val homeDao: HomeDao,
+    private val log: LogDao,
     private val settings: SettingsStore,
     private val session: HomeSession,
     private val motion: MotionTracker,
-    private val seeder: com.muthukumar.augur.core.context.ColdStartSeeder,
+    private val seeder: ColdStartSeeder,
     private val clock: Clock,
 ) : ViewModel() {
 
-    val step: StateFlow<Int> = settings.data.map { it.onboardingStep.coerceIn(1, 6) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 1)
-
-    /** Direction of the last step change, for the slide transition. */
-    var forward: Boolean = true
-        private set
+    val step: StateFlow<Int> = settings.data.map { it.onboardingStep.coerceIn(Step.WELCOME, Step.HOME) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Step.WELCOME)
 
     private val _permissions = MutableStateFlow(permissionsReader.read())
     val permissions: StateFlow<PermissionState> = _permissions.asStateFlow()
 
-    /** Step 3: the runtime prompt came back with something still denied. */
+    /** The runtime prompt came back with something still denied. */
     private val _runtimeDenied = MutableStateFlow(false)
     val runtimeDenied: StateFlow<Boolean> = _runtimeDenied.asStateFlow()
 
-    val apps: StateFlow<List<AppEntry>> = catalog.apps
+    /** Null until the last 30 days are read. */
+    private val _dock = MutableStateFlow<DockSetup?>(null)
+    val dock: StateFlow<DockSetup?> = _dock.asStateFlow()
 
-    /** Apps by 30-day foreground time, most used first (dock pre-fill and the tag list). */
-    private val _byUsage = MutableStateFlow<List<AppEntry>>(emptyList())
-    val byUsage: StateFlow<List<AppEntry>> = _byUsage.asStateFlow()
+    /** Null until Augur is the home app. */
+    private val _firstRead = MutableStateFlow<FirstRead?>(null)
+    val firstRead: StateFlow<FirstRead?> = _firstRead.asStateFlow()
 
-    private val _dock = MutableStateFlow<List<AppEntry?>>(List(DOCK_SLOTS) { null })
-    val dock: StateFlow<List<AppEntry?>> = _dock.asStateFlow()
-
-    private val _tagged = MutableStateFlow<Set<String>>(emptySet())
-    val tagged: StateFlow<Set<String>> = _tagged.asStateFlow()
-
-    private val _focus = MutableStateFlow(FocusHours.DEFAULT)
-    val focus: StateFlow<FocusHours> = _focus.asStateFlow()
+    /** Home can open: call [complete]. */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
     init {
-        viewModelScope.launch { if (settings.data.first().onboardingStep == 5) loadSetup() }
+        viewModelScope.launch {
+            step.first { it == Step.DOCK }
+            _dock.value = readDock()
+        }
     }
 
     fun refresh() {
-        _permissions.value = permissionsReader.read()
-        if (_permissions.value.activityRecognition && _permissions.value.preciseLocation) _runtimeDenied.value = false
+        val before = _permissions.value
+        val now = permissionsReader.read()
+        _permissions.value = now
+        if (now.activityRecognition && !before.activityRecognition) motion.register()
+        if (now.activityRecognition && now.preciseLocation) _runtimeDenied.value = false
     }
 
     fun go(to: Int) {
-        forward = to > step.value
-        viewModelScope.launch {
-            settings.updateData { it.toBuilder().setOnboardingStep(to.coerceIn(1, 6)).build() }
-            if (to == 5) loadSetup()
-        }
+        viewModelScope.launch { settings.updateData { it.toBuilder().setOnboardingStep(to).build() } }
     }
 
     fun onRuntimeResult() {
         refresh()
-        motion.register()
-        val p = _permissions.value
-        _runtimeDenied.value = !(p.activityRecognition && p.preciseLocation)
+        _runtimeDenied.value = !_permissions.value.run { activityRecognition && preciseLocation }
     }
 
-    fun skipNotifications() = viewModelScope.launch {
-        settings.updateData { it.toBuilder().setNotificationStepDone(true).build() }
-        go(5)
-    }
-
-    fun notificationsAnswered() = viewModelScope.launch {
-        settings.updateData { it.toBuilder().setNotificationStepDone(true).build() }
-    }
-
-    // ---------------------------------------------------------------- step 5
-
-    private suspend fun loadSetup() {
-        val apps = catalog.apps.first { it.isNotEmpty() }
-        val usage = withContext(Dispatchers.IO) { foregroundTime() }
-        val sorted = apps.sortedWith(compareByDescending<AppEntry> { usage[it.pkg] ?: 0L }.thenBy { it.label.lowercase() })
-            .distinctBy { it.pkg }
-        _byUsage.value = sorted
-
-        val meta = homeDao.appMetaList()
-        val existingDock = List(DOCK_SLOTS) { slot -> meta.firstOrNull { it.pinnedSlot == slot }?.let { m -> apps.firstOrNull { it.pkg == m.pkg } } }
-        _dock.value = if (existingDock.any { it != null }) existingDock
-        else List(DOCK_SLOTS) { sorted.getOrNull(it) }
-        _tagged.value = meta.filter { it.focusTagged }.map { it.pkg }.toSet()
-
-        val days = settings.data.first().focusDaysList
-        if (days.isNotEmpty()) {
-            val on = days.filter { it.enabled }
-            val first = on.firstOrNull() ?: days.first()
-            _focus.value = FocusHours(on.map { it.day }.toSet(), first.startMin, first.endMin)
+    /** Notification access was granted or skipped. */
+    fun notificationsAnswered() {
+        viewModelScope.launch {
+            settings.updateData { it.toBuilder().setNotificationStepDone(true).setOnboardingStep(Step.DOCK).build() }
         }
-    }
-
-    /** Spec: `queryUsageStats(INTERVAL_BEST, now − 30 d, now)`, summed per package. */
-    private fun foregroundTime(): Map<String, Long> {
-        val usm = context.getSystemService(UsageStatsManager::class.java)
-        val now = clock.millis()
-        return runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - THIRTY_DAYS_MS, now)
-                .groupBy { it.packageName }
-                .mapValues { (_, s) -> s.sumOf { it.totalTimeInForeground } }
-        }.getOrDefault(emptyMap())
-    }
-
-    fun setDock(slot: Int, app: AppEntry?) {
-        _dock.value = _dock.value.mapIndexed { i, a -> if (i == slot) app else if (app != null && a?.pkg == app.pkg) null else a }
-    }
-
-    fun toggleTag(pkg: String) {
-        _tagged.value = if (pkg in _tagged.value) _tagged.value - pkg else _tagged.value + pkg
-    }
-
-    fun setFocus(f: FocusHours) {
-        _focus.value = f
-    }
-
-    fun saveSetup() = viewModelScope.launch {
-        val apps = catalog.apps.value
-        val meta = homeDao.appMetaList().associateBy { it.pkg }
-        val dock = _dock.value
-        val touched = (meta.keys + dock.filterNotNull().map { it.pkg } + _tagged.value).toSet()
-        for (pkg in touched) {
-            val app = apps.firstOrNull { it.pkg == pkg }
-            val old = meta[pkg] ?: AppMeta(pkg, app?.label ?: pkg, app?.installedTs ?: 0L, null, false, emptyList())
-            homeDao.upsertAppMeta(
-                old.copy(
-                    label = app?.label ?: old.label,
-                    pinnedSlot = dock.indexOfFirst { it?.pkg == pkg }.takeIf { it >= 0 },
-                    focusTagged = pkg in _tagged.value,
-                ),
-            )
-        }
-        val f = _focus.value
-        settings.updateData { s ->
-            s.toBuilder().clearFocusDays().addAllFocusDays(
-                (0..6).map { d -> FocusDay.newBuilder().setDay(d).setEnabled(d in f.days).setStartMin(f.startMin).setEndMin(f.endMin).build() },
-            ).build()
-        }
-        go(6)
     }
 
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
 
-    // ---------------------------------------------------------------- step 6
+    // ---------------------------------------------------------------- the dock
 
-    /** After the home role is granted (spec): cold-start seeding, the first ingestion, then home opens. */
-    private var finishing = false
+    private suspend fun readDock(): DockSetup {
+        val used = readMsADay()
+        val apps = catalog.apps.value.sortedByDescending { used[it.pkg] ?: 0L }.distinctBy { it.pkg }
+        val pinned = homeDao.appMetaList().associate { it.pinnedSlot to it.pkg }
+        val saved = List(DOCK_SLOTS) { slot -> pinned[slot]?.let { pkg -> apps.firstOrNull { it.pkg == pkg } } }
+        val mostUsed = apps.filter { it.pkg in used }
+        return DockSetup(if (saved.any { it != null }) saved else List(DOCK_SLOTS) { mostUsed.getOrNull(it) }, apps, used)
+    }
 
-    fun finish(onDone: () -> Unit) = viewModelScope.launch {
-        if (finishing) return@launch
-        finishing = true
-        if (_permissions.value.usageAccess) runCatching { seeder.seed() }
+    private suspend fun readMsADay(): Map<String, Long> {
+        catalog.apps.first { it.isNotEmpty() }
+        return withContext(Dispatchers.IO) {
+            val usm = context.getSystemService(UsageStatsManager::class.java)
+            val now = clock.millis()
+            val stats = runCatching { usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - THIRTY_DAYS_MS, now) }.getOrNull().orEmpty()
+            msADay(stats.map { AppTime(it.packageName, it.firstTimeStamp, it.totalTimeInForeground) }, now)
+        }
+    }
+
+    fun setDock(slot: Int, app: AppEntry?) = _dock.update { it?.with(slot, app) }
+
+    fun saveDock() {
+        val dock = _dock.value ?: return
+        viewModelScope.launch {
+            val meta = homeDao.appMetaList().associateBy { it.pkg }
+            for (pkg in meta.keys + dock.slots.mapNotNull { it?.pkg }) {
+                val app = catalog.find(pkg)
+                val old = meta[pkg] ?: AppMeta(pkg, app?.label ?: pkg, app?.installedTs ?: 0L, null, emptyList())
+                homeDao.upsertAppMeta(
+                    old.copy(label = app?.label ?: old.label, pinnedSlot = dock.slots.indexOfFirst { it?.pkg == pkg }.takeIf { it >= 0 }),
+                )
+            }
+            go(Step.HOME)
+        }
+    }
+
+    // ---------------------------------------------------------------- the first read
+
+    /** Augur holds the home role: read the phone's usage once, then let home open. */
+    fun finish() {
+        if (_firstRead.value != null || _ready.value) return
+        if (_permissions.value.usageAccess) read() else openHome()
+    }
+
+    /**
+     * The work never waits for the screen: each step's result is only kept in view for [STEP_MS], long
+     * enough to read it.
+     */
+    fun read() {
+        _firstRead.value = FirstRead.Reading
+        viewModelScope.launch {
+            val shown = launch { delay(STEP_MS) }
+            val found = runCatching {
+                val used = readMsADay()
+                val apps = seeder.seed()
+                val most = catalog.apps.value.filter { it.pkg in used }.sortedByDescending { used.getValue(it.pkg) }.distinctBy { it.pkg }
+                FirstRead.Found(apps, most.take(DOCK_SLOTS), used, openings = null)
+            }.getOrNull()
+            session.onHomeShown(canIngest = true)
+            shown.join()
+            if (found == null) {
+                _firstRead.value = FirstRead.Failed
+                return@launch
+            }
+            _firstRead.value = found
+            delay(STEP_MS)
+            session.awaitIngest(INGEST_WAIT_MS)
+            _firstRead.value = found.copy(openings = log.launchCount())
+            delay(STEP_MS)
+            openHome()
+        }
+    }
+
+    fun openHome() {
+        _ready.value = true
+    }
+
+    suspend fun complete() {
         settings.updateData { it.toBuilder().setOnboarded(true).setOnboardedTs(clock.millis()).build() }
-        session.onHomeShown(canIngest = _permissions.value.usageAccess)
-        onDone()
     }
 
     private companion object {
         const val DOCK_SLOTS = 5
-        const val THIRTY_DAYS_MS = 30L * 24 * 60 * 60 * 1000
+        const val THIRTY_DAYS_MS = 30 * DAY_MS
+        const val STEP_MS = 800L
+        /** Home reads on by itself if a long log takes more than this. */
+        const val INGEST_WAIT_MS = 8_000L
     }
 }

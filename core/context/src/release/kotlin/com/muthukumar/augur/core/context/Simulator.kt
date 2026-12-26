@@ -7,6 +7,9 @@ import android.graphics.drawable.Drawable
 @Suppress("UNUSED_PARAMETER")
 internal object Simulator {
     fun apps(context: Context): List<AppEntry> = emptyList()
-    fun icon(app: AppEntry): Drawable? = null
+    fun icon(context: Context, app: AppEntry): Drawable? = null
     fun start(context: Context, app: AppEntry): Boolean = false
+    fun notes(context: Context): Map<String, Note> = emptyMap()
+    fun music(context: Context): Music? = null
+    fun installing(context: Context): List<Installing> = emptyList()
 }

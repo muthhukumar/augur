@@ -5,8 +5,7 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-// Settings (spec: `:feature:settings`). M5: Intelligence (rung status, reasons, overrides,
-// thresholds) and Places and modes. Experiment, Data and the scorecard join in M6.
+// Settings: what Augur learned, and what can't be changed on home itself.
 android {
     namespace = "com.muthukumar.augur.feature.settings"
     compileSdk { version = release(37) { minorApiLevel = 2 } }

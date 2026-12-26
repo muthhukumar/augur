@@ -20,6 +20,7 @@ android {
 dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:context"))
+    implementation(project(":feature:search"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.core.ktx)

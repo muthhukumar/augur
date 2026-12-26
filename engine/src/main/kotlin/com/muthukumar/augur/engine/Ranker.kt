@@ -21,6 +21,20 @@ class RankerModel(val weights: DoubleArray) {
         return s
     }
 
+    /**
+     * How much of the push towards the app you opened came from each kind of clue, over [choices]; the
+     * shares add up to 1. A clue that pointed the other way more often than not counts as 0.
+     */
+    fun credit(choices: List<Choice>): Map<Clue, Double> {
+        val push = DoubleArray(Clue.entries.size)
+        for (c in choices) for (s in Signal.entries) {
+            val usual = c.x.sumOf { it[s.ordinal] } / c.x.size
+            push[s.clue.ordinal] += weights[s.ordinal] * (c.x[c.target][s.ordinal] - usual)
+        }
+        val total = push.sumOf { it.coerceAtLeast(0.0) }
+        return Clue.entries.associateWith { if (total > 0) push[it.ordinal].coerceAtLeast(0.0) / total else 0.0 }
+    }
+
     fun encode(): ByteArray {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->

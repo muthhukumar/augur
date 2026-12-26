@@ -1,19 +1,21 @@
 package com.muthukumar.augur
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProviderInfo
 import android.app.WallpaperColors
 import android.app.WallpaperManager
-import com.muthukumar.augur.core.design.HomeLegibility
-import com.muthukumar.augur.core.design.HomeTextChoice
-import kotlinx.coroutines.launch
-import com.muthukumar.augur.core.data.Cell
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Trace
 import android.provider.Settings
+import android.util.Log
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -21,53 +23,68 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.muthukumar.augur.core.context.HomeVisibility
 import com.muthukumar.augur.core.data.SettingsStore
 import com.muthukumar.augur.core.design.AugurTheme
+import com.muthukumar.augur.core.design.HomeLegibility
+import com.muthukumar.augur.core.design.HomeTextChoice
+import com.muthukumar.augur.feature.home.Cover
+import com.muthukumar.augur.feature.home.Door
 import com.muthukumar.augur.feature.home.HomeActions
 import com.muthukumar.augur.feature.home.HomeScreen
 import com.muthukumar.augur.feature.home.HomeViewModel
-import com.muthukumar.augur.feature.home.MissingPermission
+import com.muthukumar.augur.feature.home.Missing
 import com.muthukumar.augur.feature.onboarding.OnboardingFlow
 import com.muthukumar.augur.feature.onboarding.OnboardingViewModel
 import com.muthukumar.augur.feature.settings.SettingsLinks
+import com.muthukumar.augur.feature.settings.SettingsPage
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * The default home (spec: MAIN + HOME + DEFAULT, singleTask, excluded from recents). Shows
- * onboarding until it has been completed, then home. Back never leaves home; Home while home is
- * showing closes search and sheets.
+ * The default home. Onboarding until that is done, then home. Back never leaves home; the Home button
+ * while home is up closes what covers it.
  */
 @AndroidEntryPoint
 class HomeActivity : ComponentActivity(), HomeActions {
-    @javax.inject.Inject lateinit var homeVisibility: com.muthukumar.augur.core.context.HomeVisibility
+    @Inject lateinit var homeVisibility: HomeVisibility
+    @Inject lateinit var settings: SettingsStore
 
     private val vm: HomeViewModel by viewModels()
     private val onboarding: OnboardingViewModel by viewModels()
-    @Inject lateinit var settings: SettingsStore
 
-    /** Widget waiting for the bind prompt or its configure activity, and where it goes on the grid. */
-    private data class Pending(val id: Int, val info: AppWidgetProviderInfo, val at: Cell?, val spans: Pair<Int, Int>?, val peek: String? = null)
-    private var pendingWidget: Pending? = null
+    /** The widget Android is asking about, or that is setting itself up before it goes on home. */
+    private data class Pending(val id: Int, val info: AppWidgetProviderInfo)
+    private var pending: Pending? = null
 
     private val bind = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val p = pendingWidget ?: return@registerForActivityResult
-        if (r.resultCode == Activity.RESULT_OK) configureOrAdd(p) else refuse(p.id, p.info)
+        val p = pending ?: return@registerForActivityResult
+        if (r.resultCode == Activity.RESULT_OK) setUpOrAdd(p) else refuse(p)
+    }
+
+    private val contacts = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.contactsAnswered()
+        // Refused for good: Android no longer asks, so its page for Augur is the only way.
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) start(appPage())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Wallpaper behind everything; system bar icons follow the theme.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
+        val clear = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = clear, navigationBarStyle = clear)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit // Home is the bottom of the stack.
         })
@@ -77,11 +94,12 @@ class HomeActivity : ComponentActivity(), HomeActions {
             .stateIn(lifecycleScope, SharingStarted.Eagerly, HomeTextChoice.AUTO)
         watchWallpaperColors()
         setContent {
+            val done by onboarded.collectAsStateWithLifecycle()
             val colors by wallColors.collectAsStateWithLifecycle()
             val choice by textChoice.collectAsStateWithLifecycle()
-            val overlay by vm.overlay.collectAsStateWithLifecycle()
-            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-            val tone = androidx.compose.runtime.remember(colors, choice, systemDark) {
+            val cover by vm.cover.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val tone = remember(colors, choice, systemDark) {
                 HomeLegibility.of(
                     choice,
                     colors?.let { (it.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0 },
@@ -89,36 +107,33 @@ class HomeActivity : ComponentActivity(), HomeActions {
                     systemDark,
                 )
             }
-            // Status and nav bar icons read against the wallpaper; search is opaque, so it follows the theme.
-            val lightBars = if (overlay == com.muthukumar.augur.feature.home.Overlay.Search) !systemDark else !tone.lightText
-            androidx.compose.runtime.LaunchedEffect(lightBars) {
-                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = lightBars
-                    isAppearanceLightNavigationBars = lightBars
+            // The bars' icons read against the wallpaper, or against the page that covers it.
+            val darkIcons = if (done == true && cover == Cover.None) !tone.lightText else !systemDark
+            LaunchedEffect(darkIcons) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = darkIcons
+                    isAppearanceLightNavigationBars = darkIcons
                 }
             }
-            AugurTheme(home = tone) {
-                val done by onboarded.collectAsStateWithLifecycle()
-                when (done) {
-                    null -> Unit
-                    false -> OnboardingFlow(onboarding, onDone = { vm.onResume() })
-                    true -> HomeScreen(vm, this)
-                }
+            when (done) {
+                null -> Unit
+                false -> AugurTheme { OnboardingFlow(onboarding, onDone = vm::onResume) }
+                true -> HomeScreen(vm, this, tone)
             }
         }
     }
 
-    /** The system wallpaper's colours: read once off the main thread, then on every change. */
-    private val wallColors = kotlinx.coroutines.flow.MutableStateFlow<WallpaperColors?>(null)
+    /** The wallpaper's colours: read once off the main thread, then on every change. */
+    private val wallColors = MutableStateFlow<WallpaperColors?>(null)
     private val colorsListener = WallpaperManager.OnColorsChangedListener { colors, which ->
         if ((which and WallpaperManager.FLAG_SYSTEM) != 0) wallColors.value = colors
     }
 
     private fun watchWallpaperColors() {
         val wm = WallpaperManager.getInstance(this)
-        wm.addOnColorsChangedListener(colorsListener, android.os.Handler(mainLooper))
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()?.let { c -> if (wallColors.value == null) wallColors.value = c }
+        wm.addOnColorsChangedListener(colorsListener, Handler(mainLooper))
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) }.getOrNull()?.let { wallColors.compareAndSet(null, it) }
         }
     }
 
@@ -142,10 +157,10 @@ class HomeActivity : ComponentActivity(), HomeActions {
 
     override fun onResume() {
         super.onResume()
-        // Macrobenchmark: onResume → the next frame committed (budget 16 ms with the updated row).
-        android.os.Trace.beginAsyncSection("Augur.returnHome", 0)
+        // Macrobenchmark: onResume → the next frame committed.
+        Trace.beginAsyncSection("Augur.returnHome", 0)
         window.decorView.viewTreeObserver.registerFrameCommitCallback {
-            android.os.Trace.endAsyncSection("Augur.returnHome", 0)
+            Trace.endAsyncSection("Augur.returnHome", 0)
             vm.firstFrameDrawn()
         }
         vm.onResume()
@@ -158,103 +173,81 @@ class HomeActivity : ComponentActivity(), HomeActions {
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) vm.homePressed()
     }
 
-    /** Settings → Home → "Add a widget" or "Edit home" comes back here with the picker or edit mode open. */
+    /** Settings can send you here with the widget picker open. */
     private fun openRequested(intent: Intent): Boolean {
-        when (intent.getStringExtra(SettingsLinks.EXTRA_OPEN)) {
-            SettingsLinks.OPEN_WIDGET_PICKER -> vm.show(com.muthukumar.augur.feature.home.Overlay.WidgetPicker)
-            SettingsLinks.OPEN_EDIT_HOME -> vm.startEdit()
-            else -> return false
-        }
+        if (intent.getStringExtra(SettingsLinks.EXTRA_OPEN) != SettingsLinks.OPEN_WIDGET_PICKER) return false
         intent.removeExtra(SettingsLinks.EXTRA_OPEN)
+        vm.show(Cover.Widgets)
         return true
     }
 
-    // ---------------------------------------------------------------- HomeActions
+    // ---------------------------------------------------------------- widgets
 
-    override fun addWidget(info: AppWidgetProviderInfo, at: Cell?, spans: Pair<Int, Int>?) {
-        val id = vm.widgetHost.allocate()
-        val p = Pending(id, info, at, spans)
-        pendingWidget = p
-        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(p)
-        else bind.launch(vm.widgetHost.bindIntent(id, info))
+    override fun addWidget(info: AppWidgetProviderInfo) {
+        val p = Pending(vm.widgetHost.allocate(), info)
+        pending = p
+        if (vm.widgetHost.bindIfAllowed(p.id, info)) setUpOrAdd(p) else bind.launch(vm.widgetHost.bindIntent(p.id, info))
     }
 
-    private fun configureOrAdd(p: Pending) {
-        val (id, info) = p
-        val needsConfig = info.configure != null &&
-            (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0
-        if (needsConfig) {
-            runCatching { vm.widgetHost.startConfigure(this, id, REQUEST_CONFIGURE) }
-                .onFailure { refuse(id, info) }
-        } else {
-            pendingWidget = null
-            done(p)
-        }
+    private fun setUpOrAdd(p: Pending) {
+        val asks = p.info.configure != null && p.info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL == 0
+        if (asks) runCatching { vm.widgetHost.configure(this, p.id, REQUEST_SET_UP) }.onFailure { refuse(p) }
+        else { pending = null; vm.added(p.id, p.info) }
     }
 
-    /** A bound (and configured) widget goes to the grid, or becomes an app's peek widget. */
-    private fun done(p: Pending) {
-        if (p.peek != null) vm.setPeek(p.peek, p.id, p.info) else vm.addWidget(p.id, p.info, p.at, p.spans)
-    }
-
-    override fun bindPeek(pkg: String, info: AppWidgetProviderInfo) {
-        val id = vm.widgetHost.allocate()
-        val p = Pending(id, info, null, null, peek = pkg)
-        pendingWidget = p
-        if (vm.widgetHost.bindIfAllowed(id, info)) configureOrAdd(p)
-        else bind.launch(vm.widgetHost.bindIntent(id, info))
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        // Step 5, the clipboard chip: home may look at the clipboard only while it has focus.
-        if (hasFocus) vm.windowFocused()
+    override fun setUpWidget(id: Int) {
+        runCatching { vm.widgetHost.configure(this, id, REQUEST_SET_UP) }.onFailure { vm.say("That widget couldn't open its set-up") }
     }
 
     @Deprecated("AppWidgetHost.startAppWidgetConfigureActivityForResult reports here.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CONFIGURE) return
-        val p = pendingWidget ?: return
-        pendingWidget = null
-        val id = p.id
-        val returned = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) ?: id
-        if (resultCode == Activity.RESULT_OK && returned == id) done(p) else vm.widgetHost.delete(id)
+        // Nothing is pending when a widget already on home was set up again.
+        val p = pending?.takeIf { requestCode == REQUEST_SET_UP } ?: return
+        pending = null
+        val answered = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, p.id) ?: p.id
+        if (resultCode == Activity.RESULT_OK && answered == p.id) vm.added(p.id, p.info) else vm.widgetHost.delete(p.id)
     }
 
-    private fun refuse(id: Int, info: AppWidgetProviderInfo) {
-        pendingWidget = null
-        vm.widgetHost.delete(id)
-        vm.bindRefused(info)
-        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT)
+    private fun refuse(p: Pending) {
+        pending = null
+        vm.widgetHost.delete(p.id)
+        vm.refused(p.info)
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.REJECT)
     }
 
-    override fun fixPermission(missing: MissingPermission) {
-        val intent = when (missing) {
-            MissingPermission.USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).setData(Uri.parse("package:$packageName"))
-            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))
-        }
-        startActivity(intent)
+    // ---------------------------------------------------------------- leaving home
+
+    private fun appPage() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+
+    override fun fix(missing: Missing) {
+        start(if (missing == Missing.USAGE) Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.fromParts("package", packageName, null)) else appPage())
     }
 
-    /** Spec: StatusBarManager via reflection with EXPAND_STATUS_BAR; if unavailable, do nothing. */
+    override fun askForContacts() = contacts.launch(Manifest.permission.READ_CONTACTS)
+
+    /** Android has no public call for this; without it a swipe down does nothing. */
     @SuppressLint("WrongConstant")
-    override fun expandNotifications() {
-        runCatching {
-            val sb = getSystemService("statusbar")
-            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb)
+    override fun showNotifications() {
+        runCatching { Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(getSystemService("statusbar")) }
+    }
+
+    override fun open(door: Door) {
+        val page = when (door) {
+            Door.SETTINGS -> SettingsPage.Hub
+            Door.LEARNED -> SettingsPage.Learned
+            Door.WALLPAPER -> SettingsPage.Wallpaper
+            Door.PLACES -> SettingsPage.Places
+            Door.LOG -> SettingsPage.Log
         }
+        startActivity(SettingsActivity.intent(this, page))
     }
 
-    override fun openLogger() {
-        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_LOGGER, true))
-    }
+    override fun start(intent: Intent): Boolean = runCatching { startActivity(intent) }.onFailure { Log.w("AugurHome", "no activity for $intent", it) }.isSuccess
 
-    override fun openSettings() {
-        startActivity(Intent(this, SettingsActivity::class.java))
-    }
+    // ---------------------------------------------------------------- the wallpaper
 
-    /** Last band sent, re-sent on resume (a new wallpaper engine starts without it). */
+    /** Sent again on resume: a new wallpaper starts without it. */
     private var wallpaperBand: Pair<Int, Int>? = null
 
     override fun wallpaperSpace(top: Int, bottom: Int) {
@@ -268,16 +261,5 @@ class HomeActivity : ComponentActivity(), HomeActions {
         runCatching { WallpaperManager.getInstance(this).sendWallpaperCommand(token, RhythmWallpaperService.FREE_SPACE, top, bottom, 0, null) }
     }
 
-    override fun openWallpaper() {
-        startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PAGE, SettingsActivity.PAGE_WALLPAPER))
-    }
-
-    override fun openScorecard() {
-        startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PAGE, SettingsActivity.PAGE_SCORECARD))
-    }
-
-    override fun startIntent(intent: Intent): Boolean = runCatching { startActivity(intent) }
-        .onFailure { android.util.Log.w("AugurTiles", "no activity for $intent", it) }.isSuccess
-
-    private companion object { const val REQUEST_CONFIGURE = 41 }
+    private companion object { const val REQUEST_SET_UP = 41 }
 }

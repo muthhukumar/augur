@@ -21,17 +21,25 @@ permissions.
 
 ## What's inside
 
-- **Home screen** — a widget grid, a predicted row of up to six apps, a pinned dock and search.
-  No app grid; the full A–Z list sits behind search.
+- **Home screen** — widgets, suggested apps, a dock that never changes and search. A suggested app's
+  tile is as big as Augur is sure you want it. No app grid; the full A–Z list sits behind search.
+- **No edit mode** — hold any part of home for its own small menu; hold and drag an app or a widget to
+  move it.
+- **What is going on now** — above the suggested apps: calls, directions, installs with their real
+  progress, new apps, and anything Augur needs.
+- **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
+  music stops, and offers itself when and where you usually listen, saying how often that was.
+- **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and
+  every app with an A–Z strip to scrub.
+- **Hold an app** — when in the day you open it, its notifications, its shortcuts, and "Not now".
 - **On-device context** — event logging and context sampling into an encrypted Room database.
 - **One learned ranker** — a small model over eleven signals (how often and how recently you use an
   app, the time, the place, the app you were just in, …). It ships with sensible weights and refits
   them to your own launches every week, on the phone. Each week it is checked against plain habit
   on days it hasn't seen; if habit does better, habit ranks the row.
-- **Beyond the basics** — deep-action shortcut predictions, detected routines ("modes"), focus
-  guardrails, cold-start seeding and a weekly scorecard.
-- **Explainable** — "Why this?", one-tap corrections, swipe for ranks 5–8, widget pinning.
-- **Measurement** — replay harness, metrics logging, ABAB experiment mode and data export.
+- **What Augur learned** — how often the app you wanted was already in front of you, your week hour by
+  hour, what the ranking goes by, and a button to learn now.
+- **Measurement** — a replay harness that ranks your real history week by week, and data export.
 
 **Non-goals:** icon packs, theming engines, folders, desktop grids, gesture-customisation menus,
 cloud sync, accounts, ads, tablets and foldables, Play Store distribution.
@@ -44,6 +52,7 @@ Android app ──► encrypted Room database (events, context, predictions)
 ```
 
 - Kotlin, Jetpack Compose, multi-module (`core/*`, `engine`, `feature`, `eval`, `benchmark`).
+- The UI is [Tint](https://github.com/muthhukumar/tint) (`dev.tint:tint`), without Material.
 - No backend, no Firebase, no HTTP client, no analytics SDK.
 - The app needs to be selected as the **default home app** to work as a launcher.
 
@@ -66,9 +75,16 @@ cd augur-oss
 #   applicationId = "com.muthukumar.augur"
 # to something you own.
 
-./gradlew assembleDebug
+./gradlew assembleDebug -PtintLocal
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Tint is a private package on GitHub. `-PtintLocal` builds against a checkout of it in `../tint`
+(`make apk LOCAL=1`). Without it Gradle needs a token with `read:packages`, from
+`TINT_PACKAGES_TOKEN`, the `gpr.key` property or `gh auth token`; CI uses the
+`TINT_PACKAGES_TOKEN` repo secret.
+
+To look at home without a phone: `make sim LOCAL=1`, with your own history as `DB=augur.db`.
 
 Release build, signed with **your** key — create a git-ignored `keystore.properties`:
 
@@ -79,7 +95,7 @@ keyAlias=…
 keyPassword=…
 ```
 
-then `./gradlew assembleRelease`.
+then `./gradlew assembleRelease -PtintLocal`.
 
 After installing, open **Settings → Apps → Default apps → Home app** and choose Augur. Without that
 it cannot act as a launcher.
@@ -90,7 +106,7 @@ it cannot act as a launcher.
 2. Grant the permissions onboarding asks for. These are what make predictions possible — usage
    access is the important one.
 3. Use the phone normally. The row works from the first day and learns your habits weekly.
-4. Open **Settings → Intelligence** to see what ranks the row and how well it did last week.
+4. Open **Settings → What Augur learned** to see what ranks the row and how well it did last week.
 
 ## Configuration
 
@@ -106,6 +122,7 @@ Change them if you distribute your build, so people do not confuse it with mine.
 
 - **You own your data.** Events, context samples and predictions stay in the app's encrypted
   database on the device.
+- It never keeps the words of a notification, the name of a song, the title of a meeting or a contact.
 - Nothing leaves the phone. There is no sync, no backup and no upload.
 - Uninstalling the app deletes the database. Use the built-in export first if you want to keep it.
 - Because this is a launcher, it can see which apps you open. That is the point of the app, and the

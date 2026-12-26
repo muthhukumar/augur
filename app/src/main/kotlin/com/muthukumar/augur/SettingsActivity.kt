@@ -1,5 +1,7 @@
 package com.muthukumar.augur
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,7 +13,7 @@ import com.muthukumar.augur.feature.settings.SettingsScreen
 import com.muthukumar.augur.feature.settings.SettingsViewModel
 import dagger.hilt.android.AndroidEntryPoint
 
-/** Settings, opened from home's context sheet (or straight to the scorecard from it and its card). */
+/** Settings, on the page home asked for. */
 @AndroidEntryPoint
 class SettingsActivity : ComponentActivity() {
     private val vm: SettingsViewModel by viewModels()
@@ -19,21 +21,12 @@ class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            AugurTheme {
-                val start = when (intent.getStringExtra(EXTRA_PAGE)) {
-                    PAGE_SCORECARD -> SettingsPage.Scorecard
-                    PAGE_WALLPAPER -> SettingsPage.Wallpaper
-                    else -> SettingsPage.Hub
-                }
-                SettingsScreen(vm, start = start, onClose = ::finish)
-            }
-        }
+        val start = SettingsPage.entries.firstOrNull { it.name == intent.getStringExtra(PAGE) } ?: SettingsPage.Hub
+        setContent { AugurTheme { SettingsScreen(vm, start = start, onClose = ::finish) } }
     }
 
     companion object {
-        const val EXTRA_PAGE = "page"
-        const val PAGE_SCORECARD = "scorecard"
-        const val PAGE_WALLPAPER = "wallpaper"
+        private const val PAGE = "page"
+        fun intent(from: Context, page: SettingsPage): Intent = Intent(from, SettingsActivity::class.java).putExtra(PAGE, page.name)
     }
 }

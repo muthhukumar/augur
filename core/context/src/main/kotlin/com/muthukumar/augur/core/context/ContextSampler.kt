@@ -27,7 +27,8 @@ class ContextSampler @Inject constructor(
     private val motion: MotionState,
     private val places: PlaceRepository,
     private val log: LogDao,
-    private val modes: ModeMatcher,
+    private val hasher: SenderHasher,
+    private val meetings: Meetings,
     private val clock: Clock,
     private val zone: ZoneId,
     private val predictor: Predictor,
@@ -45,7 +46,12 @@ class ContextSampler @Inject constructor(
 
     override suspend fun sampleAndStore(): ContextSnapshot {
         val now = clock.millis()
-        val snapshot = build(now, place(now) ?: wifi.bssid?.let { refreshPlace() }, prevPkg = null)
+        val meeting = meetings.around(now)
+        val snapshot = build(now, place(now) ?: wifi.bssid?.let { refreshPlace() }, prevPkg = null).copy(
+            bluetooth = device.bluetooth()?.let { hasher.hash("bluetooth", it) },
+            busyUntilTs = meeting?.busyUntil,
+            nextEventTs = meeting?.nextStart,
+        )
         if (snapshot.placeId == null) findPlace(now)
         return snapshot.copy(id = log.insertContext(snapshot))
     }
@@ -80,22 +86,17 @@ class ContextSampler @Inject constructor(
         return placeId
     }
 
-    private fun build(now: Long, placeId: Long?, prevPkg: String?): ContextSnapshot {
-        val how = HourOfWeek.of(now, zone)
-        val m = motion.current()
-        return ContextSnapshot(
-            ts = now,
-            hourOfWeek = how,
-            isWeekend = HourOfWeek.isWeekend(now, zone),
-            placeId = placeId,
-            motion = m,
-            headphones = device.headphones(),
-            charging = device.charging(),
-            ringer = device.ringer(),
-            prevPkg = prevPkg,
-            modeId = modes.match(how, placeId, m),
-        )
-    }
+    private fun build(now: Long, placeId: Long?, prevPkg: String?) = ContextSnapshot(
+        ts = now,
+        hourOfWeek = HourOfWeek.of(now, zone),
+        isWeekend = HourOfWeek.isWeekend(now, zone),
+        placeId = placeId,
+        motion = motion.current(),
+        headphones = device.headphones(),
+        charging = device.charging(),
+        ringer = device.ringer(),
+        prevPkg = prevPkg,
+    )
 
     private fun foreground() = home.visible
 

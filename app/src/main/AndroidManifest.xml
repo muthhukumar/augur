@@ -67,7 +67,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Launcher icon: onboarding before setup, the logger after. -->
+        <!-- Launcher icon: sets Augur up, then opens its settings. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -79,13 +79,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Settings (M5: Intelligence, places and modes), from home's context sheet. -->
+        <!-- Settings and what Augur learned, opened from home. -->
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- The rhythm wallpaper (launcher step 6): your week, drawn only when shown and on the hour. -->
+        <!-- The rhythm wallpaper: your week, drawn only when shown and on the hour. -->
         <service
             android:name=".RhythmWallpaperService"
             android:exported="true"

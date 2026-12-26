@@ -1,0 +1,151 @@
+package com.muthukumar.augur.feature.home
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.lifecycle.viewModelScope
+import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Contact
+import com.muthukumar.augur.core.context.Note
+import com.muthukumar.augur.core.context.RowEntry
+import com.muthukumar.augur.core.context.ShortcutEntry
+import com.muthukumar.augur.core.context.Tile
+import com.muthukumar.augur.core.data.HomeZone
+import com.muthukumar.augur.core.data.LaunchSource
+import com.muthukumar.augur.core.data.TileSource
+import com.muthukumar.augur.core.design.AugurHaptics
+import com.muthukumar.augur.feature.search.SearchHost
+import kotlinx.coroutines.launch
+
+/** What every touch on home leads to. Work runs in the view model's scope: it can outlive the menu it started in. */
+internal class HomeHands(
+    private val vm: HomeViewModel,
+    private val actions: HomeActions,
+    private val launch: LaunchOptions,
+    private val haptics: AugurHaptics,
+    private val drag: DockDrag,
+    private val onMoving: (Boolean) -> Unit,
+) : HomeTouch, NowTouch, HoldTouch, WidgetTouch {
+
+    /** You feel it when it didn't work; the now line says why. */
+    fun attempt(work: suspend () -> Boolean) { vm.viewModelScope.launch { if (!work()) haptics.reject() } }
+
+    override suspend fun icon(app: AppEntry, px: Int): Bitmap? = vm.icon(app, px)
+    override suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap? = vm.icon(shortcut, px)
+
+    // ---- home's parts
+
+    override fun open(entry: RowEntry, at: Rect?) = attempt { vm.open(entry, launch.rect(at), launch.bundle(at)) }
+    override fun open(app: AppEntry, slot: Int, at: Rect?) = attempt { vm.open(app, LaunchSource.DOCK, slot, launch.rect(at), launch.bundle(at)) }
+    override fun use(tile: Tile, at: Rect?) = use(tile, TileSource.STRIP, at)
+    override fun hold(held: Held) = vm.hold(held)
+    override fun chooseDockApp(slot: Int) = vm.show(Cover.DockApp(slot))
+    override fun search() = vm.show(Cover.Search)
+
+    fun use(tile: Tile, source: TileSource, at: Rect?) {
+        vm.viewModelScope.launch { if (vm.use(tile, source, at, actions::start)) haptics.confirm() else haptics.reject() }
+    }
+
+    override fun carry(carried: Carried, x: Float, y: Float) {
+        if (drag.item == null) { vm.hold(null); drag.start(carried, Offset(x, y)) } else drag.move(Offset(x, y))
+    }
+
+    override fun letGo(land: Boolean) {
+        if (!land) return drag.cancel()
+        val (carried, slot) = drag.drop() ?: return
+        if (slot == null) return
+        haptics.confirm()
+        vm.land(carried, slot)
+    }
+
+    // ---- the now line
+
+    override fun open(now: Now) = when (now) {
+        is Now.Said -> vm.dismiss(now)
+        is Now.Needs -> actions.fix(now.missing)
+        is Now.Arriving -> Unit
+        is Now.Ongoing -> open(now.note)
+        is Now.Playing -> attempt { vm.openPlayer(now.music.pkg) }
+        is Now.Listen -> attempt { vm.openPlayer(now.app.pkg) }
+        is Now.New -> attempt { vm.open(now.app, LaunchSource.ONGOING) }
+        is Now.Gap -> actions.open(Door.LOG)
+        is Now.NamePlace -> actions.open(Door.PLACES)
+        Now.Settling -> actions.open(Door.LEARNED)
+    }
+
+    override fun dismiss(now: Now) = vm.dismiss(now)
+    override fun name(place: Now.NamePlace, name: String) { haptics.confirm(); vm.name(place, name) }
+
+    override fun play(now: Now) {
+        haptics.tick()
+        when (now) {
+            is Now.Playing -> attempt { vm.playPause(now.music) }
+            is Now.Listen -> if (!now.asked) attempt { vm.play(now.app.pkg) }
+            else -> Unit
+        }
+    }
+
+    override fun skip(ahead: Boolean) { haptics.tick(); vm.skip(ahead) }
+    override fun seek(ms: Long) { haptics.tick(); vm.seekTo(ms) }
+
+    // ---- a held app
+
+    override suspend fun facts(app: AppEntry, entry: RowEntry?): AppFacts = vm.facts(app, entry)
+    override fun open(note: Note) { vm.homePressed(); attempt { vm.open(note) } }
+    override fun open(action: ShortcutEntry) { vm.homePressed(); attempt { vm.open(action, LaunchSource.PEEK) } }
+    override fun notNow(entry: RowEntry) { haptics.confirm(); vm.notNow(entry) }
+    override fun neverHere(entry: RowEntry) { haptics.confirm(); vm.neverHere(entry) }
+    /** From search too: it closes, so you see the app arrive. */
+    override fun pin(app: AppEntry) { haptics.confirm(); vm.show(Cover.None); vm.keepInDock(app) }
+    override fun unpin(app: AppEntry) { haptics.confirm(); vm.takeOutOfDock(app) }
+    override fun info(app: AppEntry) = vm.openInfo(app)
+
+    /** Android asks before it removes anything. */
+    override fun uninstall(app: AppEntry) {
+        vm.hold(null)
+        val asked = actions.start(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.pkg, null)).putExtra(Intent.EXTRA_USER, app.user))
+        if (!asked) { haptics.reject(); vm.say("Android couldn't open the uninstaller") }
+    }
+
+    override fun change(zone: HomeZone) = vm.hold(Held.Part(zone, vm.held.value?.at))
+
+    // ---- widgets
+
+    override fun hold(group: WidgetGroup, w: HomeWidget, at: Rect?) = vm.hold(Held.Widget(group.key, w.id, at))
+    override fun moving(on: Boolean) { if (on) vm.hold(null); onMoving(on) }
+
+    // ---- search
+
+    val search = object : SearchHost {
+        override val apps = vm.apps
+        override val tileStates = vm.tileStates
+        override val waiting = vm.waiting
+        override val contactsAllowed = vm.contactsAllowed
+
+        override fun likelihood(key: String) = vm.likelihood(key)
+        override suspend fun shortcuts() = vm.shortcuts()
+        override suspend fun people() = vm.recentPeople()
+        override suspend fun contacts() = vm.contacts()
+        override fun askForContacts() = actions.askForContacts()
+        override suspend fun icon(app: AppEntry, px: Int) = vm.icon(app, px)
+        override suspend fun icon(shortcut: ShortcutEntry, px: Int) = vm.icon(shortcut, px)
+        override suspend fun photo(contact: Contact) = vm.photo(contact)
+
+        override fun open(app: AppEntry, source: LaunchSource, bounds: Rect?) = attempt {
+            vm.open(app, source, null, launch.rect(bounds), launch.bundle(bounds)).also { close() }
+        }
+
+        override fun open(shortcut: ShortcutEntry, bounds: Rect?) = attempt {
+            vm.open(shortcut, LaunchSource.SEARCH, null, launch.rect(bounds), launch.bundle(bounds)).also { close() }
+        }
+
+        override fun use(tile: Tile) { close(); this@HomeHands.use(tile, TileSource.SEARCH, null) }
+
+        override fun start(intent: Intent): Boolean = actions.start(intent).also { if (it) { vm.widgets.onLaunch(); close() } else haptics.reject() }
+
+        override fun hold(app: AppEntry, bounds: Rect?) { haptics.longPress(); vm.hold(Held.App(app, bounds)) }
+        override fun close() = vm.homePressed()
+    }
+}

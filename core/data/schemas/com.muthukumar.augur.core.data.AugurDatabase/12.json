@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 12,
-    "identityHash": "33b3b5e75b239ba5d3bf21400d3f2edf",
+    "identityHash": "1211504474c9ce46df2a870c44456071",
     "entities": [
       {
         "tableName": "UsageEvent",
@@ -152,7 +152,7 @@
       },
       {
         "tableName": "ScreenOn",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `unlockTs` INTEGER, `homeShownTs` INTEGER, `contextId` INTEGER NOT NULL, `experimentArm` TEXT, `rowSize` INTEGER)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `unlockTs` INTEGER, `homeShownTs` INTEGER, `contextId` INTEGER NOT NULL, `rowSize` INTEGER)",
         "fields": [
           {
             "fieldPath": "id",
@@ -183,11 +183,6 @@
             "notNull": true
           },
           {
-            "fieldPath": "experimentArm",
-            "columnName": "experimentArm",
-            "affinity": "TEXT"
-          },
-          {
             "fieldPath": "rowSize",
             "columnName": "rowSize",
             "affinity": "INTEGER"
@@ -213,7 +208,7 @@
       },
       {
         "tableName": "ContextSnapshot",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `hourOfWeek` INTEGER NOT NULL, `isWeekend` INTEGER NOT NULL, `placeId` INTEGER, `motion` TEXT NOT NULL, `headphones` INTEGER NOT NULL, `charging` INTEGER NOT NULL, `ringer` INTEGER NOT NULL, `prevPkg` TEXT, `modeId` INTEGER, `bluetooth` TEXT DEFAULT NULL, `busyUntilTs` INTEGER DEFAULT NULL, `nextEventTs` INTEGER DEFAULT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `hourOfWeek` INTEGER NOT NULL, `isWeekend` INTEGER NOT NULL, `placeId` INTEGER, `motion` TEXT NOT NULL, `headphones` INTEGER NOT NULL, `charging` INTEGER NOT NULL, `ringer` INTEGER NOT NULL, `prevPkg` TEXT, `bluetooth` TEXT DEFAULT NULL, `busyUntilTs` INTEGER DEFAULT NULL, `nextEventTs` INTEGER DEFAULT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -272,11 +267,6 @@
             "fieldPath": "prevPkg",
             "columnName": "prevPkg",
             "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "modeId",
-            "columnName": "modeId",
-            "affinity": "INTEGER"
           },
           {
             "fieldPath": "bluetooth",
@@ -701,7 +691,7 @@
       },
       {
         "tableName": "AppMeta",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`pkg` TEXT NOT NULL, `label` TEXT NOT NULL, `installedTs` INTEGER NOT NULL, `pinnedSlot` INTEGER, `focusTagged` INTEGER NOT NULL, `excludedPlaces` TEXT NOT NULL, PRIMARY KEY(`pkg`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`pkg` TEXT NOT NULL, `label` TEXT NOT NULL, `installedTs` INTEGER NOT NULL, `pinnedSlot` INTEGER, `excludedPlaces` TEXT NOT NULL, PRIMARY KEY(`pkg`))",
         "fields": [
           {
             "fieldPath": "pkg",
@@ -725,12 +715,6 @@
             "fieldPath": "pinnedSlot",
             "columnName": "pinnedSlot",
             "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "focusTagged",
-            "columnName": "focusTagged",
-            "affinity": "INTEGER",
-            "notNull": true
           },
           {
             "fieldPath": "excludedPlaces",
@@ -971,81 +955,6 @@
         }
       },
       {
-        "tableName": "Mode",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `signature` TEXT NOT NULL, `daysKind` TEXT NOT NULL, `dockPkgs` TEXT NOT NULL, `widgetId` INTEGER, `confirmed` INTEGER NOT NULL, `proposedTs` INTEGER NOT NULL, `confirmedTs` INTEGER)",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "name",
-            "columnName": "name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "signature",
-            "columnName": "signature",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "daysKind",
-            "columnName": "daysKind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dockPkgs",
-            "columnName": "dockPkgs",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "widgetId",
-            "columnName": "widgetId",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "confirmed",
-            "columnName": "confirmed",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "proposedTs",
-            "columnName": "proposedTs",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "confirmedTs",
-            "columnName": "confirmedTs",
-            "affinity": "INTEGER"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": true,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_Mode_signature",
-            "unique": true,
-            "columnNames": [
-              "signature"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_Mode_signature` ON `${TABLE_NAME}` (`signature`)"
-          }
-        ]
-      },
-      {
         "tableName": "TileUse",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `tile` TEXT NOT NULL, `source` TEXT NOT NULL, `screenOnId` INTEGER NOT NULL)",
         "fields": [
@@ -1099,8 +1008,8 @@
         ]
       },
       {
-        "tableName": "ClipSeen",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `clipTs` INTEGER NOT NULL, `kind` TEXT NOT NULL)",
+        "tableName": "MusicPlay",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ts` INTEGER NOT NULL, `untilTs` INTEGER NOT NULL, `pkg` TEXT NOT NULL, `contextId` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1115,15 +1024,21 @@
             "notNull": true
           },
           {
-            "fieldPath": "clipTs",
-            "columnName": "clipTs",
+            "fieldPath": "untilTs",
+            "columnName": "untilTs",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "kind",
-            "columnName": "kind",
+            "fieldPath": "pkg",
+            "columnName": "pkg",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contextId",
+            "columnName": "contextId",
+            "affinity": "INTEGER",
             "notNull": true
           }
         ],
@@ -1135,59 +1050,20 @@
         },
         "indices": [
           {
-            "name": "index_ClipSeen_ts",
+            "name": "index_MusicPlay_ts",
             "unique": false,
             "columnNames": [
               "ts"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ClipSeen_ts` ON `${TABLE_NAME}` (`ts`)"
-          },
-          {
-            "name": "index_ClipSeen_clipTs",
-            "unique": true,
-            "columnNames": [
-              "clipTs"
-            ],
-            "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_ClipSeen_clipTs` ON `${TABLE_NAME}` (`clipTs`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_MusicPlay_ts` ON `${TABLE_NAME}` (`ts`)"
           }
         ]
-      },
-      {
-        "tableName": "PeekWidget",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`pkg` TEXT NOT NULL, `appWidgetId` INTEGER NOT NULL, `provider` TEXT NOT NULL, PRIMARY KEY(`pkg`))",
-        "fields": [
-          {
-            "fieldPath": "pkg",
-            "columnName": "pkg",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "appWidgetId",
-            "columnName": "appWidgetId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "provider",
-            "columnName": "provider",
-            "affinity": "TEXT",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "pkg"
-          ]
-        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '33b3b5e75b239ba5d3bf21400d3f2edf')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1211504474c9ce46df2a870c44456071')"
     ]
   }
 }

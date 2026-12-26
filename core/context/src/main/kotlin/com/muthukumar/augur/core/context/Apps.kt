@@ -2,6 +2,8 @@ package com.muthukumar.augur.core.context
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
@@ -83,10 +85,6 @@ class AppCatalog @Inject constructor(
     /** Sorted A–Z by label. */
     val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
 
-    private val _shortcutsVersion = MutableStateFlow(0)
-    /** Bumps whenever shortcuts may have changed. */
-    val shortcutsVersion: StateFlow<Int> = _shortcutsVersion.asStateFlow()
-
     init {
         launcherApps.registerCallback(
             object : LauncherApps.Callback() {
@@ -100,7 +98,6 @@ class AppCatalog @Inject constructor(
                 override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
                     shortcutCache = null
                     peopleCache = null
-                    _shortcutsVersion.value++
                 }
             },
             Handler(Looper.getMainLooper()),
@@ -118,6 +115,25 @@ class AppCatalog @Inject constructor(
         clock.millis() - context.packageManager.getPackageInfo(pkg, 0).lastUpdateTime < UPDATE_WINDOW_MS
     }.getOrDefault(false)
 
+    /**
+     * The apps made for listening: they say they are audio apps, or offer their music to cars and
+     * assistants without saying they are anything else (a video app says so).
+     */
+    @Volatile var players: Set<String> = emptySet()
+        private set
+
+    private fun loadPlayers(apps: List<AppEntry>): Set<String> {
+        val pm = context.packageManager
+        val offer = pm.queryIntentServices(Intent("android.media.browse.MediaBrowserService"), 0).mapTo(HashSet()) { it.serviceInfo.packageName }
+        return apps.map { it.pkg }.filterTo(HashSet()) { pkg ->
+            when (runCatching { pm.getApplicationInfo(pkg, 0).category }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)) {
+                ApplicationInfo.CATEGORY_AUDIO -> true
+                ApplicationInfo.CATEGORY_UNDEFINED -> pkg in offer
+                else -> false
+            }
+        }
+    }
+
     @Volatile private var shortcutCache: List<ShortcutEntry>? = null
     @Volatile private var peopleCache: List<ShortcutEntry>? = null
 
@@ -126,7 +142,9 @@ class AppCatalog @Inject constructor(
         peopleCache = null
         scope.launch {
             icons.evictAll()
-            _apps.value = load()
+            val apps = load()
+            players = loadPlayers(apps)
+            _apps.value = apps
         }
     }
 
@@ -147,8 +165,8 @@ class AppCatalog @Inject constructor(
         icons.get(key)?.let { return it } // no thread hop for one already drawn
         return withContext(Dispatchers.IO) {
             runCatching {
-                val info = launcherApps.resolveActivity(android.content.Intent().setComponent(app.component), app.user)
-                (Simulator.icon(app) ?: info.getBadgedIcon(0)).toBitmap(sizePx, sizePx)
+                val info = launcherApps.resolveActivity(Intent().setComponent(app.component), app.user)
+                (Simulator.icon(context, app) ?: info.getBadgedIcon(0)).toBitmap(sizePx, sizePx)
             }.getOrNull()?.also { icons.put(key, it) }
         }
     }
@@ -161,6 +179,13 @@ class AppCatalog @Inject constructor(
      * change. Empty unless Augur is the default home.
      */
     suspend fun shortcuts(): List<ShortcutEntry> = shortcutCache ?: loadShortcuts().also { if (it.isNotEmpty()) shortcutCache = it }
+
+    /** What [app] offers to do from outside, in its own order: its shortcuts without the people in them. */
+    suspend fun actionsOf(app: AppEntry): List<ShortcutEntry> =
+        shortcuts().filter { it.pkg == app.pkg && it.user == app.user && !it.info.isPinnedOnly }.sortedWith(compareBy({ !it.info.isDeclaredInManifest }, { it.info.rank }))
+
+    /** Kept only because it was pinned somewhere: the app itself no longer offers it. */
+    private val ShortcutInfo.isPinnedOnly get() = isPinned && !isDynamic && !isDeclaredInManifest
 
     private suspend fun loadShortcuts(): List<ShortcutEntry> = withContext(Dispatchers.IO) {
         if (!canReadShortcuts()) return@withContext emptyList()

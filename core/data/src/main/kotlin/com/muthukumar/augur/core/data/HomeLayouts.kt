@@ -3,122 +3,99 @@ package com.muthukumar.augur.core.data
 import com.muthukumar.augur.core.data.settings.AugurSettings
 import com.muthukumar.augur.core.data.settings.HomeLayout as HomeLayoutProto
 
-/** Home's bottom-anchored zones. The mode chip always sits above them. */
+/** The parts of home, stacked up from the bottom of the screen. */
 enum class HomeZone(val title: String) {
-    WIDGETS("Widgets"), CARD("Cards"), ROW("Prediction row"), DOCK("Dock"), SEARCH("Search bar");
+    WIDGETS("Widgets"), ROW("Suggested apps"), DOCK("Dock"), SEARCH("Search bar");
 }
 
 enum class SearchPosition { BOTTOM, TOP, HIDDEN }
 
-enum class IconSize(val label: String) { SMALL("S"), MEDIUM("M"), LARGE("L") }
-
 /**
- * How home is laid out (launcher step 2: edit mode and Settings → Home). [order] holds every
- * [HomeZone] once, top to bottom; [SEARCH] is drawn there only while [search] is BOTTOM.
- * [rowSlots] 0 turns the row off and [dockSlots] 0 the dock.
+ * How home is laid out. Each part's own menu changes it. [order] holds every [HomeZone] once, top to
+ * bottom; [HomeZone.SEARCH] is drawn there only while [search] is BOTTOM. [dockSlots] 0 turns the dock off.
  */
 data class HomeLayout(
-    val order: List<HomeZone> = DEFAULT_ORDER,
-    val widgetsHidden: Boolean = false,
+    val order: List<HomeZone> = HomeZone.entries,
     val search: SearchPosition = SearchPosition.BOTTOM,
     val dockSlots: Int = 5,
     val dockLabels: Boolean = false,
-    val rowSlots: Int = 4,
-    val rowLines: Int = 1,
+    val rowHidden: Boolean = false,
+    /** How many lines of tiles the suggested apps take. */
+    val rowLines: Int = MAX_LINES,
     val rowLabels: Boolean = true,
-    val iconSize: IconSize = IconSize.MEDIUM,
 ) {
+    /** How many apps the row shows: a tile's size says how sure Augur is, so fewer lines hold fewer apps. */
+    val rowSlots: Int get() = if (rowHidden) 0 else APPS_BY_LINES[rowLines - 1]
+
     /** The zones drawn in the bottom stack, in order (hidden ones left out). */
     val visible: List<HomeZone>
-        get() = order.filter {
-            when (it) {
-                HomeZone.WIDGETS -> !widgetsHidden
-                HomeZone.CARD -> true
-                HomeZone.ROW -> rowSlots > 0
-                HomeZone.DOCK -> dockSlots > 0
-                HomeZone.SEARCH -> search == SearchPosition.BOTTOM
-            }
-        }
+        get() = order.filter { if (it == HomeZone.SEARCH) search == SearchPosition.BOTTOM else !isHidden(it) }
 
     fun isHidden(z: HomeZone): Boolean = when (z) {
-        HomeZone.WIDGETS -> widgetsHidden
-        HomeZone.CARD -> false
-        HomeZone.ROW -> rowSlots == 0
+        HomeZone.WIDGETS -> false // without widgets there is nothing to hide
+        HomeZone.ROW -> rowHidden
         HomeZone.DOCK -> dockSlots == 0
         HomeZone.SEARCH -> search == SearchPosition.HIDDEN
     }
 
-    /** Hide or show [z]; a shown row or dock comes back at its default size. Cards can't be hidden (warnings show there). */
+    /** Hide or show [z]; a shown dock comes back at its default size. */
     fun withHidden(z: HomeZone, hidden: Boolean): HomeLayout = when (z) {
-        HomeZone.WIDGETS -> copy(widgetsHidden = hidden)
-        HomeZone.CARD -> this
-        HomeZone.ROW -> copy(rowSlots = if (hidden) 0 else rowSlots.takeIf { it > 0 } ?: DEFAULT.rowSlots)
+        HomeZone.WIDGETS -> this
+        HomeZone.ROW -> copy(rowHidden = hidden)
         HomeZone.DOCK -> copy(dockSlots = if (hidden) 0 else dockSlots.takeIf { it > 0 } ?: DEFAULT.dockSlots)
         HomeZone.SEARCH -> copy(search = if (hidden) SearchPosition.HIDDEN else if (search == SearchPosition.HIDDEN) SearchPosition.BOTTOM else search)
     }
 
-    /** [z] moved to index [to] of [order]. */
-    fun moved(z: HomeZone, to: Int): HomeLayout {
-        val list = order.toMutableList()
-        list.remove(z)
-        list.add(to.coerceIn(0, list.size), z)
-        return copy(order = list)
+    /** Whether [z] can trade places with the visible zone above it ([up]) or below it. */
+    fun canMove(z: HomeZone, up: Boolean): Boolean = neighbour(z, up) != null
+
+    /** [z] and the visible zone above it ([up]) or below it trade places. */
+    fun moved(z: HomeZone, up: Boolean): HomeLayout {
+        val other = neighbour(z, up) ?: return this
+        return copy(order = order.map { if (it == z) other else if (it == other) z else it })
     }
 
-    /** [z] moved just before (or with [after], just after) [other] in [order]: one step of a drag. */
-    fun movedNextTo(z: HomeZone, other: HomeZone, after: Boolean): HomeLayout {
-        if (z == other) return this
-        val list = order.toMutableList()
-        list.remove(z)
-        val i = list.indexOf(other)
-        list.add(if (after) i + 1 else i, z)
-        return copy(order = list)
+    private fun neighbour(z: HomeZone, up: Boolean): HomeZone? {
+        val i = visible.indexOf(z).takeIf { it >= 0 } ?: return null
+        return visible.getOrNull(if (up) i - 1 else i + 1)
     }
-
-    /** Slots per line: a 2-line row puts the larger half on top. */
-    val rowPerLine: Int get() = if (rowLines == 2) (rowSlots + 1) / 2 else rowSlots
 
     fun normalized(): HomeLayout = copy(
         order = (order.distinct() + HomeZone.entries).distinct(),
         dockSlots = dockSlots.coerceIn(0, MAX_DOCK),
-        rowSlots = rowSlots.coerceIn(0, MAX_ROW),
-        rowLines = if (rowSlots < 2) 1 else rowLines.coerceIn(1, 2),
+        rowLines = rowLines.coerceIn(1, MAX_LINES),
     )
 
     fun toProto(): HomeLayoutProto = HomeLayoutProto.newBuilder()
         .addAllOrder(order.map { it.name })
-        .setWidgetsHidden(widgetsHidden)
         .setSearch(search.ordinal)
         .setDockSlots(dockSlots)
         .setDockLabels(dockLabels)
-        .setRowSlots(rowSlots)
-        .setRowLines(rowLines)
         .setRowLabels(rowLabels)
-        .setIconSize(iconSize.ordinal)
+        .setRowHidden(rowHidden)
+        .setRowLinesOfTiles(rowLines)
         .build()
 
     companion object {
         const val MAX_DOCK = 7
-        const val MAX_ROW = 6
-        val DEFAULT_ORDER = listOf(HomeZone.WIDGETS, HomeZone.CARD, HomeZone.ROW, HomeZone.DOCK, HomeZone.SEARCH)
+        const val MAX_LINES = 3
+        private val APPS_BY_LINES = listOf(4, 5, 8)
         val DEFAULT = HomeLayout()
 
         fun of(p: HomeLayoutProto): HomeLayout = HomeLayout(
             order = p.orderList.mapNotNull { n -> HomeZone.entries.firstOrNull { it.name == n } },
-            widgetsHidden = p.widgetsHidden,
             search = SearchPosition.entries.getOrElse(p.search) { SearchPosition.BOTTOM },
             dockSlots = p.dockSlots,
             dockLabels = p.dockLabels,
-            rowSlots = p.rowSlots,
-            rowLines = p.rowLines,
+            rowHidden = p.rowHidden,
+            rowLines = if (p.rowLinesOfTiles == 0) MAX_LINES else p.rowLinesOfTiles,
             rowLabels = p.rowLabels,
-            iconSize = IconSize.entries.getOrElse(p.iconSize) { IconSize.MEDIUM },
         ).normalized()
     }
 }
 
 object HomeLayouts {
-    /** The stored layout, or the M0 layout when none was saved. */
+    /** The stored layout, or the default one when none was saved. */
     fun of(s: AugurSettings): HomeLayout = if (s.hasHomeLayout()) HomeLayout.of(s.homeLayout) else HomeLayout.DEFAULT
 
     fun write(s: AugurSettings, layout: HomeLayout): AugurSettings = s.toBuilder().setHomeLayout(layout.normalized().toProto()).build()

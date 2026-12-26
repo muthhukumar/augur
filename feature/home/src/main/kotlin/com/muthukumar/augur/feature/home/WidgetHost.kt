@@ -1,12 +1,14 @@
 package com.muthukumar.augur.feature.home
 
+import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
-import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.UserManager
 import android.util.SizeF
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -16,149 +18,114 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 
-/** Gestures the grid reacts to, reported by [StackWidgetHostView]. */
+/** What home does with a touch on a widget. Movement is in screen pixels since the finger went down. */
 interface WidgetGestures {
-    /** Held still: the menu opens at ([x], [y]), the finger's position in this view. */
-    fun onLongPress(appWidgetId: Int, x: Float, y: Float)
-    /** Horizontal drag of [dx] px since the finger went down (stacks only). */
-    fun onDrag(dx: Float)
-    fun onDragEnd(velocityX: Float)
-    fun onTap(appWidgetId: Int)
+    fun onTap()
+    /** Held still. */
+    fun onHold()
+    /** Held, then moved: the widget comes along. */
+    fun onCarry(dx: Float, dy: Float)
+    /** The finger that carried it let go. */
+    fun onDrop()
+    /** Swiped sideways (stacks only). */
+    fun onSwipe(dx: Float)
+    fun onSwipeEnd(velocityX: Float)
 }
 
 /**
- * A hosted widget that lets the widget keep taps and scrolls, but takes long-presses (the widget
- * menu) and, in a stack ([swipes]), horizontal swipes. Movement is measured in screen coordinates,
- * because the view itself moves with the swipe.
+ * A hosted widget that keeps its own taps and scrolls, and gives home the rest: a hold, a hold that
+ * moves, and in a stack ([swipes]) a sideways swipe. It measures on the screen, because the view
+ * itself moves with the finger.
  */
-class StackWidgetHostView(context: Context) : AppWidgetHostView(context) {
+class HomeWidgetView(context: Context) : AppWidgetHostView(context) {
     var gestures: WidgetGestures? = null
-    /** A stack takes horizontal swipes; a widget on its own leaves them to the widget. */
     var swipes = false
 
+    private enum class Touch { DOWN, SCROLLING, SWIPING, HELD, CARRIED }
+
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private val longPressMs = ViewConfiguration.getLongPressTimeout().toLong()
-    private var downRawX = 0f
-    private var downRawY = 0f
+    private val holdMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var touch = Touch.DOWN
     private var downX = 0f
     private var downY = 0f
-    private var dragging = false
-    private var longPressed = false
-    private var moved = false
     private var velocity: VelocityTracker? = null
-    private val longPress = Runnable {
-        longPressed = true
+    private val hold = Runnable {
+        touch = Touch.HELD
+        parent?.requestDisallowInterceptTouchEvent(true)
         // The next event is intercepted, which sends the widget's own views ACTION_CANCEL.
-        gestures?.onLongPress(appWidgetId, downX, downY)
+        gestures?.onHold()
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        track(ev)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downRawX = ev.rawX
-                downRawY = ev.rawY
-                downX = ev.x
-                downY = ev.y
-                dragging = false
-                longPressed = false
-                moved = false
-                postDelayed(longPress, longPressMs)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = ev.rawX - downRawX
-                val dy = ev.rawY - downRawY
-                if (abs(dx) > slop || abs(dy) > slop) {
-                    moved = true
-                    removeCallbacks(longPress)
-                }
-                if (swipes && !dragging && abs(dx) > slop && abs(dx) > abs(dy) * 1.2f) {
-                    dragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    return true
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                removeCallbacks(longPress)
-                if (!moved && !longPressed) gestures?.onTap(appWidgetId)
-                recycleVelocity()
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPress)
-                recycleVelocity()
-            }
-        }
-        return longPressed
-    }
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = follow(ev)
 
-    /**
-     * Claims every touch, on the blank parts of a widget too (where only this view is hit). Without
-     * the rest of the gesture the long-press timer was never cancelled, so a tap there opened the
-     * widget menu half a second later, and two such taps reached home's double-tap lock.
-     */
+    /** Claims every touch, on the blank parts of a widget too, where only this view is hit. */
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        track(ev)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                val dx = ev.rawX - downRawX
-                val dy = ev.rawY - downRawY
-                if (abs(dx) > slop || abs(dy) > slop) {
-                    moved = true
-                    removeCallbacks(longPress)
-                }
-                if (swipes && !dragging && !longPressed && abs(dx) > slop && abs(dx) > abs(dy) * 1.2f) {
-                    dragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                if (dragging) gestures?.onDrag(dx)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPress)
-                if (dragging) {
-                    velocity?.computeCurrentVelocity(1000)
-                    gestures?.onDragEnd(velocity?.xVelocity ?: 0f)
-                } else if (ev.actionMasked == MotionEvent.ACTION_UP && !moved && !longPressed) {
-                    gestures?.onTap(appWidgetId)
-                }
-                dragging = false
-                recycleVelocity()
-            }
-        }
+        follow(ev)
         super.onTouchEvent(ev)
         return true
     }
 
-    /** Velocity in screen coordinates too. */
-    private fun track(ev: MotionEvent) {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) recycleVelocity()
-        val v = velocity ?: VelocityTracker.obtain().also { velocity = it }
-        val e = MotionEvent.obtain(ev)
-        e.setLocation(ev.rawX, ev.rawY)
-        v.addMovement(e)
-        e.recycle()
-    }
-
-    private fun recycleVelocity() {
-        velocity?.recycle()
-        velocity = null
+    /** Sees every event of a gesture once: before the widget's views do, or after home took it over. True when it is home's. */
+    private fun follow(ev: MotionEvent): Boolean {
+        var ours = false
+        val dx = ev.rawX - downX
+        val dy = ev.rawY - downY
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (touch == Touch.DOWN && velocity != null && ev.eventTime == ev.downTime && downX == ev.rawX && downY == ev.rawY) return false
+                touch = Touch.DOWN
+                downX = ev.rawX
+                downY = ev.rawY
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain()
+                removeCallbacks(hold)
+                postDelayed(hold, holdMs)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val moved = abs(dx) > slop || abs(dy) > slop
+                if (moved && touch == Touch.DOWN) {
+                    removeCallbacks(hold)
+                    touch = if (swipes && abs(dx) > abs(dy) * 1.2f) Touch.SWIPING else Touch.SCROLLING
+                    if (touch == Touch.SWIPING) parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (moved && touch == Touch.HELD) touch = Touch.CARRIED
+                if (touch == Touch.CARRIED) gestures?.onCarry(dx, dy)
+                if (touch == Touch.SWIPING) gestures?.onSwipe(dx)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(hold)
+                ours = touch != Touch.DOWN && touch != Touch.SCROLLING
+                when (touch) {
+                    Touch.DOWN -> if (ev.actionMasked == MotionEvent.ACTION_UP && velocity != null) gestures?.onTap()
+                    Touch.SWIPING -> { velocity?.computeCurrentVelocity(1000); gestures?.onSwipeEnd(velocity?.xVelocity ?: 0f) }
+                    Touch.CARRIED -> gestures?.onDrop()
+                    else -> Unit
+                }
+                touch = Touch.SCROLLING
+                velocity?.recycle()
+                velocity = null
+            }
+        }
+        velocity?.let { v ->
+            val onScreen = MotionEvent.obtain(ev)
+            onScreen.setLocation(ev.rawX, ev.rawY)
+            v.addMovement(onScreen)
+            onScreen.recycle()
+        }
+        return ours || touch != Touch.DOWN && touch != Touch.SCROLLING
     }
 
     /** Tells the widget its real size on the grid, in dp. */
-    fun fitTo(widthDp: Float, heightDp: Float) {
-        updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
-    }
-}
-
-private class StackAppWidgetHost(context: Context, id: Int) : AppWidgetHost(context, id) {
-    override fun onCreateView(context: Context, appWidgetId: Int, appWidget: AppWidgetProviderInfo?): AppWidgetHostView =
-        StackWidgetHostView(context)
+    fun fitTo(widthDp: Float, heightDp: Float) = updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
 }
 
 /** Augur's single `AppWidgetHost`. Listening follows `HomeActivity` start/stop. */
 @Singleton
 class WidgetHost @Inject constructor(@ApplicationContext private val context: Context) {
-    private val host: AppWidgetHost = StackAppWidgetHost(context, HOST_ID)
-    val manager: AppWidgetManager = AppWidgetManager.getInstance(context)
+    private val host = object : AppWidgetHost(context, HOST_ID) {
+        override fun onCreateView(context: Context, appWidgetId: Int, appWidget: AppWidgetProviderInfo?): AppWidgetHostView = HomeWidgetView(context)
+    }
+    private val manager = AppWidgetManager.getInstance(context)
 
     fun startListening() = runCatching { host.startListening() }
     fun stopListening() = runCatching { host.stopListening() }
@@ -167,29 +134,23 @@ class WidgetHost @Inject constructor(@ApplicationContext private val context: Co
     fun delete(id: Int) = host.deleteAppWidgetId(id)
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
 
-    /** True when Android bound it without asking; otherwise the caller asks with ACTION_APPWIDGET_BIND. */
-    fun bindIfAllowed(id: Int, info: AppWidgetProviderInfo): Boolean =
-        manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
+    /** True when Android bound it without asking; otherwise ask with [bindIntent]. */
+    fun bindIfAllowed(id: Int, info: AppWidgetProviderInfo): Boolean = manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
 
-    fun createView(activityContext: Context, id: Int, info: AppWidgetProviderInfo): StackWidgetHostView =
-        host.createView(activityContext, id, info) as StackWidgetHostView
+    fun bindIntent(id: Int, info: AppWidgetProviderInfo): Intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
 
-    fun startConfigure(activity: android.app.Activity, id: Int, requestCode: Int) =
-        host.startAppWidgetConfigureActivityForResult(activity, id, 0, requestCode, null)
+    fun createView(activityContext: Context, id: Int, info: AppWidgetProviderInfo): HomeWidgetView =
+        host.createView(activityContext, id, info) as HomeWidgetView
 
-    /** Every provider across the user's profiles, grouped later by app. */
-    fun providers(): List<AppWidgetProviderInfo> {
-        val um = context.getSystemService(android.os.UserManager::class.java)
-        return um.userProfiles.flatMap { manager.getInstalledProvidersForProfile(it) }
-    }
+    /** Opens the widget's own set-up screen; it answers in `onActivityResult`. */
+    fun configure(activity: Activity, id: Int, requestCode: Int) = host.startAppWidgetConfigureActivityForResult(activity, id, 0, requestCode, null)
 
-    fun bindIntent(id: Int, info: AppWidgetProviderInfo) =
-        android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+    /** Every provider across the user's profiles. */
+    fun providers(): List<AppWidgetProviderInfo> =
+        context.getSystemService(UserManager::class.java).userProfiles.flatMap { manager.getInstalledProvidersForProfile(it) }
 
-    fun providerOf(id: Int): ComponentName? = info(id)?.provider
-
-    companion object { const val HOST_ID = 1024 }
+    private companion object { const val HOST_ID = 1024 }
 }
