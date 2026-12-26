@@ -3,6 +3,7 @@ package com.muthukumar.augur.core.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import org.junit.After
@@ -98,6 +99,40 @@ class EncryptedDatabaseTest {
         val db = EncryptedDatabase.open(context, DatabaseKey(context).passphrase(), name)
         assertEquals(1, runBlocking { db.logDao().eventCount() })
         db.close()
+    }
+
+    @Test fun exportKeepsWalAndInvalidationTrackerAlive() {
+        val room = EncryptedDatabase.open(context, DatabaseKey(context).passphrase(), name)
+        var out: File? = null
+        try {
+            // Open the DB in WAL mode and create room_table_modification_log on the primary connection.
+            runBlocking { room.placeDao().places().first() }
+            assertTrue(room.openHelper.writableDatabase.isWriteAheadLoggingEnabled)
+
+            val exported = runBlocking { DatabaseExporter(context, room).export() }
+            out = exported
+
+            // Without the snapshot fix, ATTACH in export() disables WAL and drops the temp tracking table.
+            assertTrue(room.openHelper.writableDatabase.isWriteAheadLoggingEnabled)
+            assertFalse(File(context.cacheDir, "export-snapshot.db").exists())
+            // Observing a table that wasn't tracked yet runs INSERT OR IGNORE INTO room_table_modification_log.
+            runBlocking { room.logDao().launchesSince(0).first() }
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                exported.path,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+            ).use { plain ->
+                plain.rawQuery("SELECT count(*) FROM UsageEvent", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(1, c.getInt(0))
+                }
+                assertEquals(room.openHelper.writableDatabase.version, plain.version)
+            }
+        } finally {
+            out?.delete()
+            room.close()
+        }
     }
 
     @Test fun platformSqliteCannotReadIt() {

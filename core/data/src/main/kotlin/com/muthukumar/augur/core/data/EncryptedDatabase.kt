@@ -33,6 +33,10 @@ object EncryptedDatabase {
     fun rawKey(secret: ByteArray): ByteArray =
         ("x'" + secret.joinToString("") { "%02X".format(it) } + "'").toByteArray(Charsets.US_ASCII)
 
+    /** The key [open] uses for an already-opened database, without rekeying. */
+    internal fun currentKey(context: Context, secret: ByteArray, name: String = AugurDatabase.NAME): ByteArray =
+        if (marker(context, name).exists()) rawKey(secret) else secret
+
     private fun marker(context: Context, name: String) = File(context.noBackupFilesDir, "$name.rawkey")
 
     /** True when the database is (now) keyed with the raw key. */
