@@ -13,34 +13,34 @@ sealed interface SearchResult {
     /** Something on the phone whose name matches. */
     sealed interface Named : SearchResult {
         val label: String
-        val match: Match
+        val match: MatchKind
         /** How likely it is right now; breaks ties. */
         val p: Double
     }
 
-    data class App(val app: AppEntry, override val match: Match, override val p: Double) : Named {
+    data class App(val app: AppEntry, override val match: MatchKind, override val p: Double) : Named {
         override val key get() = "app:${app.key}"
         override val label get() = app.label
     }
 
-    data class Shortcut(val shortcut: ShortcutEntry, override val match: Match, override val p: Double) : Named {
+    data class Shortcut(val shortcut: ShortcutEntry, override val match: MatchKind, override val p: Double) : Named {
         override val key get() = "shortcut:${shortcut.key}"
         override val label get() = shortcut.label
     }
 
-    data class Action(val tile: Tile, override val match: Match) : Named {
+    data class Action(val tile: Tile, override val match: MatchKind) : Named {
         override val key get() = "tile:${tile.id}"
         override val label get() = tile.label
         override val p get() = 0.0
     }
 
-    data class Page(val page: SettingsPage, override val match: Match) : Named {
+    data class Page(val page: SettingsPage, override val match: MatchKind) : Named {
         override val key get() = "page:${page.name}"
         override val label get() = page.label
         override val p get() = 0.0
     }
 
-    data class Person(val contact: Contact, val how: Reach, override val match: Match) : Named {
+    data class Person(val contact: Contact, val how: Reach, override val match: MatchKind) : Named {
         override val key get() = "contact:${contact.id}"
         override val label get() = contact.name
         override val p get() = 0.0
@@ -95,14 +95,14 @@ internal fun List<SearchResult>.withAsked(asked: List<Asked>, order: List<String
     val locked = asked.filter { it.locked && it.likely }.map { SearchResult.Locked(it.app, query) }
     // Nothing here has it: then a locked app may, after the web.
     if (finds.isEmpty() && locked.isEmpty()) return if (none { it is SearchResult.Named || it is SearchResult.Do || it is SearchResult.Draft }) take(1) + asked.filter { it.locked }.map { SearchResult.Locked(it.app, query) } + drop(1) else this
-    val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && it.match.kind == MatchKind.FUZZY }.let { if (it < 0) size else it }
+    val weaker = indexOfFirst { it is SearchResult.Web || it is SearchResult.Store || it is SearchResult.Named && it.match == MatchKind.FUZZY }.let { if (it < 0) size else it }
     val at = if (firstOrNull() is SearchResult.Named) weaker.coerceAtLeast(1) else weaker
     val before = subList(0, at)
     val after = subList(at, size)
     val prefix = before.any {
         when (it) {
-            is SearchResult.App -> it.match.kind == MatchKind.PREFIX
-            is SearchResult.Action -> it.match.kind == MatchKind.PREFIX
+            is SearchResult.App -> it.match == MatchKind.PREFIX
+            is SearchResult.Action -> it.match == MatchKind.PREFIX
             else -> false
         }
     }
@@ -148,7 +148,7 @@ internal class SearchIndex(
             else -> emptyList()
         }
         val named = named(text, likelihood)
-        val close = named.filter { it.match.kind != MatchKind.FUZZY }
+        val close = named.filter { it.match != MatchKind.FUZZY }
         val out = ArrayList<SearchResult>()
         out += asked
         val found = asked.isNotEmpty() || close.isNotEmpty()
@@ -178,11 +178,11 @@ internal class SearchIndex(
 
     /** The first [max] in the address book whose name, or a word of it, starts with [q]. */
     private fun people(q: String, how: Reach, max: Int): List<SearchResult.Person> = contacts.mapNotNull { (contact, name) ->
-        SearchMatcher.matchPrepared(name, q)?.takeIf { it.kind != MatchKind.FUZZY }?.let { SearchResult.Person(contact, how, it) }
+        SearchMatcher.matchPrepared(name, q)?.takeIf { it != MatchKind.FUZZY }?.let { SearchResult.Person(contact, how, it) }
     }.sortedWith(ORDER).take(max)
 
     private companion object {
-        val ORDER = compareBy<SearchResult.Named> { it.match.kind.ordinal }.thenByDescending { it.p }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+        val ORDER = compareBy<SearchResult.Named> { it.match.ordinal }.thenByDescending { it.p }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
         /** A letter or two would bring up most of the address book and of the settings. */
         const val MIN_PERSON = 2
         const val MIN_PAGE = 3

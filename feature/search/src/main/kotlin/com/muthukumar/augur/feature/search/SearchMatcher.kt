@@ -2,11 +2,8 @@ package com.muthukumar.augur.feature.search
 
 import java.text.Normalizer
 
-/** Spec: match order is label prefix > word-start > subsequence (fuzzy). */
+/** How a label matches, best first: from its start, from the start of a word, or its letters in order (fuzzy). */
 enum class MatchKind { PREFIX, WORD_START, FUZZY }
-
-/** [indices] are the matched character positions in the label, for bold highlighting. */
-data class Match(val kind: MatchKind, val indices: List<Int>)
 
 object SearchMatcher {
     // Compiled once: folding used to build a Regex for every character of every label on every
@@ -14,65 +11,50 @@ object SearchMatcher {
     private val MARKS = Regex("\\p{M}+")
 
     /**
-     * A label folded once: its folded text, where each folded character came from in the label
-     * (for highlighting), and where its word starts are. Match against this instead of refolding
-     * every label for every query.
+     * A label folded once: its folded text and where its words start. Match against this instead of
+     * refolding every label for every query.
      */
     class Prepared internal constructor(
         val label: String,
         internal val folded: String,
-        internal val from: IntArray,
         internal val wordStarts: IntArray,
     )
 
     /** Folds [label] once; reuse the result for every query. */
     fun prepare(label: String): Prepared {
         val (folded, from) = foldMapped(label)
-        return prepared(label, folded, from, label, from)
+        return prepared(label, folded, label, from)
     }
 
-    /** [folded] was folded from [source] (which starts at [sourceFrom]); [from] maps it back to [label]. */
-    private fun prepared(label: String, folded: String, from: IntArray, source: String, sourceFrom: IntArray): Prepared {
+    /** [folded] was folded from [source]; [from] says which character of it each one came from. */
+    private fun prepared(label: String, folded: String, source: String, from: IntArray): Prepared {
         val starts = ArrayList<Int>()
         for (i in 1 until folded.length) {
-            if (sourceFrom[i] != sourceFrom[i - 1] && isWordStart(source, sourceFrom[i])) starts += i
+            if (from[i] != from[i - 1] && isWordStart(source, from[i])) starts += i
         }
-        return Prepared(label, folded, from, starts.toIntArray())
+        return Prepared(label, folded, starts.toIntArray())
     }
 
     /** The trimmed query, folded for matching. Empty when the query is blank. */
     fun foldQuery(query: String): String = fold(query.trim())
 
-    fun match(label: String, query: String): Match? {
+    fun match(label: String, query: String): MatchKind? {
         val q = foldQuery(query)
         if (q.isEmpty()) return null
         return matchPrepared(prepare(label), q)
     }
 
     /** Matches [prepared] against an already folded query ([foldQuery]). */
-    fun matchPrepared(prepared: Prepared, foldedQuery: String): Match? {
+    fun matchPrepared(prepared: Prepared, foldedQuery: String): MatchKind? {
         val q = foldedQuery
         if (q.isEmpty()) return null
         val l = prepared.folded
-        val from = prepared.from
+        if (l.startsWith(q)) return MatchKind.PREFIX
+        for (i in prepared.wordStarts) if (l.startsWith(q, i)) return MatchKind.WORD_START
 
-        fun origin(range: IntRange) = range.map { from[it] }.distinct()
-
-        if (l.startsWith(q)) return Match(MatchKind.PREFIX, origin(q.indices))
-
-        for (i in prepared.wordStarts) {
-            if (l.startsWith(q, i)) return Match(MatchKind.WORD_START, origin(i until i + q.length))
-        }
-
-        val idx = ArrayList<Int>(q.length)
         var j = 0
-        for (i in l.indices) {
-            if (j < q.length && l[i] == q[j]) {
-                idx += i
-                j++
-            }
-        }
-        return if (j == q.length) Match(MatchKind.FUZZY, idx.map { from[it] }.distinct()) else null
+        for (c in l) if (j < q.length && c == q[j]) j++
+        return if (j == q.length) MatchKind.FUZZY else null
     }
 
     /** [label] folded, and for each folded character the index of the label character it came from. */
@@ -94,28 +76,28 @@ object SearchMatcher {
      * Ranks [items] for [query]: match kind first, then [score] (blended p; equal for all in M2),
      * then label A–Z. Items that don't match are dropped.
      */
-    fun <T> rank(items: List<T>, query: String, label: (T) -> String, score: (T) -> Double = { 0.0 }): List<Pair<T, Match>> =
+    fun <T> rank(items: List<T>, query: String, label: (T) -> String, score: (T) -> Double = { 0.0 }): List<Pair<T, MatchKind>> =
         rankPrepared(prepareAll(items, label), query, score)
 
     /** [rank]'s inputs with labels folded once by [prepare], for repeated queries. */
     fun <T> prepareAll(items: List<T>, label: (T) -> String): List<Pair<T, Prepared>> =
         items.map { it to prepare(label(it)) }
 
-    fun <T> rankPrepared(items: List<Pair<T, Prepared>>, query: String, score: (T) -> Double = { 0.0 }): List<Pair<T, Match>> =
+    fun <T> rankPrepared(items: List<Pair<T, Prepared>>, query: String, score: (T) -> Double = { 0.0 }): List<Pair<T, MatchKind>> =
         rankPreparedFolded(items, foldQuery(query), score)
 
     internal fun <T> rankPreparedFolded(
         items: List<Pair<T, Prepared>>,
         foldedQuery: String,
         score: (T) -> Double = { 0.0 },
-    ): List<Pair<T, Match>> {
+    ): List<Pair<T, MatchKind>> {
         if (foldedQuery.isEmpty()) return emptyList()
-        val hits = ArrayList<Triple<T, Prepared, Match>>()
+        val hits = ArrayList<Triple<T, Prepared, MatchKind>>()
         for ((item, prepared) in items) {
             matchPrepared(prepared, foldedQuery)?.let { hits += Triple(item, prepared, it) }
         }
         hits.sortWith(
-            compareBy<Triple<T, Prepared, Match>> { it.third.kind.ordinal }
+            compareBy<Triple<T, Prepared, MatchKind>> { it.third.ordinal }
                 .thenByDescending { score(it.first) }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.second.label },
         )
@@ -134,36 +116,31 @@ object SearchMatcher {
     fun prepareAction(label: String, keywords: String): PreparedAction =
         PreparedAction(label, prepare(label), preparePlain(label), keywords.split(' ').map { fold(it) })
 
-    /** [label] with punctuation dropped, its characters mapped back to [label] for highlighting. */
+    /** [label] with punctuation dropped; null when it has none. */
     private fun preparePlain(label: String): Prepared? {
-        val kept = ArrayList<Int>(label.length)
-        val plain = buildString {
-            label.forEachIndexed { i, c -> if (c.isLetterOrDigit()) { append(c); kept += i } }
-        }
+        val plain = label.filter(Char::isLetterOrDigit)
         if (plain.length == label.length) return null
-        val (folded, inPlain) = foldMapped(plain)
-        val from = IntArray(inPlain.size) { kept[inPlain[it]] }
-        return prepared(label, folded, from, plain, inPlain)
+        val (folded, from) = foldMapped(plain)
+        return prepared(label, folded, plain, from)
     }
 
     /**
      * A built-in action: its name, or its name without punctuation ("wifi" for Wi-Fi), by prefix
      * or word start; or a [PreparedAction.keywords] word by prefix from 2 letters ("torch" finds
-     * Flashlight; nothing in the name is bold then). No fuzzy: an action shouldn't crowd app
-     * results.
+     * Flashlight). No fuzzy: an action shouldn't crowd app results.
      */
-    fun matchAction(prepared: PreparedAction, foldedQuery: String): Match? {
+    fun matchAction(prepared: PreparedAction, foldedQuery: String): MatchKind? {
         val q = foldedQuery
         if (q.isEmpty()) return null
-        matchPrepared(prepared.labelPrepared, q)?.takeIf { it.kind != MatchKind.FUZZY }?.let { return it }
+        matchPrepared(prepared.labelPrepared, q)?.takeIf { it != MatchKind.FUZZY }?.let { return it }
         prepared.plainPrepared?.let { plain ->
-            matchPrepared(plain, q)?.takeIf { it.kind != MatchKind.FUZZY }?.let { return it }
+            matchPrepared(plain, q)?.takeIf { it != MatchKind.FUZZY }?.let { return it }
         }
         if (q.length < 2) return null
-        return if (prepared.keywords.any { it.startsWith(q) }) Match(MatchKind.WORD_START, emptyList()) else null
+        return if (prepared.keywords.any { it.startsWith(q) }) MatchKind.WORD_START else null
     }
 
-    fun matchAction(label: String, keywords: String, query: String): Match? {
+    fun matchAction(label: String, keywords: String, query: String): MatchKind? {
         val q = foldQuery(query)
         if (q.isEmpty()) return null
         return matchAction(prepareAction(label, keywords), q)

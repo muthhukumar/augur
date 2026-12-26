@@ -58,11 +58,10 @@ class SearchIndexTest {
         assertEquals(listOf("do"), rows("alarm 7:30"))
     }
 
-    @Test fun `wifi bolds the letters it matches in Wi-Fi`() {
+    @Test fun `wifi finds Wi-Fi`() {
         val wifi = SearchIndex(apps, emptyList(), emptyList(), contactsAllowed = true)
             .results("wifi", now) { 0.0 }.first() as SearchResult.Action
         assertEquals("Wi-Fi", wifi.label)
-        assertEquals(listOf(0, 1, 3, 4), wifi.match.indices)
     }
 
     @Test fun `people are found by name and by what to do with them`() {
