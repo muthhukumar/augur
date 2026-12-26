@@ -6,6 +6,9 @@ export JAVA_HOME
 # Tint comes from GitHub Packages (see README). LOCAL=1 builds against the Tint checkout in ../tint.
 TINT := $(if $(LOCAL),-PtintLocal,)
 
+# Prints only what went wrong; one module or test: $(GW) :feature:home:testDebugUnitTest --tests '*Home*'
+GW := $(HOME)/workspace/kit/scripts/gw
+
 .PHONY: check emu sim install apk release publish releases test androidtest replay benchmark battery
 
 check:            ## Verify the toolchain (JDK, SDK, Gradle)
@@ -25,13 +28,13 @@ install:          ## Debug build installed on the emulator (no version bump)
 	./gradlew :app:installDebug -PnoBump $(TINT)
 
 apk:              ## Debug APK
-	./gradlew :app:assembleDebug -PnoBump $(TINT)
+	$(GW) :app:assembleDebug
 
 release:          ## Signed release APK (bumps version.properties)
 	./gradlew :app:assembleRelease $(TINT)
 
 test:             ## JVM + Robolectric tests (engine, replay, data layer, ingestion, place clustering, search)
-	./gradlew :engine:test :eval:test testDebugUnitTest -PnoBump $(TINT)
+	$(GW) :engine:test :eval:test testDebugUnitTest
 
 replay:           ## The learned ranker against habit, week by week, on an exported database: make replay DB=augur.db [HOLDOUT=7d] [SLOTS=5] [ZONE=Asia/Kolkata]
 	./gradlew :eval:run -q $(TINT) --args="--db $(DB) --holdout $(or $(HOLDOUT),7d)$(if $(SLOTS), --slots $(SLOTS))$(if $(ZONE), --zone $(ZONE))"
