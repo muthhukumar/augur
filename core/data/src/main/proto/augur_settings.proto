@@ -103,6 +103,10 @@ message WallpaperSettings {
   // Opt-in calm animation: the week rises in for 600 ms each time the wallpaper is shown, within a
   // frame budget (a frame over budget ends it at the final picture). Off = drawn once, static.
   bool rhythm_rise = 3;
+  // The wallpaper of Augur's own he set on home, by its name in the code, and the number Android gave it
+  // (WallpaperManager.getWallpaperId): with another number, home has another wallpaper by now.
+  string picture = 4;
+  int32 picture_id = 5;
 }
 
 message TileSettings {
