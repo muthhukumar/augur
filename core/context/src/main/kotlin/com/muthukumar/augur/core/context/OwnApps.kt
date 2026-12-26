@@ -46,12 +46,16 @@ internal class Door(private val context: Context, private val authority: String)
 
     private val done = MutableStateFlow(0)
 
+    /** The app is on the phone and has a door. */
+    private fun isThere(): Boolean = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull() != null
+
     /**
-     * What [read] gives, asked when [visits] says he came home, unless that was a moment ago, and whenever the app says
-     * that [path] changed. Asking starts the app, so it isn't done more often than it tells something new.
+     * What [read] makes of the app's answer to [path], asked when [visits] says he came home, unless that was a moment ago,
+     * and whenever the app says that [path] changed. Asking starts the app, so it isn't done more often than it tells
+     * something new. No answer isn't "nothing": what it said last still holds then, and it is asked again next time.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun <T> live(path: String, visits: Flow<Long>, read: suspend () -> T?): Flow<T?> {
+    fun <T> live(path: String, visits: Flow<Long>, read: (Bundle) -> T?): Flow<T?> {
         var changed = 0
         val told = callbackFlow {
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -66,9 +70,12 @@ internal class Door(private val context: Context, private val authority: String)
         var seen: Pair<Int, Int>? = null
         return combine(visits, changes, ::Pair).mapLatest { (visit, change) ->
             if (last == null || change != seen || visit - asked >= FRESH_MS) {
-                read().let { last = it }
-                asked = visit
-                seen = change
+                val answer = ask(path)
+                if (answer != null) {
+                    last = if (answer.getBoolean("ready")) read(answer) else null
+                    asked = visit
+                    seen = change
+                } else if (!isThere()) last = null
             }
             last
         }.onStart { emit(null) }.distinctUntilChanged()
@@ -94,8 +101,8 @@ data class Tasks(val done: Int, val left: List<Todo>, val star: String?, val eve
 class Northstar @Inject constructor(@ApplicationContext private val context: Context) {
     private val door = Door(context, "$PKG.augur")
 
-    fun today(visits: Flow<Long>): Flow<Tasks?> = door.live("today", visits) {
-        door.read("today")?.let { b -> Tasks(b.getInt("done"), b.items("tasks").map(::todo), b.getString("star"), b.getInt("eveningFrom", EVENING)) }
+    fun today(visits: Flow<Long>): Flow<Tasks?> = door.live("today", visits) { b ->
+        Tasks(b.getInt("done"), b.items("tasks").map(::todo), b.getString("star"), b.getInt("eveningFrom", EVENING))
     }
 
     suspend fun finish(id: String): Boolean = door.does("finish", id)
@@ -132,8 +139,8 @@ data class Kept(val id: String, val title: String, val detail: String, val kind:
 class Atlas @Inject constructor(@ApplicationContext private val context: Context) {
     private val door = Door(context, "$PKG.augur")
 
-    fun tonight(visits: Flow<Long>): Flow<List<Reading>?> = door.live("tonight", visits) {
-        door.read("tonight")?.items("items")?.map { Reading(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("site").orEmpty(), it.getInt("minutes"), it.getFloat("progress"), it.getBoolean("today")) }
+    fun tonight(visits: Flow<Long>): Flow<List<Reading>?> = door.live("tonight", visits) { b ->
+        b.items("items").map { Reading(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("site").orEmpty(), it.getInt("minutes"), it.getFloat("progress"), it.getBoolean("today")) }
     }
 
     suspend fun wake() { door.wake() }
@@ -153,11 +160,9 @@ data class Vocab(val id: String, val word: String, val pos: String, val meaning:
 class Fluency @Inject constructor(@ApplicationContext private val context: Context) {
     private val door = Door(context, "$PKG.augur")
 
-    fun word(visits: Flow<Long>): Flow<Vocab?> = door.live("word", visits) {
-        door.read("word")?.let { b ->
-            fun text(key: String) = b.getString(key).orEmpty()
-            Vocab(text("id"), text("word"), text("pos"), text("meaning"), text("example"), text("said"), b.getInt("today"))
-        }
+    fun word(visits: Flow<Long>): Flow<Vocab?> = door.live("word", visits) { b ->
+        fun text(key: String) = b.getString(key).orEmpty()
+        Vocab(text("id"), text("word"), text("pos"), text("meaning"), text("example"), text("said"), b.getInt("today"))
     }
 
     /** What he answered: Fluency asks a word he knew later, and one he didn't soon. */
@@ -175,7 +180,7 @@ class Braine @Inject constructor(@ApplicationContext private val context: Contex
     private val door = Door(context, "$PKG.augur")
 
     fun game(visits: Flow<Long>): Flow<Game?> = door.live("game", visits) {
-        door.read("game")?.let { Game(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("line").orEmpty(), it.getBoolean("played")) }
+        Game(it.getString("id").orEmpty(), it.getString("title").orEmpty(), it.getString("line").orEmpty(), it.getBoolean("played"))
     }
 
     /** Opens Braine in the game itself. */
@@ -192,8 +197,8 @@ data class Updated(val pkg: String, val label: String, val version: String, val 
 class Parcel @Inject constructor(@ApplicationContext private val context: Context) {
     private val door = Door(context, "$PKG.augur")
 
-    fun updates(visits: Flow<Long>): Flow<List<Updated>?> = door.live("updates", visits) {
-        door.read("updates")?.items("items")?.map { Updated(it.getString("pkg").orEmpty(), it.getString("label").orEmpty(), it.getString("version").orEmpty(), it.getString("news").orEmpty(), it.getLong("at")) }
+    fun updates(visits: Flow<Long>): Flow<List<Updated>?> = door.live("updates", visits) { b ->
+        b.items("items").map { Updated(it.getString("pkg").orEmpty(), it.getString("label").orEmpty(), it.getString("version").orEmpty(), it.getString("news").orEmpty(), it.getLong("at")) }
     }
 
     companion object { const val PKG = "com.muthukumar.parcel" }

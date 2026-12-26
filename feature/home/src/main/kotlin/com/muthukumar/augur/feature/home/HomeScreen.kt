@@ -193,7 +193,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
             moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
             people = { People(waiters, now, hands) },
-            now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) },
+            now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) { measured.lineRests = it } },
         ) { zone ->
             when (zone) {
                 HomeZone.WIDGETS -> grid?.let { WidgetGridZone(vm.widgets, vm.widgetHost::createView, groups, it, visit, hands) }

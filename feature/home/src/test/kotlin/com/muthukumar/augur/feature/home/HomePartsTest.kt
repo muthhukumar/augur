@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.getOrNull
 import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.ToCall
 import com.muthukumar.augur.core.context.Vocab
 import com.muthukumar.augur.core.data.AwayForm
+import kotlin.math.abs
 import org.junit.Assert.assertFalse
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -191,6 +194,91 @@ class HomePartsTest {
         compose.waitForIdle()
         assertTrue(at("now:Second").left in 0f..50f)
         assertTrue(at("now:Second").height > small)
+    }
+
+    /** Every frame of the stack, standing on an edge as on home, while [change] plays: how high it is, and where its last card ends. */
+    private fun film(change: () -> Unit): List<Pair<Float, Float>> {
+        compose.mainClock.autoAdvance = false
+        change()
+        return List(60) {
+            compose.mainClock.advanceTimeByFrame()
+            val cards = compose.onAllNodes(SemanticsMatcher("card") { n -> n.config.getOrNull(SemanticsProperties.TestTag)?.let { it.startsWith("now:") || it == "stage" } == true }).fetchSemanticsNodes().map { it.boundsInRoot }
+            (compose.onNodeWithTag("stack").fetchSemanticsNode().size.height.toFloat()) to (cards.maxOfOrNull { it.bottom } ?: -1f)
+        }.also { compose.mainClock.autoAdvance = true }
+    }
+
+    private fun standing(list: () -> List<Now>, touch: NowTouch = FakeNow()) = compose.setContent {
+        AugurTheme {
+            Box(Modifier.fillMaxWidth().height(500.dp), contentAlignment = Alignment.BottomCenter) {
+                var front by remember { mutableStateOf<Any?>(null) }
+                Box(Modifier.testTag("stack")) { Things(list(), 400.dp, touch, front) { front = it } }
+            }
+        }
+    }
+
+    /** No frame goes further than a sixth of the way, and none goes back. */
+    private fun assertCalm(film: List<Pair<Float, Float>>, from: Float, to: Float) {
+        val heights = listOf(from) + film.map { it.first }
+        assertEquals(to, heights.last(), 1f)
+        heights.zipWithNext { a, b ->
+            assertTrue("jumped from $a to $b in $heights", abs(b - a) <= abs(to - from) / 6 + 2)
+            assertTrue("went back from $a to $b in $heights", if (to >= from) b >= a - 2 else b <= a + 2)
+        }
+    }
+
+    @Test fun `a thing that comes or goes moves the stack without a jump, and what is below it stands still`() {
+        var list by mutableStateOf(listOf<Now>(Now.Said("Last")))
+        standing({ list })
+        compose.onNodeWithText("Last").assertIsDisplayed()
+        fun high() = compose.onNodeWithTag("stack").fetchSemanticsNode().size.height.toFloat()
+        val one = high()
+        var film = film { list = listOf(Now.Said("New"), Now.Said("Last")) }
+        val two = high()
+        assertTrue(two > one)
+        assertCalm(film, one, two)
+        assertEquals(1, film.map { it.second }.distinct().size)
+        film = film { list = listOf(Now.Said("Last")) }
+        assertCalm(film, two, one)
+        assertEquals(1, film.map { it.second }.distinct().size)
+        film = film { list = emptyList() }
+        assertCalm(film, one, 0f)
+        compose.onNodeWithText("Last").assertDoesNotExist()
+        film = film { list = listOf(Now.Said("Last")) }
+        assertCalm(film, 0f, one)
+    }
+
+    @Test fun `a row opens where it is, and what is below it stands still`() {
+        val list = listOf(Now.Said("First"), Now.Quiet("06:45", "7 h", 1_000), Now.Said("Last"))
+        standing({ list })
+        val before = compose.onNodeWithTag("stack").fetchSemanticsNode().size.height.toFloat()
+        val film = film { compose.onNodeWithTag("now:${list[1].id}").performTouchInput { click() } }
+        assertCalm(film, before, film.last().first)
+        assertEquals(1, film.map { it.second }.distinct().size)
+        val tops = list.map { at("now:${it.id}").top }
+        assertEquals(tops.sorted(), tops)
+        assertTrue(at("now:${list[1].id}").height > at("now:First").height)
+    }
+
+    @Test fun `what takes over from the open thing takes its card`() {
+        var list by mutableStateOf(listOf<Now>(Now.Said("First"), Now.Said("Last")))
+        standing({ list })
+        val before = compose.onNodeWithTag("stack").fetchSemanticsNode().size.height.toFloat()
+        val film = film { list = listOf(Now.Said("Next"), Now.Said("Last")) }
+        assertTrue(film.all { it.first >= before - 2 })
+        compose.onNodeWithText("First").assertDoesNotExist()
+        compose.onNodeWithText("Next").assertIsDisplayed()
+    }
+
+    @Test fun `a thing that comes back while it goes stays`() {
+        var list by mutableStateOf(listOf<Now>(Now.Said("First")))
+        standing({ list })
+        compose.mainClock.autoAdvance = false
+        list = emptyList()
+        repeat(8) { compose.mainClock.advanceTimeByFrame() }
+        list = listOf(Now.Said("First"))
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("First").assertIsDisplayed()
     }
 
     @Test fun `a word hides its meaning until he asks for it, and then he answers`() {

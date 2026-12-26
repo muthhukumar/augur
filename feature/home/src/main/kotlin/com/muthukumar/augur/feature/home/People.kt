@@ -3,20 +3,26 @@ package com.muthukumar.augur.feature.home
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,13 +56,25 @@ private val FACE = 48.dp
 /** Who is waiting for an answer: their faces instead of a number on an app. The longest wait first. */
 @Composable
 internal fun People(waiters: List<Waiter>, now: Long, touch: PeopleTouch) {
-    if (waiters.isEmpty()) return
+    // Who has his answer fades where he stood, and the others close up.
+    val there = remember { mutableStateListOf<Pair<Waiter, MutableTransitionState<Boolean>>>() }
+    val still = LocalArrival.current.isCovered
+    Snapshot.withoutReadObservation {
+        val shown = waiters.take(MOST_FACES)
+        there.removeAll { (w, t) -> shown.none { it.key == w.key } && (still || t.isIdle && !t.currentState) }
+        there.forEachIndexed { i, (w, t) -> val new = shown.firstOrNull { it.key == w.key }; t.targetState = new != null; if (new != null && new != w) there[i] = new to t }
+        for (w in shown) if (there.none { it.first.key == w.key }) there += w to MutableTransitionState(still).apply { targetState = true }
+    }
+    if (there.isEmpty()) return
     val motion = Tint.motion
-    Row(Modifier.testTag("people"), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        for (w in waiters.take(MOST_FACES)) key(w.key) {
-            AnimatedVisibility(remember { MutableTransitionState(false) }.apply { targetState = true }, enter = fadeIn(motion.page()) + scaleIn(motion.page(), .8f)) {
+    Row(Modifier.testTag("people")) {
+        for ((w, there) in there) key(w.key) {
+            AnimatedVisibility(
+                there, enter = fadeIn(motion.page()) + scaleIn(motion.page(), .8f) + expandHorizontally(motion.page(), clip = false),
+                exit = fadeOut(motion.page()) + scaleOut(motion.page(), .8f) + shrinkHorizontally(motion.page(), clip = false),
+            ) {
                 Box(
-                    Modifier.size(FACE + 4.dp).pressable { touch.open(w) }
+                    Modifier.padding(end = 16.dp).size(FACE + 4.dp).pressable(enabled = there.targetState) { touch.open(w) }
                         .semantics(mergeDescendants = true) { contentDescription = "${w.name} is waiting, ${ago(now - w.sinceTs)}" }.testTag("waiter:${w.name}"),
                     contentAlignment = Alignment.Center,
                 ) {

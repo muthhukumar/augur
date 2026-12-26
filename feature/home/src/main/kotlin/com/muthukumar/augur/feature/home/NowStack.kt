@@ -4,11 +4,11 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -50,13 +50,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -65,9 +67,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.Installing
 import com.muthukumar.augur.core.context.OngoingKind
@@ -89,7 +93,9 @@ import dev.tint.Tint
 import dev.tint.TintIcon
 import dev.tint.pressable
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** What the things above the suggested apps do. */
 internal interface NowTouch : DayTouch {
@@ -111,20 +117,23 @@ private val MUSIC_HEIGHT = 114.dp
 internal val OPEN_HEIGHT = 136.dp
 private val ROW_HEIGHT = 61.dp
 private val CHOICE_HEIGHT = 48.dp
-/** This much more than usual, and a card has opened further. */
-private val GROWN = 32.dp
+/** About how much higher an unfolded card is. */
+private val UNFOLDS = 100.dp
 /** He asked for at most three. */
 private const val MOST = 3
 
 /** What was last shown, for as long as it takes to leave. */
 private class Leaving(var now: Now? = null)
 
+/** Between two cards. */
+private val CARD_GAP = 3.dp
+
 /**
  * What is going on now, above the suggested apps: the music in a card of its own when [room] allows it, and at
- * most three other things as a stack.
+ * most three other things as a stack. [onRests] hears how high it will be once nothing moves any more.
  */
 @Composable
-internal fun NowStack(things: List<Now>, room: Dp, touch: NowTouch) {
+internal fun NowStack(things: List<Now>, room: Dp, touch: NowTouch, onRests: (Int) -> Unit = {}) {
     val music = things.firstOrNull { it is Now.Playing || it is Now.Listen }
     val rest = things.filter { it !== music }
     // How high the card really is for this song: a long name can take the room it had.
@@ -137,16 +146,25 @@ internal fun NowStack(things: List<Now>, room: Dp, touch: NowTouch) {
     val shown = remember { Leaving() }
     if (music != null) shown.now = music
     val motion = Tint.motion
-    val here = LocalArrival.current.isNow
-    Column(Modifier.fillMaxWidth()) {
+    val arrival = LocalArrival.current
+    val here = arrival.isCovered
+    val pile = remember { Pile() }
+    val apart by animateDpAsState(if (rest.isEmpty()) 0.dp else 8.dp, if (here) snap() else motion.page(), label = "apart")
+    Column(
+        Modifier.fillMaxWidth().layout { stack, constraints ->
+            val all = stack.measure(constraints)
+            onRests(pile.rests(CARD_GAP.roundToPx()) + if (card) (height + if (rest.isEmpty()) 0.dp else 8.dp).roundToPx() else 0)
+            layout(all.width, all.height) { all.place(0, 0) }
+        },
+    ) {
         AnimatedVisibility(
             card,
-            enter = if (here) EnterTransition.None else fadeIn(motion.page()) + expandVertically(motion.page(), Alignment.Bottom),
-            exit = if (here) ExitTransition.None else fadeOut(motion.page()) + shrinkVertically(motion.page(), Alignment.Bottom),
+            enter = if (here) EnterTransition.None else fadeIn(motion.page()) + expandVertically(motion.page(), Alignment.Top),
+            exit = if (here) ExitTransition.None else fadeOut(motion.page()) + shrinkVertically(motion.page(), Alignment.Top),
         ) {
-            shown.now?.let { MusicCard(it, touch, Modifier.padding(bottom = if (rest.isEmpty()) 0.dp else 8.dp).onSizeChanged { height = with(density) { it.height.toDp() } }) }
+            shown.now?.let { MusicCard(it, touch, Modifier.padding(bottom = apart).onSizeChanged { height = with(density) { it.height.toDp() } }) }
         }
-        Things(if (card) rest else things, room - STACK_GAP - if (card) height + 8.dp else 0.dp, touch, front) { front = it }
+        Things(if (card) rest else things, room - STACK_GAP - if (card) height + 8.dp else 0.dp, touch, front, pile) { front = it }
     }
 }
 
@@ -156,43 +174,105 @@ private fun openOf(things: List<Now>, front: Any?): Now? = things.firstOrNull { 
 /** About how high [now] is when it is open. */
 private fun heightOf(now: Now): Dp = if (now is Now.Choose) OPEN_HEIGHT + CHOICE_HEIGHT * now.tasks.size else OPEN_HEIGHT
 
-/** The things as a stack: the first is open and says it all, with its button; the others are rows. Swipe one away when you've seen it. */
-@OptIn(ExperimentalSharedTransitionApi::class)
+/** The things as a stack: one is open and says it all, with its button; the others are rows. Swipe one away when you've seen it. */
 @Composable
-internal fun Things(things: List<Now>, room: Dp, touch: NowTouch, front: Any?, onFront: (Any) -> Unit) {
-    if (things.isEmpty()) return
-    val open = openOf(things, front)!!
-    // Cards are about as high as [heightOf] says; a task asking when it should come back opens further, and leaves room for fewer rows.
+internal fun Things(things: List<Now>, room: Dp, touch: NowTouch, front: Any?, pile: Pile = remember { Pile() }, onFront: (Any) -> Unit) {
+    val open = openOf(things, front)
+    // Cards are about as high as [heightOf] says. One he unfolds leaves room for fewer rows, and they make it as it unfolds, not after.
     val density = LocalDensity.current
-    var height by remember(open.id) { mutableStateOf(heightOf(open)) }
+    var tall by remember(open?.id) { mutableStateOf(0.dp) }
+    val height = open?.let { if (pile.wide(it.id)) maxOf(tall, OPEN_HEIGHT + UNFOLDS) else heightOf(it) } ?: 0.dp
     val rows = ((room - height) / ROW_HEIGHT).toInt().coerceIn(0, MOST - 1)
-    val shown = listOf(open) + things.filter { it.id != open.id }.take(rows)
-    val motion = Tint.motion
-    val arrival = LocalArrival.current
+    val shown = things.take(rows + 1).let { if (open == null || open in it) it else it.dropLast(1) + open }
+    pile.show(shown, open?.id, still = LocalArrival.current.isCovered)
+    if (pile.cards.isEmpty()) return
     OnGround {
-        LookaheadScope {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                shown.forEachIndexed { i, now ->
-                    key(now.id) {
-                        val there = remember { Animatable(0f) }
-                        LaunchedEffect(Unit) { there.animateTo(1f, arrival.spec(motion.page())) }
-                        val top = if (i == 0) 24.dp else 7.dp
-                        val bottom = if (i == shown.lastIndex) 24.dp else 7.dp
-                        val shape = RoundedCornerShape(top, top, bottom, bottom)
-                        SwipeAway(
-                            Modifier.fillMaxWidth().animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> arrival.spec(motion.page()) }).graphicsLayer { alpha = there.value },
-                            onAway = { touch.dismiss(now) },
-                        ) { if (i == 0) Box(Modifier.onSizeChanged { s -> if (now is Now.Do || now is Now.Word) height = with(density) { s.height.toDp() }.takeIf { it > OPEN_HEIGHT + GROWN } ?: OPEN_HEIGHT }) { OpenThing(now, shape, room, touch) } else ThingRow(now, shape, touch) { onFront(now.id) } }
-                    }
-                }
+        Column(Modifier.fillMaxWidth()) {
+            for (card in pile.cards) key(card) {
+                ThingCard(card, pile, room, touch, onFront) { tall = with(density) { it.toDp() } }
             }
         }
     }
 }
 
-/** The colour of what a thing is about. */
 @Composable
-private fun groundOf(now: Now, touch: NowTouch): Ground {
+private fun ThingCard(card: Card, pile: Pile, room: Dp, touch: NowTouch, onFront: (Any) -> Unit, onTall: (Int) -> Unit) {
+    val stiffness = Tint.motion.pageStiffness
+    LaunchedEffect(card, card.move) {
+        card.run(spring(dampingRatio = 1f, stiffness = stiffness, visibilityThreshold = .0005f))
+        if (!card.here) pile.drop(card)
+    }
+    val face = card.face
+    val now = face.now
+    val color by animateColorAsState(groundOf(now, face.look, touch).color, Tint.motion.page(), label = "ground")
+    val opens = when (face.look) {
+        Look.STAGE -> false
+        Look.OPEN -> now !is Now.Arriving && now !is Now.NamePlace && now !is Now.Choose && now !is Now.Quiet
+        Look.ROW -> now !is Now.Arriving
+    }
+    // A row that is about nothing but itself unfolds; the others do what their button would.
+    val unfolds = face.look == Look.ROW && (now is Now.NamePlace || now is Now.Do || now is Now.Word || now is Now.Choose || now is Now.Close || now is Now.Quiet)
+    SwipeAway(
+        // The gap closes with what is on either side of it.
+        Modifier.fillMaxWidth().layout { box, constraints ->
+            val it = box.measure(constraints)
+            val at = pile.cards.indexOf(card)
+            val below = (at + 1..pile.cards.lastIndex).maxOfOrNull { i -> pile.cards[i].part } ?: 0f
+            layout(it.width, it.height + (CARD_GAP.toPx() * min(card.part, below)).roundToInt()) { it.place(0, 0) }
+        },
+        onAway = { card.pushed = true; touch.dismiss(now) },
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .then(if (card.here) Modifier else Modifier.untouchable().clearAndSetSemantics { })
+                .pressable(enabled = card.here && opens, scale = .98f, onLongClick = if (face.look == Look.OPEN && now is Now.Do && now.mark == null) { { face.unfolded = true } } else null) {
+                    if (unfolds) onFront(now.id) else touch.open(now)
+                }
+                .testTag(if (face.look == Look.STAGE) "stage" else "now:${now.id}")
+                .graphicsLayer {
+                    val at = pile.cards.indexOf(card)
+                    fun corner(others: IntRange) = lerp(24.dp.toPx(), 7.dp.toPx(), others.maxOfOrNull { i -> pile.cards[i].part } ?: 0f)
+                    val top = corner(0..<at)
+                    val bottom = corner(at + 1..pile.cards.lastIndex)
+                    shape = RoundedCornerShape(top, top, bottom, bottom)
+                    clip = true
+                    alpha = smooth(0f, .3f, card.part)
+                }
+                .drawBehind { drawRect(color) },
+        ) {
+            Layout(
+                content = {
+                    for (f in listOfNotNull(card.before, face)) key(f) {
+                        val old = f !== face
+                        val ground = groundOf(f.now, f.look, touch)
+                        Box(Modifier.fillMaxWidth().then(if (old) Modifier.untouchable().clearAndSetSemantics { } else Modifier).graphicsLayer { alpha = if (old) card.showed else card.shows }) {
+                            when (f.look) {
+                                Look.ROW -> ThingRow(f.now, touch)
+                                Look.STAGE -> (f.now as Now.Close).closing?.let { Stage(it, ground.copy(color = color), room, touch) }
+                                Look.OPEN -> Box(Modifier.onSizeChanged { if (!old && f.wide) onTall(it.height) }) { OpenThing(f, ground, touch) }
+                            }
+                        }
+                    }
+                },
+            ) { faces, constraints ->
+                val all = faces.map { it.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)) }
+                card.whole = all.last().height
+                layout(constraints.maxWidth, card.height.roundToInt()) { all.forEach { it.place(0, 0) } }
+            }
+        }
+    }
+}
+
+/** What is on its way out can't be touched any more. */
+private fun Modifier.untouchable(): Modifier = pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } }
+
+/** The colour of what a thing is about. A row is quiet, whatever it is about. */
+@Composable
+private fun groundOf(now: Now, look: Look, touch: NowTouch): Ground {
+    val closing = (now as? Now.Close)?.closing
+    val plain = Ground(Tint.colors.surface, Tint.colors.ink, Tint.colors.ink2)
+    if (look == Look.ROW) return plain
+    if (look == Look.STAGE) return if (closing?.asks == true) Grounds.wrong else plain
     val app = appOf(now)
     val hue = app?.let { rememberAppHue(it.key) { px -> touch.icon(it, px) } }
     return when {
@@ -245,21 +325,10 @@ private fun source(now: Now): String = (if (now is Now.Choose) "Good morning" el
 }
 
 @Composable
-private fun OpenThing(now: Now, shape: Shape, room: Dp, touch: NowTouch) {
-    val ground = groundOf(now, touch)
-    val color by animateColorAsState(ground.color, Tint.motion.page(), label = "ground")
+private fun OpenThing(face: Face, ground: Ground, touch: NowTouch) {
+    val now = face.now
     val (title, detail) = words(now)
-    if (now is Now.Close && now.closing != null) return Stage(now.closing, shape, room, touch)
-    // When a task should come back is asked in its card.
-    var asking by remember(now.id) { mutableStateOf(false) }
-    var turned by remember(now.id) { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().pressable(
-            enabled = now !is Now.Arriving && now !is Now.NamePlace && now !is Now.Choose && now !is Now.Quiet, scale = .98f,
-            onLongClick = if (now is Now.Do && now.mark == null) { { asking = true } } else null,
-        ) { touch.open(now) }
-            .testTag("now:${now.id}").clip(shape).background(color).padding(start = 18.dp, end = 14.dp, top = 15.dp, bottom = 14.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 15.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Mark(now, 18.dp, ground.ink, touch)
             Text(source(now), style = Tint.type.label, color = ground.ink2, maxLines = 1)
@@ -269,13 +338,13 @@ private fun OpenThing(now: Now, shape: Shape, room: Dp, touch: NowTouch) {
             color = ground.ink, maxLines = 2, modifier = Modifier.padding(top = 8.dp, end = 4.dp),
         )
         Picture(now, ground, touch)
-        if (now is Now.Word) Meaning(turned || now.told != null, now.word, ground)
-        if (now is Now.Do) GiveBack(asking && now.mark == null, now, ground, touch)
+        if (now is Now.Word) Meaning(face.wide, now.word, ground)
+        if (now is Now.Do) GiveBack(face.wide, now, ground, touch)
         Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(detail.orEmpty(), style = Tint.type.caption, color = ground.ink2, maxLines = 2, modifier = Modifier.weight(1f))
             when (now) {
-                is Now.Do -> DoActions(now, ground, touch, asking) { asking = !asking }
-                is Now.Word -> WordActions(now, ground, touch, turned) { turned = true }
+                is Now.Do -> DoActions(now, ground, touch, face.unfolded) { face.unfolded = !face.unfolded }
+                is Now.Word -> WordActions(now, ground, touch, face.unfolded) { face.unfolded = true }
                 else -> Actions(now, ground, touch)
             }
         }
@@ -337,12 +406,11 @@ private fun Part(from: Float, to: Float, ground: Ground, height: Dp, modifier: M
 
 /** A thing that waits its turn: a tap does it, as its button would. */
 @Composable
-private fun ThingRow(now: Now, shape: Shape, touch: NowTouch, onOpen: () -> Unit) {
+private fun ThingRow(now: Now, touch: NowTouch) {
     val c = Tint.colors
     val (title, detail) = words(now)
     Row(
-        Modifier.fillMaxWidth().pressable(enabled = now !is Now.Arriving, scale = .98f) { if (now is Now.NamePlace || now is Now.Do || now is Now.Word || now is Now.Choose || now is Now.Close || now is Now.Quiet) onOpen() else touch.open(now) }
-            .testTag("now:${now.id}").clip(shape).background(c.surface).heightIn(min = 58.dp).padding(start = 12.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 12.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         RoundMark(now, touch)
@@ -368,7 +436,7 @@ private fun RoundMark(now: Now, touch: NowTouch) {
         is Now.Arriving -> ArrivingIcon(now.app, size)
         is Now.Playing, is Now.Listen -> Cover(now, size, touch)
         else -> {
-            val ground = groundOf(now, touch)
+            val ground = groundOf(now, Look.OPEN, touch)
             Box(Modifier.size(size).clip(CircleShape).background(ground.color), contentAlignment = Alignment.Center) { Mark(now, 20.dp, ground.ink, touch) }
         }
     }
@@ -493,6 +561,8 @@ internal fun habit(u: Usual): String =
 
 private fun megabytes(bytes: Long): String = if (bytes < 10_000_000) "%.1f MB".format(bytes / 1e6) else "${bytes / 1_000_000} MB"
 
+private const val STAYS_MS = 1_000L
+
 /** Follows a sideways finger and goes past a third of its width, or with a flick. */
 @Composable
 internal fun SwipeAway(modifier: Modifier, onAway: () -> Unit, content: @Composable () -> Unit) {
@@ -514,10 +584,11 @@ internal fun SwipeAway(modifier: Modifier, onAway: () -> Unit, content: @Composa
                 onDragStopped = { v ->
                     val away = past || abs(v) > 2000f
                     past = false
-                    try {
-                        animate(x, if (!away) 0f else if (x + v * .05f < 0) -width else width, v, motion.page()) { value, _ -> x = value }
-                    } finally {
-                        if (away) onAway() // a new touch can cut the animation short; the decision stands
+                    if (away) onAway() // at once: what is around it closes up while it slides out
+                    animate(x, if (!away) 0f else if (x + v * .05f < 0) -width else width, v, motion.page()) { value, _ -> x = value }
+                    if (away) {
+                        delay(STAYS_MS)
+                        animate(x, 0f, animationSpec = motion.page()) { value, _ -> x = value } // still here, so it is still wanted
                     }
                 },
             )
