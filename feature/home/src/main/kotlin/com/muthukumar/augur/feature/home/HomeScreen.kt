@@ -1,5 +1,6 @@
 package com.muthukumar.augur.feature.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -58,9 +60,15 @@ import com.muthukumar.augur.core.design.HomeTheme
 import com.muthukumar.augur.core.design.HomeTone
 import com.muthukumar.augur.core.design.rememberAugurHaptics
 import com.muthukumar.augur.feature.search.SearchScreen
+import com.muthukumar.augur.feature.search.warmSearch
 import dev.tint.Tint
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+/** How long home is there before it loads what search will need. */
+private const val AT_REST_MS = 1500L
 
 /** What lies over the wallpaper behind search: his picture stays, and words on it can be read. */
 private val VEIL = Color(0xFF020806).copy(alpha = .83f)
@@ -88,9 +96,18 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
         }
     }
 
+    val density = LocalDensity.current
+    LaunchedEffect(hands, density) { delay(AT_REST_MS); warmSearch(hands.search, density) }
+
     HomeTheme(tone) {
         val layout by vm.layout.collectAsStateWithLifecycle()
-        val aside = rememberAside(Tint.motion, haptics, layout.putAway, onChange = vm::putAway)
+        val now by vm.now.collectAsStateWithLifecycle()
+        val aside = rememberAside(haptics, layout.formOn(dayOf(now)), layout.putAway, onChange = vm::putAway)
+        // His wish: it starts put away, a tap opens it, and it goes back by itself: when something was opened, on Back and on the home button.
+        val starts by rememberUpdatedState(layout.startsAway)
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (starts) aside.rest() }
+        LaunchedEffect(aside) { vm.pressed.collect { if (starts) aside.settle(away = true) } }
+        BackHandler(starts && !aside.isAway && cover == Cover.None && held == null) { aside.settle(away = true) }
         // Search stands on the wallpaper itself, so home makes room for it.
         val here by animateFloatAsState(if (cover == Cover.Search) 0f else 1f, Tint.motion.page(), label = "here")
         val covered by remember { derivedStateOf { here == 0f } }
@@ -101,9 +118,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
     }
     AugurTheme {
         val motion = Tint.motion
-        val veil by animateFloatAsState(if (cover == Cover.Search) 1f else 0f, motion.page(), label = "veil")
+        val veil = animateFloatAsState(if (cover == Cover.Search) 1f else 0f, motion.page(), label = "veil")
         val dim = Tint.colors.let { if (it.isDark) VEIL else it.bg.copy(alpha = .9f) }
-        if (veil > 0f) Box(Modifier.fillMaxSize().drawBehind { drawRect(dim, alpha = veil) })
+        Box(Modifier.fillMaxSize().drawBehind { if (veil.value > 0f) drawRect(dim, alpha = veil.value) })
         AnimatedVisibility(
             cover == Cover.Search,
             enter = slideInVertically(motion.page()) { it / 5 } + fadeIn(motion.page()),
@@ -147,7 +164,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     // Where the bars are, shown or not: the lock screen hides them, and home would shift when they come back after an unlock.
     val statusBar = WindowInsets.statusBarsIgnoringVisibility.getTop(density)
     val navigationBar = WindowInsets.navigationBarsIgnoringVisibility.getBottom(density)
-    LaunchedEffect(aside, screen, navigationBar) { aside.bubble = with(density) { Offset(screen.width - 62.dp.toPx(), screen.height - navigationBar - 66.dp.toPx()) } }
+    LaunchedEffect(aside, screen, navigationBar) { aside.place = with(density) { Offset(screen.width - 62.dp.toPx(), screen.height - navigationBar - 66.dp.toPx()) } }
     // The wallpaper draws its picture in the free band, once things have settled: all of the screen while home is put away.
     LaunchedEffect(measured.freeTop, measured.freeBottom, moving, aside.isAway) {
         if (moving) return@LaunchedEffect
@@ -188,9 +205,9 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
                 HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands, alone = layout.search == SearchPosition.TOP)
             }
         }
-        // Who wrote, and who to call: the bubble lights up for them, and TalkBack says who.
+        // Who wrote, and who to call: it lights up for them, and TalkBack says who.
         val called = remember(waiters, callers) { buildSet { waiters.forEach { add("${it.name} is waiting") }; callers.forEach { if (it.missedTs != null) add("${it.friend.name} called") else if (it.due) add("${it.friend.name}, about when you usually talk") } } }
-        if (!covered) Bubble(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) })
+        if (!covered) PutAway(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) }, onHold = { vm.hold(Held.Away(it)) })
         drag.item?.let { carried ->
             val size = 58.dp
             val half = with(density) { size.toPx() / 2 }
@@ -228,6 +245,9 @@ private fun Gaps(zone: HomeZone, hands: HomeHands, content: @Composable () -> Un
         propagateMinConstraints = true,
     ) { content() }
 }
+
+/** The day [now] is on, counted from 1970, where he is. */
+internal fun dayOf(now: Long): Long = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
 
 /** The wallpaper darkens (or lightens) behind home's lower half, as much as its colours need. */
 @Composable

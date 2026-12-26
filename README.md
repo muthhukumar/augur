@@ -34,13 +34,17 @@ permissions.
   task for now (done, or given back in an hour, this evening, when you're home), asks in the morning which one matters
   most, and offers what you saved to read at night. "Close the day" moves what's left to tomorrow, checks the alarm and
   turns the phone quiet and grey until it rings. The hours are yours, learned from when you put the phone away.
+- **Small things from your own apps** — a word from Fluency in the morning, answered on home; Braine's next game in the
+  evening until you have played one; and one line when Parcel has updated an app, with what is new in it.
 - **People you call** — you choose who, Augur learns when from the phone's call log. At the time you usually
   talk, or after a missed call, that person opens up with a call button. A tap on a face calls.
 - **People, not numbers** — who is waiting for an answer, by face.
 - **Your own limits** — a daily number of opens per app, set by dragging a line over your last 14 days. The
   disc fills up through the day and turns red past it. Nothing is ever blocked.
-- **Out of the way** — pinch home and all of it goes into a glass bubble in the corner, so the wallpaper is
-  free. It stays there, hovering, until you tap the bubble, which lights up when someone writes or it is time to call.
+- **Out of the way** — pinch home and all of it goes into a corner, so the wallpaper is free: into a glass bubble,
+  a black hole that sucks it in, or a black cat in its pool. Each has its own way in and out, and lights up when someone
+  writes or it is time to call. A tap opens home again; holding it chooses another, or a different one every day. Home can
+  also always start put away: it opens on a tap and goes back once you have opened something.
 - **Music** — what plays, with its cover, a bar to seek and the controls. It goes ten minutes after the
   music stops, and offers itself when and where you usually listen, saying how often that was.
 - **Search that does things** — "alarm 7:30", "timer 10", "call Amma", "12*7", switches like Wi-Fi, and

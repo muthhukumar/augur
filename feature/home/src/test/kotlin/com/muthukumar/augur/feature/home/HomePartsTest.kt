@@ -9,6 +9,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.ToCall
+import com.muthukumar.augur.core.context.Vocab
+import com.muthukumar.augur.core.data.AwayForm
 import org.junit.Assert.assertFalse
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -161,6 +163,7 @@ class HomePartsTest {
         override fun play(now: Now) { did += "play" }
         override fun skip(ahead: Boolean) { did += if (ahead) "next" else "previous" }
         override fun seek(ms: Long) { did += "seek ${ms / 1000}" }
+        override fun answer(word: Now.Word, knew: Boolean) { did += if (knew) "knew ${word.word.word}" else "again ${word.word.word}" }
         override fun finish(task: Now.Do) { did += "finish ${task.task.id}" }
         override fun undo(task: Now.Do) { did += "undo ${task.task.id}" }
         override fun back(task: Now.Do, at: BackWhen) { did += "back ${at.says}" }
@@ -187,6 +190,26 @@ class HomePartsTest {
         compose.waitForIdle()
         assertTrue(at("now:Second").left in 0f..50f)
         assertTrue(at("now:Second").height > small)
+    }
+
+    @Test fun `a word hides its meaning until he asks for it, and then he answers`() {
+        val touch = FakeNow()
+        val vocab = Vocab("7", "ephemeral", "adjective", "Lasting a short time", "", "", 0)
+        var told by mutableStateOf<Told?>(null)
+        things({ listOf(Now.Said("First"), Now.Word(vocab, null, told, 1)) }, touch)
+        compose.onNodeWithText("ephemeral").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Lasting a short time").assertDoesNotExist()
+        compose.onNodeWithText("Knew it").assertDoesNotExist()
+        compose.onNodeWithText("Show").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Lasting a short time").assertIsDisplayed()
+        compose.onNodeWithText("Again").performTouchInput { click() }
+        assertEquals(listOf("again ephemeral"), touch.did)
+        told = Told.AGAIN
+        compose.waitForIdle()
+        compose.onNodeWithText("Fluency brings it back soon").assertIsDisplayed()
+        compose.onNodeWithText("Again").assertDoesNotExist()
     }
 
     @Test fun `a short swipe leaves a thing where it was`() {
@@ -291,21 +314,25 @@ class HomePartsTest {
 
     // ------------------------------------------------------------ out of the wallpaper's way
 
+    private var shownForm by mutableStateOf(AwayForm.BUBBLE)
+    private lateinit var pinched: Aside
+
     @Test fun `a pinch puts home away, and only the bubble opens it again`() {
         lateinit var aside: Aside
         val said = mutableListOf<Boolean>()
         var opened = 0
+        var held = 0
         compose.setContent {
             AugurTheme {
-                aside = rememberAside(Tint.motion, rememberAugurHaptics(), away = false) { said += it }
-                aside.bubble = with(LocalDensity.current) { Offset(200.dp.toPx(), 200.dp.toPx()) }
+                aside = rememberAside(rememberAugurHaptics(), AwayForm.BUBBLE, away = false) { said += it }
+                aside.place = with(LocalDensity.current) { Offset(200.dp.toPx(), 200.dp.toPx()) }
                 CompositionLocalProvider(LocalAside provides aside) {
                     Box(Modifier.size(300.dp).testTag("page").pinchedAside(aside) {}) {
                         Layout({ Box(Modifier.gathered().size(300.dp).testTag("app").holdable({ opened++ }, {})) }) { parts, c ->
                             val app = parts.single().measure(c)
                             layout(app.width, app.height) { if (!aside.isGone) app.place(0, 0) }
                         }
-                        Bubble(aside, setOf("Asha called")) { aside.settle(away = false) }
+                        PutAway(aside, setOf("Asha called"), { aside.settle(away = false) }, { held++ })
                     }
                 }
             }
@@ -325,18 +352,62 @@ class HomePartsTest {
         compose.waitForIdle()
         assertTrue("a tap or a pinch on the wallpaper leaves it away", aside.isAway && aside.isGone)
         assertEquals("no app under the fingers opened", 0, opened)
-        compose.onNodeWithTag("bubble").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Home is put away. Asha called"))).performTouchInput { click() }
+        compose.onNodeWithTag("away").performTouchInput { longClick() }
+        assertEquals("holding it asks what it should be", 1, held)
+        assertTrue(aside.isAway)
+        compose.onNodeWithTag("away").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Home is put away. Asha called"))).performTouchInput { click() }
         compose.waitForIdle()
         assertEquals(0f, aside.progress, .01f)
         assertEquals(listOf(true, false), said)
-        compose.onNodeWithTag("bubble").assertDoesNotExist()
+        compose.onNodeWithTag("away").assertDoesNotExist()
         compose.onNodeWithTag("app").performTouchInput { click() }
         assertEquals(1, opened)
     }
 
+    @Test fun `however quick the pinch, home takes its time to go in`() {
+        for (form in AwayForm.entries) {
+            lateinit var aside: Aside
+            compose.mainClock.autoAdvance = false
+            shownForm = form
+            if (form == AwayForm.BUBBLE) compose.setContent {
+                AugurTheme {
+                    val it = rememberAside(rememberAugurHaptics(), shownForm, away = false) { }
+                    pinched = it
+                    Box(Modifier.size(300.dp).testTag("page").pinchedAside(it) {})
+                }
+            }
+            compose.mainClock.advanceTimeByFrame()
+            aside = pinched
+            compose.onNodeWithTag("page").performTouchInput { pinch(center - Offset(width * .45f, 0f), center - Offset(width * .1f, 0f), center + Offset(width * .45f, 0f), center + Offset(width * .1f, 0f), 60) }
+            assertTrue(aside.isAway)
+            compose.mainClock.advanceTimeBy(400)
+            assertTrue("$form: still on its way", aside.progress in .3f..<.8f && !aside.isGone)
+            compose.mainClock.advanceTimeBy(900)
+            assertTrue("$form: all of it is in", aside.isGone)
+            compose.runOnIdle { aside.settle(away = false) }
+            compose.mainClock.advanceTimeBy(300)
+            assertTrue("$form: and out it comes the same way", aside.progress in .3f..<.9f)
+            compose.mainClock.advanceTimeBy(900)
+            assertTrue(aside.isWhole)
+        }
+    }
+
+    @Test fun `home that starts put away is put away again when he leaves`() {
+        lateinit var aside: Aside
+        val said = mutableListOf<Boolean>()
+        compose.setContent { AugurTheme { aside = rememberAside(rememberAugurHaptics(), AwayForm.HOLE, away = true) { said += it } } }
+        compose.runOnIdle { aside.settle(away = false) }
+        compose.waitForIdle()
+        assertTrue(aside.isWhole)
+        compose.runOnIdle { aside.rest() }
+        compose.waitForIdle()
+        assertTrue(aside.isGone)
+        assertEquals(listOf(false, true), said)
+    }
+
     @Test fun `home comes back the way he left it`() {
         lateinit var aside: Aside
-        compose.setContent { AugurTheme { aside = rememberAside(Tint.motion, rememberAugurHaptics(), away = true) { } } }
+        compose.setContent { AugurTheme { aside = rememberAside(rememberAugurHaptics(), AwayForm.CAT, away = true) { } } }
         compose.waitForIdle()
         assertTrue(aside.isAway && aside.isGone)
     }

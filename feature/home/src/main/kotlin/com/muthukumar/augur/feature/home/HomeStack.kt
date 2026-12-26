@@ -72,7 +72,7 @@ internal fun HomeStack(
             for (z in zones) if (z != HomeZone.WIDGETS) key(Pane(z)) { Box(Modifier.layoutId(Pane(z)).clears().glass(PANE_SHAPE)) }
             Box(Modifier.layoutId(HAIRLINE).clears().background(Tint.colors.ink.copy(alpha = .15f)))
             for (z in zones) key(z) {
-                // Apps and faces go into the bubble one by one, these two as a whole.
+                // Apps and faces are put away one by one, these two as a whole.
                 val whole = if (z == HomeZone.WIDGETS || z == HomeZone.SEARCH) Modifier.gathered() else Modifier
                 Box(Modifier.layoutId(z).then(whole), propagateMinConstraints = true) { zone(z) }
             }
