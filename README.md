@@ -10,7 +10,7 @@ need. Everything runs on the device; the app makes no network calls at all.
 >
 > - There is **no public instance**, no sign-up, and no account you can use.
 > - I **do not provide** credentials, API keys, or access to anything of mine.
-> - I **do not publish an APK** for general use. You build the app yourself.
+> - Prebuilt APKs may be published under [Releases](https://github.com/muthhukumar/augur/releases), signed with my key and provided as-is. You can also build the app yourself.
 > - It is provided **as-is**: no uptime, support, or update guarantee.
 >
 > Augur is fully offline, so there is nothing to connect. Build it, install it, set it as your home
@@ -93,21 +93,22 @@ Android app ──► encrypted Room database (events, context, predictions)
 ## Build and install
 
 ```bash
-git clone https://github.com/muthhukumar/augur-oss.git
-cd augur-oss
+git clone https://github.com/muthhukumar/augur.git
+git clone https://github.com/muthhukumar/tint.git
+cd augur
 
 # Recommended: change app/build.gradle.kts
 #   applicationId = "com.muthukumar.augur"
 # to something you own.
 
-./gradlew assembleDebug -PtintLocal
+./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Tint is a private package on GitHub. `-PtintLocal` builds against a checkout of it in `../tint`
-(`make apk LOCAL=1`). Without it Gradle needs a token with `read:packages`, from
-`TINT_PACKAGES_TOKEN`, the `gpr.key` property or `gh auth token`; CI uses the
-`TINT_PACKAGES_TOKEN` repo secret.
+Tint is an MIT-licensed design system at [muthhukumar/tint](https://github.com/muthhukumar/tint).
+Gradle builds against the Tint checkout in `../tint` when it is present (`-PtintLocal` also forces
+it). Without that checkout it falls back to the published `dev.tint:tint` package on GitHub
+Packages, which needs a token with `read:packages`.
 
 To look at home without a phone: `make sim LOCAL=1`, with your own history as `DB=augur.db`.
 
@@ -120,7 +121,7 @@ keyAlias=…
 keyPassword=…
 ```
 
-then `./gradlew assembleRelease -PtintLocal`.
+then `./gradlew assembleRelease`.
 
 After installing, open **Settings → Apps → Default apps → Home app** and choose Augur. Without that
 it cannot act as a launcher.
@@ -174,11 +175,11 @@ icon so users do not confuse it with mine.
 
 ## Security
 
-This is a personal project published as a template. There is no server and no secret to protect.
+This is a personal project published as open source. There is no server and no secret to protect.
 If you find a security problem in the code, please report it privately with GitHub's
 [private vulnerability reporting](../../security/advisories/new) rather than in a public issue.
 
 ## Contributing
 
-This is a personal project published as a template. **I am not accepting pull requests or feature
+This is a personal project published as open source. **I am not accepting pull requests or feature
 requests**, and issues are not monitored. Fork it and make it your own. That is what it is for.

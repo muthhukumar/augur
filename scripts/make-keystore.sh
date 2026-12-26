@@ -5,7 +5,7 @@ set -euo pipefail
 
 APP_NAME="${1:-}"
 if [ -z "$APP_NAME" ]; then
-  echo "usage: $0 <app-name>   (e.g. $0 sweepr)" >&2
+  echo "usage: $0 <app-name>   (e.g. $0 myapp)" >&2
   exit 1
 fi
 

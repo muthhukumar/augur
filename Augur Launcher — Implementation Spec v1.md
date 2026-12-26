@@ -19,7 +19,7 @@ Before choosing, check the shortlist against the Play Store and existing launche
 
 ## Scope
 
-v1 is a complete, single-user Android home app that predicts apps, shortcuts and widgets on-device, measures itself, and turns on only the models that prove themselves. The reasoning behind every decision is in the [design doc]((internal design link removed)); this spec says what to build.
+v1 is a complete, single-user Android home app that predicts apps, shortcuts and widgets on-device, measures itself, and turns on only the models that prove themselves. The reasoning behind every decision is in the design doc in this repo (`Context-Aware Android Launcher — Design Doc.md`); this spec says what to build.
 
 **In v1**
 
