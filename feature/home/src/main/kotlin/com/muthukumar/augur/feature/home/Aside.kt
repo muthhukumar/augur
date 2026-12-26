@@ -5,7 +5,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -23,6 +22,7 @@ import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -44,6 +44,8 @@ import kotlinx.coroutines.launch
 
 /** How far the fingers lead. From there home goes by itself, however quick they were. */
 private const val ENOUGH = .3f
+/** Fingers that met would have moved home this far in, if it only followed them. */
+private const val LEADS = 2f
 /** Coming out takes this much of the time going in takes. */
 private const val OUT = .72f
 
@@ -193,6 +195,12 @@ internal fun Modifier.clears(): Modifier {
     return graphicsLayer { alpha = (1f - aside.progress * 1.9f).coerceIn(0f, 1f) }
 }
 
+/** How far the fingers are from their middle. Compose's own measure leaves out a finger that only just came down. */
+private fun apart(down: List<PointerInputChange>): Float {
+    val middle = down.fold(Offset.Zero) { sum, it -> sum + it.position } / down.size.toFloat()
+    return down.fold(0f) { sum, it -> sum + (it.position - middle).getDistance() } / down.size
+}
+
 /** Two fingers moving together put home away. What is under them doesn't feel the touch any more. */
 @Composable
 internal fun Modifier.pinchedAside(aside: Aside, onStart: () -> Unit): Modifier {
@@ -201,17 +209,24 @@ internal fun Modifier.pinchedAside(aside: Aside, onStart: () -> Unit): Modifier 
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (aside.isAway) return@awaitEachGesture
-            var apart = 0f // how far the fingers were from their middle when the second one came down
+            var fingers = 0
+            var apart = 0f // how far they are apart when home is whole
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.changes.none { it.pressed }) break
-                if (event.changes.count { it.pressed } < 2) { if (apart > 0f) event.changes.forEach { it.consume() }; continue }
-                val size = event.calculateCentroidSize()
-                if (apart == 0f) { apart = size; start() }
-                event.changes.forEach { it.consume() }
-                aside.follow((1f - size / apart) * 2f)
+                val down = event.changes.filter { it.pressed }
+                if (down.isEmpty()) break
+                if (fingers > 0) event.changes.forEach { it.consume() }
+                if (down.size < 2) continue
+                val size = apart(down).coerceAtLeast(1f)
+                if (down.size != fingers) {
+                    if (fingers == 0) { start(); event.changes.forEach { it.consume() } }
+                    // One finger more or less moves their middle, not home.
+                    fingers = down.size
+                    apart = size / (1f - aside.progress / LEADS)
+                }
+                aside.follow((1f - size / apart) * LEADS)
             }
-            if (apart > 0f) aside.letGo()
+            if (fingers > 0) aside.letGo()
         }
     }
 }

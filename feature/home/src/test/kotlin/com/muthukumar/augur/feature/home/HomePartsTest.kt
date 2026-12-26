@@ -37,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
@@ -362,6 +363,32 @@ class HomePartsTest {
         compose.onNodeWithTag("away").assertDoesNotExist()
         compose.onNodeWithTag("app").performTouchInput { click() }
         assertEquals(1, opened)
+    }
+
+    @Test fun `two fingers that only rest on home leave it as it is`() {
+        lateinit var aside: Aside
+        var form by mutableStateOf(AwayForm.BUBBLE)
+        compose.setContent {
+            AugurTheme {
+                aside = rememberAside(rememberAugurHaptics(), form, away = false) {}
+                aside.place = with(LocalDensity.current) { Offset(200.dp.toPx(), 200.dp.toPx()) }
+                Box(Modifier.size(300.dp).testTag("page").pinchedAside(aside) {}) { PutAway(aside, emptySet(), {}, {}) }
+            }
+        }
+        fun touch(what: TouchInjectionScope.() -> Unit) { compose.onNodeWithTag("page").performTouchInput(what); compose.waitForIdle(); assertEquals("$form", 0f, aside.progress, .001f); assertFalse(aside.isAway) }
+        for (f in AwayForm.entries) {
+            form = f
+            compose.waitForIdle()
+            touch { down(0, Offset(100f, 200f)); down(1, Offset(400f, 500f)) }
+            // One finger comes off and goes down again somewhere else, and a third one joins.
+            touch { up(1) }
+            touch { down(1, Offset(200f, 260f)) }
+            touch { down(2, Offset(600f, 600f)) }
+            touch { up(0); up(1); up(2) }
+            // Both on the same spot.
+            touch { down(0, Offset(300f, 300f)); down(1, Offset(300f, 300f)) }
+            touch { up(0); up(1) }
+        }
     }
 
     @Test fun `however quick the pinch, home takes its time to go in`() {
