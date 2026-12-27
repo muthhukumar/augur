@@ -3,6 +3,34 @@
 A context-aware Android home screen that predicts the apps, shortcuts and widgets you are about to
 need. Everything runs on the device; the app makes no network calls at all.
 
+<table>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="design/screenshots/home-light.webp">
+        <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/home.webp">
+        <img src="design/screenshots/home.webp" width="220" alt="Augur home screen showing a missed call card for Maya Chen, two rows of suggested apps with a partially filled limit disc on Photos, a five-icon dock, and the search bar with timer, Do Not Disturb, and flashlight buttons">
+      </picture>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/search-apps.webp" width="220" alt="Search screen showing installed apps over the dimmed wallpaper, six quick-action buttons above the Search or do field, and the keyboard">
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/limit.webp" width="220" alt="Hold card for Photos showing today's opens, a daily limit bar chart over the last 14 days with a draggable line, and actions for Not now, Keep in dock, App info, and This row">
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/learned.webp" width="220" alt="What Augur learned screen showing a 7-day bar chart of how often opened apps were already in front of you and an hour-by-hour grid of the busiest apps across the week">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><sub><b>Home:</b> people you call, the apps you probably want now, a dock that never changes, and search on one sheet of glass</sub></td>
+    <td align="center" valign="top"><sub><b>Search:</b> every app A–Z over your wallpaper, quick-action buttons, and a field to type what you want</sub></td>
+    <td align="center" valign="top"><sub><b>Hold an app:</b> today's opens, a line you can drag over the last 14 days to set a daily limit, and quick actions</sub></td>
+    <td align="center" valign="top"><sub><b>What Augur learned:</b> how often the app you wanted was already on home, and your week hour by hour</sub></td>
+  </tr>
+</table>
+<p align="center"><sub>Screenshots come from the Android emulator and show made-up data.</sub></p>
+
 > [!IMPORTANT]
 > **This is a self-hosted template, not a hosted service.**
 >
@@ -68,6 +96,56 @@ permissions.
 
 **Non-goals:** icon packs, theming engines, folders, desktop grids, gesture-customisation menus,
 cloud sync, accounts, ads, tablets and foldables, Play Store distribution.
+
+## Screens
+
+### Put away
+
+Pinch home and it tucks into a corner so the wallpaper stays clear. A tap opens it again; holding it picks another shape.
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="design/screenshots/put-away-bubble.webp" width="240" alt="Home pinched into a glass bubble in the bottom-right corner over the heron wallpaper">
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="design/screenshots/put-away-black-hole.webp" width="240" alt="Home pinched into a black hole with a glowing ring in the bottom-right corner over the heron wallpaper">
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="design/screenshots/put-away-cat.webp" width="240" alt="Home pinched into a black cat in a glowing pool in the bottom-right corner over the heron wallpaper">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><sub><b>Glass bubble:</b> home tucked into the corner as a bubble</sub></td>
+    <td align="center" valign="top"><sub><b>Black hole:</b> home tucked into the corner as a black hole</sub></td>
+    <td align="center" valign="top"><sub><b>Black cat in its pool:</b> home tucked into the corner as a cat</sub></td>
+  </tr>
+</table>
+
+### Cards, people, search and wallpapers
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/home-with-word.webp" width="220" alt="Home screen with a Fluency card above the glass sheet showing the word organization, its pronunciation, and a Show button">
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/people.webp" width="220" alt="People you call screen with a Find someone field and a checklist of contacts showing when you usually talk">
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/search-alarm.webp" width="220" alt="Search screen after typing alarm 7:30, showing the alarm time preview and an alarm button above the search field">
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="design/screenshots/wallpapers.webp" width="220" alt="Wallpaper settings screen showing the current wallpaper tone, Auto, Light, and Dark text options, a row of Augur wallpapers, and the start of Your week as a wallpaper">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><sub><b>Morning word:</b> a Fluency card sits above the glass so you can check and answer it on home</sub></td>
+    <td align="center" valign="top"><sub><b>People you call:</b> choose who shows on home; Augur learns when you usually talk</sub></td>
+    <td align="center" valign="top"><sub><b>Search actions:</b> type "alarm 7:30" to set an alarm right above the search bar</sub></td>
+    <td align="center" valign="top"><sub><b>Wallpapers:</b> pick one of Augur's wallpapers, choose light or dark text, or draw your week</sub></td>
+  </tr>
+</table>
 
 ## Architecture
 
