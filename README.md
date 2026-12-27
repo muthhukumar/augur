@@ -56,8 +56,9 @@ permissions.
 - **No edit mode** — hold any part of home for its own small menu; hold and drag an app or a widget to
   move it.
 - **What is going on now** — above the suggested apps, at most three things, the first one open: calls,
-  directions, installs with their real progress, an app you open about now on most days, the app you were
-  in before a long detour, how long until your alarm at night, when the battery runs out, new apps, and anything Augur needs.
+  directions, installs with their real progress, an app you open about now on most days (it stays for as long as you
+  usually take to come back to it, for a second payment say), the app you were in before a long detour, how long until
+  your alarm at night, when the battery runs out, new apps, and anything Augur needs.
 - **Your day** — with Northstar and Atlas on the phone, home shows the
   task for now (done, or given back in an hour, this evening, when you're home), asks in the morning which one matters
   most, and offers what you saved to read at night. "Close the day" moves what's left to tomorrow, checks the alarm and
