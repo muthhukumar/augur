@@ -14,7 +14,9 @@ data class Habit(val pkg: String, val days: Int, val of: Int)
  * can say why it offers it. A day starts at 04:00, so an evening habit after midnight stays in the
  * same day; the window is half an hour either side of this minute. It is a habit when it happened
  * on enough days, often enough, and well more often than chance alone would put an open there.
- * Finishing with the log in one pass keeps it cheap enough to ask once a minute.
+ * Once opened it is done for now, unless he usually comes back to it (a second payment): then it
+ * stays for as long as that takes him ([backWithin]).
+ * One pass over the log, and a second only for an app just opened, is cheap enough to ask once a minute.
  */
 object Habits {
     /** At most this many finished days are looked at. */
@@ -33,8 +35,10 @@ object Habits {
     private const val MIN_SHARE = 0.6
     /** How much likelier than chance alone it has to be. */
     private const val CHANCE = 2.0
-    /** An app opened this recently isn't offered again: he just did it. */
+    /** An app he is done with isn't offered again for this long. Opened again later than this, it is another visit. */
     private const val REST_MS = WINDOW_MINUTES * 60_000L
+    /** Share of the days with the habit he has to have come back on for it to stay once opened. */
+    private const val MIN_BACK = 0.5
 
     fun now(log: UsageLog, now: Long, zone: ZoneId): Habit? {
         if (log.size == 0) return null
@@ -63,8 +67,7 @@ object Habits {
             val slot = pkg * days + day
             opens[slot]++
             total++
-            val apart = abs(minute - target)
-            if (apart <= WINDOW_MINUTES || apart >= DAY_MINUTES - WINDOW_MINUTES) {
+            if (near(minute, target)) {
                 inWindow++
                 if (!hitDays[slot]) {
                     hitDays[slot] = true
@@ -73,11 +76,13 @@ object Habits {
             }
         }
         if (total == 0) return null
-        val recent = BooleanArray(keys)
+        // When each app was last opened, or 0 when that is longer ago than REST_MS.
+        val opened = LongArray(keys)
         var i = log.before(now + 1) - 1
         val restFrom = now - REST_MS
         while (i >= 0 && log.ts[i] >= restFrom) {
-            recent[log.pkgAt(i)] = true
+            val pkg = log.pkgAt(i)
+            if (opened[pkg] == 0L) opened[pkg] = log.ts[i]
             i--
         }
         val q = inWindow.toDouble() / total
@@ -87,7 +92,7 @@ object Habits {
         var bestChance = 0.0
         for (pkg in 0 until keys) {
             val hit = hits[pkg]
-            if (hit < MIN_HITS || recent[pkg]) continue
+            if (hit < MIN_HITS) continue
             val share = hit.toDouble() / days
             if (share < MIN_SHARE) continue
             var expected = 0.0
@@ -97,6 +102,7 @@ object Habits {
             }
             expected /= days
             if (share < CHANCE * expected) continue
+            if (opened[pkg] != 0L && now - opened[pkg] >= backWithin(log, pkg, startTs, endTs, target, zone)) continue
             val chance = share / expected
             if (share > bestShare || (share == bestShare && chance > bestChance)) {
                 best = Habit(log.nameOf(pkg), hit, days)
@@ -106,6 +112,39 @@ object Habits {
         }
         return best
     }
+
+    /**
+     * How long after opening [pkg] he comes back to it, or 0 when on most days he doesn't. A day counts
+     * by its longest wait between two opens about [target], so on nine in ten of the days he came
+     * back, the app was still offered every time he did.
+     */
+    private fun backWithin(log: UsageLog, pkg: Int, startTs: Long, endTs: Long, target: Int, zone: ZoneId): Long {
+        val waits = ArrayList<Long>()
+        var day = Long.MIN_VALUE
+        var last = 0L
+        for (i in log.before(startTs) until log.before(endTs)) {
+            if (log.pkgAt(i) != pkg) continue
+            val ts = log.ts[i]
+            val local = localMinute(ts, zone) - DAY_START_MINUTES
+            if (!near(Math.floorMod(local, DAY_MINUTES.toLong()).toInt(), target)) continue
+            val on = Math.floorDiv(local, DAY_MINUTES.toLong())
+            if (on != day) {
+                day = on
+                waits += 0L
+            } else {
+                // Sooner than anyone can leave and return, it is one open that was logged twice.
+                val wait = ts - last
+                if (wait > Bounce.BOUNCE_MS && wait <= REST_MS && wait > waits.last()) waits[waits.lastIndex] = wait
+            }
+            last = ts
+        }
+        val back = waits.filter { it > 0 }.sorted()
+        return if (back.isEmpty() || back.size < MIN_BACK * waits.size) 0 else back[back.size * 9 / 10]
+    }
+
+    /** Whether two minutes of the day are "about" the same, also across the start of the day. */
+    private fun near(minute: Int, target: Int): Boolean =
+        abs(minute - target).let { it <= WINDOW_MINUTES || it >= DAY_MINUTES - WINDOW_MINUTES }
 
     private fun dayOf(ts: Long, zone: ZoneId): LocalDate {
         val at = Instant.ofEpochMilli(ts).atZone(zone)

@@ -50,6 +50,47 @@ class HabitTest {
         assertNull(Habits.now(log, at(today, 19, 30), zone))
     }
 
+    /** [days] days with mail every hour and paying at 19:42, and again [waits] minutes later (null: only once), oldest day first. It is due today. */
+    private fun payments(days: Int, waits: (Int) -> Int?): UsageLog = UsageLog(zone).apply {
+        for (i in 0 until days) {
+            val day = today.minusDays((days - i).toLong())
+            for (hour in 8..17) open(day, hour, 0, pkg = "mail")
+            open(day, 19, 42, pkg = "pay")
+            waits(i)?.let { open(day, 19, 42 + it, pkg = "pay") }
+        }
+        assertEquals(Habit("pay", days, days), Habits.now(this, at(today, 19, 39), zone))
+    }
+
+    @Test fun `an app he usually comes back to stays for as long as that takes, after every open`() {
+        val log = payments(10) { if (it < 7) 4 else null }.apply { open(today, 19, 40, pkg = "pay") }
+        assertEquals(Habit("pay", 10, 10), Habits.now(log, at(today, 19, 43), zone))
+        assertNull(Habits.now(log, at(today, 19, 45), zone))
+        log.open(today, 19, 43, pkg = "pay")
+        assertEquals(Habit("pay", 10, 10), Habits.now(log, at(today, 19, 46), zone))
+        assertNull(Habits.now(log, at(today, 19, 48), zone))
+    }
+
+    @Test fun `an app he opens once, or comes back to on fewer than half of the days, goes at once`() {
+        for (log in listOf(payments(10) { null }, payments(10) { if (it < 4) 4 else null })) {
+            log.open(today, 19, 40, pkg = "pay")
+            assertNull(Habits.now(log, at(today, 19, 41), zone))
+        }
+    }
+
+    @Test fun `one evening he came back late does not keep it longer`() {
+        val log = payments(20) { if (it == 5) 17 else 2 }.apply { open(today, 19, 40, pkg = "pay") }
+        assertEquals(Habit("pay", 20, 20), Habits.now(log, at(today, 19, 41), zone))
+        assertNull(Habits.now(log, at(today, 19, 43), zone))
+    }
+
+    @Test fun `one open logged twice is not coming back`() {
+        val log = payments(10) { null }
+        for (back in 10 downTo 1) log.add(Use(nextId++, at(today.minusDays(back.toLong()), 19, 42) + 35, "pay", "pay", nextId, null, true))
+        assertEquals(Habit("pay", 10, 10), Habits.now(log, at(today, 19, 39), zone))
+        log.open(today, 19, 40, pkg = "pay")
+        assertNull(Habits.now(log, at(today, 19, 40) + 10, zone))
+    }
+
     @Test fun `fewer than 7 finished days is null`() {
         assertNull(Habits.now(daily(6), at(today, 19, 30), zone))
     }

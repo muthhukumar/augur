@@ -69,7 +69,8 @@ class Moments @Inject constructor(
 
     /**
      * The app he usually opens about now, with its own way to scan when it offers one. It reads the
-     * launches the ranker keeps and looks again when the log gets newer ones, so it goes once he opened it.
+     * launches the ranker keeps and looks again when the log gets newer ones, so once he opened it, it goes,
+     * or stays while he usually comes back to it.
      */
     fun habit(now: Flow<Long>): Flow<UsualApp?> =
         combine(now, catalog.apps, log.get().newestEvent()) { t, apps, _ -> t to apps }
