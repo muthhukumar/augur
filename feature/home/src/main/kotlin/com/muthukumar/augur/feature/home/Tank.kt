@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -24,6 +25,9 @@ import com.muthukumar.augur.core.context.Brain
 import com.muthukumar.augur.core.data.HomeZone
 import dev.tint.Tint
 import dev.tint.oklch
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The sheet of glass your apps stand on, as a tank: the water in it is how much head you have left today, and it lies
@@ -75,14 +79,25 @@ internal fun Modifier.holds(tank: Tank?, zone: HomeZone): Modifier = if (tank ==
     if (part <= 0f || tank.first != zone) return@drawWithCache onDrawBehind { }
     val body = Path()
     val line = Path()
-    val fill = Brush.verticalGradient(tank.colors, startY = size.height * (1 - part) - 8.dp.toPx(), endY = size.height)
-    val back = tank.colors.first()
+    val colors = tank.colors
+    val edge = 8.dp.toPx()
+    val fill = Brush.verticalGradient(colors, startY = size.height * (1 - part) - edge, endY = size.height)
+    val back = colors.first()
     val stroke = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round)
     onDrawBehind {
+        val a = tank.water.angle
+        val brush = if (a == 0f) fill else {
+            val dx = sin(a)
+            val dy = cos(a)
+            val sMax = .5f * (abs(dx) * size.width + abs(dy) * size.height)
+            val d = tankLevel(size.width, size.height, abs(dx), abs(dy), part)
+            val startAt = d - edge
+            Brush.linearGradient(colors, start = Offset(center.x + dx * startAt, center.y + dy * startAt), end = Offset(center.x + dx * sMax, center.y + dy * sMax))
+        }
         tank.water.fill(body, null, size, part, 5.dp.toPx(), 230.dp.toPx(), behind = true)
         drawPath(body, back, alpha = tank.strength * .38f)
         tank.water.fill(body, line, size, part, 5.dp.toPx(), 230.dp.toPx())
-        drawPath(body, fill, alpha = tank.strength)
+        drawPath(body, brush, alpha = tank.strength)
         drawPath(line, tank.line, style = stroke)
     }
 }
