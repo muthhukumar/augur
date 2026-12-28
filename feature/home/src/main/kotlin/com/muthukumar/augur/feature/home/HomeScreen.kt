@@ -194,7 +194,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
         CompositionLocalProvider(LocalWater provides water) { HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
             moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
-            tank, number = { brain?.let { BrainNumber(it, hands::openAscend) } },
+            tank,
             people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) { measured.lineRests = it } },
         ) { zone ->
