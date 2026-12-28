@@ -242,6 +242,68 @@ class WaterTest {
         assertEquals(0f, slosh.shake, .01f)
     }
 
+    @Test fun `tilt lags then overshoots instead of following directly`() {
+        val slosh = Slosh()
+        slosh.step(0f, g, 0f, 0f)
+        val s = g * sin(PI / 4).toFloat()
+        val c = g * cos(PI / 4).toFloat()
+        slosh.step(-s, c, 0f, dt)
+        assertTrue("water should lag behind a sudden tilt, was ${slosh.angle}", abs(slosh.angle) < .1f)
+        var peak = 0f
+        repeat(300) {
+            slosh.step(-s, c, 0f, dt)
+            peak = maxOf(peak, slosh.angle)
+        }
+        assertTrue("expected slosh past 45 deg, peak was $peak", peak > (PI / 4).toFloat() + .15f)
+        assertEquals((PI / 4).toFloat(), slosh.angle, .02f)
+    }
+
+    @Test fun `shove climbs the trailing wall, swings past level, and settles`() {
+        val slosh = Slosh()
+        slosh.step(0f, g, 0f, 0f)
+        feed(slosh, 15f, g, 0f, .08f)
+        assertTrue("expected water toward the left, was ${slosh.angle}", slosh.angle < -.05f)
+        val crest = slosh.wave.take(4).maxOf { -it }
+        assertTrue("expected water piled on the left wall, wave was ${slosh.wave.toList()}", crest > .02f)
+        var swingBack = -1f
+        repeat(250) {
+            slosh.step(0f, g, 0f, dt)
+            swingBack = maxOf(swingBack, slosh.angle)
+        }
+        assertTrue("expected water to swing back past level, max was $swingBack", swingBack > .05f)
+        feed(slosh, 0f, g, 0f, 6f)
+        assertEquals(0f, slosh.angle, .003f)
+        assertEquals(0f, slosh.velocity, .01f)
+    }
+
+    @Test fun `shaking moves the simulated free surface and it settles flat`() {
+        val slosh = Slosh()
+        slosh.step(0f, g, 0f, 0f)
+        var peakWave = 0f
+        for (i in 0 until 40) {
+            val ax = 18f * sin(2f * PI.toFloat() * 2f * i * dt)
+            slosh.step(ax, g, 0f, dt)
+            peakWave = maxOf(peakWave, slosh.wave.maxOf { abs(it) })
+            assertEquals("wave should stay zero-mean", 0f, slosh.wave.average().toFloat(), .001f)
+        }
+        assertTrue("expected a moving surface, peak wave was $peakWave", peakWave > .15f)
+        feed(slosh, 0f, g, 0f, 6f)
+        assertTrue("expected waves to settle, was ${slosh.wave.maxOf { abs(it) }}", slosh.wave.maxOf { abs(it) } < .01f)
+
+        val vertical = Slosh()
+        vertical.step(0f, g, 0f, 0f)
+        var vWave = 0f
+        for (i in 0 until 30) {
+            val ay = g + 14f * sin(2f * PI.toFloat() * 2.5f * i * dt)
+            vertical.step(0f, ay, 0f, dt)
+            vWave = maxOf(vWave, vertical.wave.maxOf { abs(it) })
+        }
+        assertTrue("expected vertical shake ripples, was $vWave", vWave > .05f)
+        assertTrue("vertical shake should stay upright, was ${vertical.angle}", abs(vertical.angle) < .05f)
+        feed(vertical, 0f, g, 0f, 6f)
+        assertTrue(vertical.wave.maxOf { abs(it) } < .01f)
+    }
+
     @Test fun `pause clears motion and re-seeds on resume`() {
         val slosh = Slosh()
         slosh.step(0f, g, 0f, 0f)
@@ -251,6 +313,7 @@ class WaterTest {
         assertEquals(0f, slosh.angle, 0f)
         assertEquals(0f, slosh.velocity, 0f)
         assertEquals(0f, slosh.shake, 0f)
+        assertTrue(slosh.wave.all { it == 0f })
         // First sample after pause snaps straight to the new resting orientation.
         slosh.step(-g, 0f, 0f, 0f)
         assertEquals(0f, angleDiff(slosh.angle, (PI / 2).toFloat()), 1e-4f)
@@ -269,6 +332,7 @@ class WaterTest {
         // Huge dt is clamped rather than blowing up.
         slosh.step(20f, g, 0f, 100f)
         assertTrue(slosh.angle.isFinite() && slosh.velocity.isFinite() && slosh.shake.isFinite())
+        assertTrue(slosh.wave.all { it.isFinite() })
     }
 
     @Test fun `tankLevel preserves area at every angle and fill`() {

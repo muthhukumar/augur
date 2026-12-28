@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -25,6 +26,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -38,17 +40,25 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * How tilt and shaking move water inside a jar, driven by the accelerometer (m/s² in sensor coordinates).
- * Gravity keeps the resting surface level in the world; sudden movement kicks an underdamped swing and lifts
- * the ripples, then both settle back to level.
+ * How movement moves water inside a jar, driven by the accelerometer (m/s² in natural device coordinates).
+ * The sensor is only a force on the water: gravity and inertia decide where it goes. Tilt and shoves swing the
+ * surface with momentum, splashes run along it as a simulated wave field, and both settle level again.
  */
 internal class Slosh {
+    private var forceX = 0f
+    private var forceY = GRAVITY
+    private var forceZ = 0f
     private var gravX = 0f
     private var gravY = GRAVITY
     private var gravZ = 0f
     private var lastRotation = Surface.ROTATION_0
     private var seeded = false
     private var target = 0f
+    private var lastAt = 0f
+    private var phase = 0f
+    private val waveH = FloatArray(WAVE_POINTS)
+    private val waveV = FloatArray(WAVE_POINTS)
+    private val scratch = FloatArray(WAVE_POINTS)
 
     /**
      * Direction of apparent down in screen coordinates (+x right, +y down), from straight down toward the right edge
@@ -65,7 +75,10 @@ internal class Slosh {
     var shake = 0f
         private set
 
-    /** Drops velocity, shake, and the cached gravity baseline (for example while paused). */
+    /** Moving height of the free surface across the container, from left (0) to right (1), always zero-mean. */
+    val wave: FloatArray get() = waveH
+
+    /** Drops velocity, shake, waves, and the cached gravity baseline (for example while paused). */
     fun pause() {
         seeded = false
         lastRotation = Surface.ROTATION_0
@@ -73,6 +86,10 @@ internal class Slosh {
         angle = 0f
         velocity = 0f
         shake = 0f
+        lastAt = 0f
+        phase = 0f
+        waveH.fill(0f)
+        waveV.fill(0f)
     }
 
     /**
@@ -95,23 +112,33 @@ internal class Slosh {
         val fy = dispY
         val fz = rawZ
         if (!seeded) {
+            forceX = fx
+            forceY = fy
+            forceZ = fz
             gravX = fx
             gravY = fy
             gravZ = fz
             lastRotation = rot
             seeded = true
-            target = tiltTarget(gravX, gravY, 0f)
+            target = tiltTarget(forceX, forceY, 0f)
             angle = target
             velocity = 0f
             shake = 0f
+            phase = 0f
+            lastAt = forceX * cos(angle) - forceY * sin(angle)
+            waveH.fill(0f)
+            waveV.fill(0f)
             return
         }
         if (rot != lastRotation) {
             val delta = (rot - lastRotation) and 3
             repeat(delta) {
-                val oldX = gravX
+                val oldFx = forceX
+                forceX = forceY
+                forceY = -oldFx
+                val oldGx = gravX
                 gravX = gravY
-                gravY = -oldX
+                gravY = -oldGx
                 target = wrapAngle(target + HALF_PI)
                 angle = wrapAngle(angle + HALF_PI)
             }
@@ -120,40 +147,106 @@ internal class Slosh {
         if (dt <= 0f) return
         val clamped = dt.coerceAtMost(MAX_DT)
 
-        // Separate slow gravity (tilt) from quick acceleration (shake). While shaking strongly, slow the gravity
-        // filter so rapid back-and-forth motion doesn't masquerade as a tilted phone.
+        // The sensor's reading is the force on the water (gravity plus the phone's own acceleration). A short filter
+        // keeps sensor noise out without hiding a shove; a slower baseline separates the shake energy for splashes.
+        val aF = clamped / (TAU_FORCE + clamped)
+        forceX += (fx - forceX) * aF
+        forceY += (fy - forceY) * aF
+        forceZ += (fz - forceZ) * aF
+
         val mag = sqrt(fx * fx + fy * fy + fz * fz)
         val tau = if (abs(mag - GRAVITY) > SHAKE_G_GAP) TAU_SHAKE else TAU_TILT
-        val alpha = clamped / (tau + clamped)
-        gravX += (fx - gravX) * alpha
-        gravY += (fy - gravY) * alpha
-        gravZ += (fz - gravZ) * alpha
-
+        val aG = clamped / (tau + clamped)
+        gravX += (fx - gravX) * aG
+        gravY += (fy - gravY) * aG
+        gravZ += (fz - gravZ) * aG
         val linX = fx - gravX
         val linY = fy - gravY
         val linZ = fz - gravZ
-        val desired = tiltTarget(gravX, gravY, target)
-        val follow = clamped / (TAU_TILT + clamped)
-        target = wrapAngle(target + wrapAngle(desired - target) * follow)
-        if (desired == 0f && abs(target) < SNAP_ANGLE) target = 0f
-
-        val steps = if (clamped > SUB_DT) 2 else 1
-        val h = clamped / steps
         val excess = (sqrt(linX * linX + linY * linY + linZ * linZ) - SHAKE_DEAD).coerceAtLeast(0f)
+
+        // A downward shove can briefly reverse the measured vector; keep gravity's direction unless the phone really turned.
+        val gInPlane = hypot(gravX, gravY)
+        val opposed = gInPlane > FLAT_MIN && forceX * gravX + forceY * gravY <= 0f
+        target = if (opposed) tiltTarget(gravX, gravY, target) else tiltTarget(forceX, forceY, target)
+
+        // Push along the current surface: a sudden change climbs the trailing wall and starts a travelling wave.
+        val at = forceX * cos(angle) - forceY * sin(angle)
+        val dat = at - lastAt
+        lastAt = at
+        if (abs(dat) > 1e-4f) {
+            val pushedRight = at > 0f
+            var sum = 0f
+            for (i in 0 until WAVE_POINTS) {
+                val x = i / (WAVE_POINTS - 1).toFloat()
+                val u = if (pushedRight) 1f - x else x
+                val p = exp(-(u * u) / (IMPULSE_WIDTH * IMPULSE_WIDTH))
+                scratch[i] = p
+                sum += p
+            }
+            val mean = sum / WAVE_POINTS
+            val k = -abs(dat) * IMPULSE_GAIN
+            for (i in 0 until WAVE_POINTS) waveV[i] += k * (scratch[i] - mean)
+        }
+
+        phase += clamped
+        val steps = ceil(clamped / SUB_DT).toInt().coerceAtLeast(1)
+        val h = clamped / steps
         repeat(steps) {
             val err = wrapAngle(target - angle)
-            // Lateral shake along the surface pushes the water toward the trailing wall.
-            val tang = linX * cos(angle) - linY * sin(angle)
-            val accel = OMEGA * OMEGA * err - 2f * ZETA * OMEGA * velocity + tang * KICK
-            velocity = (velocity + accel * h).coerceIn(-MAX_VEL, MAX_VEL)
+            val acc = OMEGA * OMEGA * err - 2f * ZETA * OMEGA * velocity
+            velocity = (velocity + acc * h).coerceIn(-MAX_VEL, MAX_VEL)
             angle = wrapAngle(angle + velocity * h)
+
+            var sumF = 0f
+            for (i in 0 until WAVE_POINTS) {
+                val x = i / (WAVE_POINTS - 1).toFloat()
+                val u = 2f * x - 1f
+                var f = -at * AT_FORCE * u * u * u - velocity * VEL_FORCE * u * u * u
+                f += SPLASH_GAIN * excess * (sin(TURN * 2f * x + phase * 7f) + .5f * sin(TURN * 3f * x - phase * 5f))
+                scratch[i] = f
+                sumF += f
+            }
+            val meanF = sumF / WAVE_POINTS
+            for (i in 0 until WAVE_POINTS) {
+                val l = if (i == 0) waveH[1] else waveH[i - 1]
+                val r = if (i == WAVE_POINTS - 1) waveH[WAVE_POINTS - 2] else waveH[i + 1]
+                val lap = (l - 2f * waveH[i] + r) * INV_DX2
+                val a = WAVE_SPEED * WAVE_SPEED * lap - WAVE_DAMP * waveV[i] + (scratch[i] - meanF)
+                waveV[i] = (waveV[i] + a * h).coerceIn(-MAX_WAVE_V, MAX_WAVE_V)
+            }
+            var sumH = 0f
+            var sumV = 0f
+            for (i in 0 until WAVE_POINTS) {
+                waveH[i] = (waveH[i] + waveV[i] * h).coerceIn(-MAX_WAVE, MAX_WAVE)
+                sumH += waveH[i]
+                sumV += waveV[i]
+            }
+            val meanH = sumH / WAVE_POINTS
+            val meanV = sumV / WAVE_POINTS
+            for (i in 0 until WAVE_POINTS) {
+                waveH[i] -= meanH
+                waveV[i] -= meanV
+            }
         }
         shake = (shake * exp(-clamped / SHAKE_CALM) + excess * SHAKE_GAIN * clamped).coerceIn(0f, MAX_SHAKE)
-        if (abs(wrapAngle(target - angle)) < SNAP_ANGLE && abs(velocity) < SNAP_VEL && shake < SNAP_SHAKE) {
+        if (abs(wrapAngle(target - angle)) < SNAP_ANGLE && abs(velocity) < SNAP_VEL) {
             angle = target
             velocity = 0f
-            shake = 0f
         }
+        var maxH = 0f
+        var maxV = 0f
+        for (i in 0 until WAVE_POINTS) {
+            val ah = abs(waveH[i])
+            if (ah > maxH) maxH = ah
+            val av = abs(waveV[i])
+            if (av > maxV) maxV = av
+        }
+        if (maxH < SNAP_WAVE_H && maxV < SNAP_WAVE_V) {
+            waveH.fill(0f)
+            waveV.fill(0f)
+        }
+        if (angle == target && velocity == 0f && shake < SNAP_SHAKE) shake = 0f
     }
 
     private fun tiltTarget(gx: Float, gy: Float, fallback: Float): Float {
@@ -174,31 +267,40 @@ internal class Slosh {
     companion object {
         private const val GRAVITY = SensorManager.GRAVITY_EARTH
         private const val HALF_PI = (PI / 2.0).toFloat()
+        private const val TURN = (2.0 * PI).toFloat()
         private const val MAX_DT = .05f
-        private const val SUB_DT = .025f
+        private const val SUB_DT = .0125f
+        private const val TAU_FORCE = .03f
         private const val TAU_TILT = .14f
         private const val TAU_SHAKE = .6f
         private const val SHAKE_G_GAP = 2.5f
         private const val FLAT_MIN = 1.2f
         private const val FLAT_FULL = 2.5f
         private const val MIN_BLEND_MAG = .5f
-        private const val OMEGA = 8.5f
-        private const val ZETA = .3f
-        private const val KICK = 2.4f
-        private const val MAX_VEL = 10f
+        private const val OMEGA = 6f
+        private const val ZETA = .26f
+        private const val MAX_VEL = 12f
         private const val SHAKE_DEAD = 1.2f
         private const val SHAKE_GAIN = .9f
         private const val SHAKE_CALM = 1.1f
         const val MAX_SHAKE = 1.5f
-        private const val SNAP_ANGLE = .002f
-        private const val SNAP_VEL = .01f
+        private const val SNAP_ANGLE = .012f
+        private const val SNAP_VEL = .12f
         private const val SNAP_SHAKE = .008f
+        private const val SNAP_WAVE_H = .006f
+        private const val SNAP_WAVE_V = .04f
+        const val WAVE_POINTS = 17
+        private val INV_DX2 = (WAVE_POINTS - 1).toFloat().let { it * it }
+        private const val WAVE_SPEED = 1.3f
+        private const val WAVE_DAMP = 1.6f
+        private const val AT_FORCE = .05f
+        private const val VEL_FORCE = .03f
+        private const val IMPULSE_GAIN = .35f
+        private const val IMPULSE_WIDTH = .22f
+        private const val SPLASH_GAIN = 2.4f
+        private const val MAX_WAVE = 2f
+        private const val MAX_WAVE_V = 30f
     }
-}
-
-private fun normalizeRotation(rotation: Int): Int = when (rotation) {
-    Surface.ROTATION_90, Surface.ROTATION_180, Surface.ROTATION_270 -> rotation
-    else -> Surface.ROTATION_0
 }
 
 /** Wraps [angle] in radians into (-PI, PI]. */
@@ -208,6 +310,20 @@ internal fun wrapAngle(angle: Float): Float {
     if (a > PI.toFloat()) a -= turn
     if (a <= -PI.toFloat()) a += turn
     return a
+}
+
+private fun normalizeRotation(rotation: Int): Int = when (rotation) {
+    Surface.ROTATION_90, Surface.ROTATION_180, Surface.ROTATION_270 -> rotation
+    else -> Surface.ROTATION_0
+}
+
+/** Samples the moving free surface [wave] at [s] from left (0) to right (1). */
+private fun waveAt(wave: FloatArray, s: Float): Float {
+    if (wave.size < 2) return 0f
+    val x = s.coerceIn(0f, 1f) * (wave.size - 1)
+    val i = x.toInt().coerceAtMost(wave.size - 2)
+    val f = x - i
+    return wave[i] * (1f - f) + wave[i + 1] * f
 }
 
 /**
@@ -241,6 +357,7 @@ internal class Water(
     private val time: State<Float>,
     private val tilt: State<Float> = ZERO,
     private val shakes: State<Float> = ZERO,
+    private val waves: State<FloatArray> = NO_WAVE,
 ) {
     private var came = -CALMS
 
@@ -261,6 +378,7 @@ internal class Water(
         val p = part.coerceIn(0f, 1f)
         val t = time.value
         val a = tilt.value
+        val field = waves.value
         val dx = sin(a)
         val dy = cos(a)
         val rx = dy
@@ -278,7 +396,8 @@ internal class Water(
         for (i in 0..STEPS) {
             val u = -radius + 2f * radius * i / STEPS
             val s = i / STEPS.toFloat()
-            val wave = .62f * sin(TURN * 1.05f * s - way * 1.6f * t + own + lag) + .38f * sin(TURN * 1.7f * s + way * 1.05f * t + 2 * own + lag)
+            val ambient = .62f * sin(TURN * 1.05f * s - way * 1.6f * t + own + lag) + .38f * sin(TURN * 1.7f * s + way * 1.05f * t + 2 * own + lag)
+            val wave = (waveAt(field, s) + .6f * ambient).coerceIn(-1f, 1f)
             val v = level + ebb + high * wave - back
             val px = center.x + rx * u + dx * v
             val py = center.y + ry * u + dy * v
@@ -305,6 +424,7 @@ internal class Water(
         val p = part.coerceIn(0f, 1f)
         val t = time.value
         val a = tilt.value
+        val field = waves.value
         val dx = sin(a)
         val dy = cos(a)
         val rx = dy
@@ -327,7 +447,9 @@ internal class Water(
         for (i in 0..count) {
             val u = -rMax + span * i / count
             val k = TURN * (u + cx) / long
-            val v = level + h * (.62f * sin(k - way * 1.3f * t + .6f + lag) + .38f * sin(1.7f * k + way * .9f * t + 1.2f + 2 * lag))
+            val ambient = .62f * sin(k - way * 1.3f * t + .6f + lag) + .38f * sin(1.7f * k + way * .9f * t + 1.2f + 2 * lag)
+            val wave = (waveAt(field, i / count.toFloat()) + .6f * ambient).coerceIn(-1f, 1f)
+            val v = level + h * wave
             val px = cx + rx * u + dx * v
             val py = cy + ry * u + dy * v
             if (i == 0) { body.moveTo(px, py); line?.moveTo(px, py) } else { body.lineTo(px, py); line?.lineTo(px, py) }
@@ -347,11 +469,12 @@ internal class Water(
         /** Seconds until it is calm again. */
         private const val CALMS = 3.5f
         private val ZERO = mutableFloatStateOf(0f)
+        private val NO_WAVE: State<FloatArray> = mutableStateOf(FloatArray(0))
         val STILL = Water(mutableFloatStateOf(0f))
     }
 }
 
-private class SloshState(val angle: State<Float>, val shake: State<Float>)
+private class SloshState(val angle: State<Float>, val shake: State<Float>, val wave: State<FloatArray>)
 
 /** Home's water: it moves while there is some ([on]) and home is in front, responds to tilt and shaking, and sways with every [visit]. */
 @Composable
@@ -359,7 +482,7 @@ internal fun rememberWater(on: Boolean, visit: Int): Water {
     // At this pace a wave moves less than a third of a pixel at a time.
     val time = rememberDrift(on, every = 30_000_000L)
     val motion = rememberSlosh(on)
-    val water = remember(time, motion) { Water(time, motion.angle, motion.shake) }
+    val water = remember(time, motion) { Water(time, motion.angle, motion.shake, motion.wave) }
     // With animations off it would stay as it is while it sways.
     LaunchedEffect(visit, on) { if (on && currentCoroutineContext()[MotionDurationScale]?.scaleFactor != 0f) water.picksUp() }
     return water
@@ -367,6 +490,7 @@ internal fun rememberWater(on: Boolean, visit: Int): Water {
 
 private const val ANGLE_EPS = .001f
 private const val SHAKE_EPS = .004f
+private const val WAVE_EPS = .0015f
 
 /** Watches the accelerometer while [on], home is resumed, and animations are enabled. */
 @Composable
@@ -376,23 +500,16 @@ private fun rememberSlosh(on: Boolean): SloshState {
     val view = LocalView.current
     val angle = remember { mutableFloatStateOf(0f) }
     val shake = remember { mutableFloatStateOf(0f) }
-    val state = remember(angle, shake) { SloshState(angle, shake) }
+    val wave = remember { mutableStateOf(FloatArray(Slosh.WAVE_POINTS)) }
+    val state = remember(angle, shake, wave) { SloshState(angle, shake, wave) }
+    val slosh = remember { Slosh() }
     LaunchedEffect(on, lifecycle, view) {
-        if (!on) {
-            angle.floatValue = 0f
-            shake.floatValue = 0f
-            return@LaunchedEffect
-        }
+        if (!on) return@LaunchedEffect
         val motionScale = currentCoroutineContext()[MotionDurationScale]
         snapshotFlow { (motionScale?.scaleFactor ?: 1f) != 0f }
             .distinctUntilChanged()
             .collectLatest { enabled ->
-                if (!enabled) {
-                    angle.floatValue = 0f
-                    shake.floatValue = 0f
-                    return@collectLatest
-                }
-                val slosh = Slosh()
+                if (!enabled) return@collectLatest
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     val sensors = context.getSystemService(SensorManager::class.java) ?: return@repeatOnLifecycle
                     val accel = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return@repeatOnLifecycle
@@ -405,6 +522,10 @@ private fun rememberSlosh(on: Boolean): SloshState {
                             slosh.step(e.values[0], e.values[1], e.values[2], dt, rotation)
                             if (abs(wrapAngle(slosh.angle - angle.floatValue)) > ANGLE_EPS || (slosh.angle == 0f && angle.floatValue != 0f)) angle.floatValue = slosh.angle
                             if (abs(slosh.shake - shake.floatValue) > SHAKE_EPS || (slosh.shake == 0f && shake.floatValue != 0f)) shake.floatValue = slosh.shake
+                            val shown = wave.value
+                            var moved = false
+                            for (i in slosh.wave.indices) if (abs(slosh.wave[i] - shown[i]) > WAVE_EPS) { moved = true; break }
+                            if (moved) wave.value = slosh.wave.copyOf()
                         }
                         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
                     }
@@ -413,9 +534,6 @@ private fun rememberSlosh(on: Boolean): SloshState {
                         awaitCancellation()
                     } finally {
                         sensors.unregisterListener(listener)
-                        slosh.pause()
-                        angle.floatValue = 0f
-                        shake.floatValue = 0f
                     }
                 }
             }
