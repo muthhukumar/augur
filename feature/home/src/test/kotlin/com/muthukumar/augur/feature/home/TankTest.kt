@@ -46,7 +46,7 @@ class TankTest {
 
     @Test fun `the card says which app and by how much`() {
         val past = OverLimit("yt", "YouTube", over = 25, limit = 90)
-        assertEquals("YouTube is 25 min past your 1 h 30" to "14 left of your brain today", words(Now.Over(past, 14, null, 1)))
+        assertEquals("YouTube is 25 min past your 1\u00A0h\u00A030" to "14 left of your brain today", words(Now.Over(past, 14, null, 1)))
         assertEquals("Brain capacity, 14 of 100 left. Red zone", said(Brain(14, red = true, past)))
         assertEquals("Brain capacity, 62 of 100 left", said(Brain(62, red = false, null)))
     }
