@@ -9,6 +9,7 @@ import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.UiDevice
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -104,8 +105,50 @@ class HomeBenchmark {
         Thread.sleep(1_500) // let the background ranking pass finish inside the trace
     } }
 
+    /** All apps for the first time after Augur started: what is loaded at rest on home has to make it as smooth as later. */
+    @Test
+    fun firstOpenAllApps() = openAllApps(before = 0)
+
+    /** The same page once it has been open: what the first time is held against. */
+    @Test
+    fun laterOpenAllApps() = openAllApps(before = 2)
+
+    /** Opens all apps [before] times in a new process, then once more, measured. Put as many apps on the device as on a real phone. */
+    private fun openAllApps(before: Int) = homeRole(TARGET).let { rule.measureRepeated(
+        packageName = TARGET,
+        metrics = listOf(
+            FrameTimingMetric(),
+            // The longest frame on the main thread, and the longest hand-over to the RenderThread: icons that
+            // weren't prepared are uploaded there, all in one frame.
+            TraceSectionMetric("Choreographer#doFrame %", TraceSectionMetric.Mode.Max, label = "longestFrame"),
+            TraceSectionMetric("syncFrameState", TraceSectionMetric.Mode.Max, label = "longestSync"),
+        ),
+        iterations = 10,
+        setupBlock = {
+            sh("am force-stop $TARGET") // Android starts its home again by itself
+            Thread.sleep(1_000)
+            pressHome()
+            Thread.sleep(AT_REST_MS)
+            repeat(before) {
+                device.openAllApps()
+                pressHome()
+                Thread.sleep(1_500)
+            }
+        },
+    ) {
+        device.openAllApps()
+    } }
+
+    /** Swipes up on the free part of home, and waits until the page and the keyboard stand still. */
+    private fun UiDevice.openAllApps() {
+        swipe(displayWidth / 2, displayHeight * 2 / 5, displayWidth / 2, displayHeight / 5, 10)
+        Thread.sleep(2_000)
+    }
+
     private companion object {
         const val TARGET = "com.muthukumar.augur"
         const val STOCK_HOME = "com.google.android.apps.nexuslauncher"
+        /** Home loads the icons of all apps once it has been there for a moment. */
+        const val AT_REST_MS = 8_000L
     }
 }

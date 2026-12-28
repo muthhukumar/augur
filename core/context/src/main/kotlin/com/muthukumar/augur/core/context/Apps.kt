@@ -95,9 +95,9 @@ class AppCatalog @Inject constructor(
                 override fun onPackageAdded(packageName: String, user: UserHandle) = changed(packageName, PackageChange.ADDED)
                 // Also called when an app switches one of its own parts on or off: only a fresh update counts as one.
                 override fun onPackageChanged(packageName: String, user: UserHandle) =
-                    if (updatedJustNow(packageName)) changed(packageName, PackageChange.UPDATED) else refresh()
-                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
-                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh()
+                    if (updatedJustNow(packageName)) changed(packageName, PackageChange.UPDATED) else refresh(packageName)
+                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh(*packageNames)
+                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = refresh(*packageNames)
                 override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
                     shortcutCache = null
                     peopleCache = null
@@ -111,7 +111,7 @@ class AppCatalog @Inject constructor(
     private fun changed(pkg: String, change: PackageChange) {
         val now = clock.millis()
         scope.launch { runCatching { log.get().insertPackageEvent(PackageEvent(0, now, pkg, change)) } }
-        refresh()
+        refresh(pkg)
     }
 
     private fun updatedJustNow(pkg: String): Boolean = runCatching {
@@ -140,12 +140,13 @@ class AppCatalog @Inject constructor(
     @Volatile private var shortcutCache: List<ShortcutEntry>? = null
     @Volatile private var peopleCache: List<ShortcutEntry>? = null
 
-    fun refresh() {
+    /** Reads the apps again after [changed] ones did. Only their icons are drawn anew: the others' are still right, and search opens with all of them. */
+    private fun refresh(vararg changed: String) {
         shortcutCache = null
         peopleCache = null
         scope.launch {
-            icons.evictAll()
-            noSigns.clear()
+            icons.snapshot().keys.filter { isPictureOf(it, changed) }.forEach(icons::remove)
+            synchronized(noSigns) { noSigns.removeAll { isPictureOf(it, changed) } }
             val apps = load()
             players = loadPlayers(apps)
             _apps.value = apps
@@ -271,3 +272,6 @@ class AppCatalog @Inject constructor(
 
     private companion object { const val UPDATE_WINDOW_MS = 60_000L }
 }
+
+/** Whether [key], under which a picture is kept (an app's icon or sign, a shortcut's icon), belongs to one of [pkgs]. */
+internal fun isPictureOf(key: String, pkgs: Array<out String>): Boolean = key.removePrefix("sign:").substringBefore('/') in pkgs
