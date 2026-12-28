@@ -509,7 +509,7 @@ private fun ArrivingIcon(app: Installing, size: Dp) {
 internal fun words(now: Now): Pair<String, String?> = when (now) {
     is Now.Said -> now.text to null
     is Now.Needs -> now.missing.title to now.missing.without
-    is Now.Over -> "${now.past.label} is ${span(now.past.over)} past your ${span(now.past.limit)}" to "${now.left} left of your brain today"
+    is Now.Over -> "${now.past.label} is ${span(now.past.over)} past your ${span(now.past.limit).replace(' ', '\u00A0')}" to "${now.left} left of your brain today"
     is Now.Arriving -> "Installing ${now.app.label ?: "an app"}" to
         listOfNotNull("${(now.app.progress * 100).toInt()}%", now.app.bytes?.let { "of ${megabytes(it)}" }).joinToString(" ")
     is Now.Ongoing -> {
