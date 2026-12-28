@@ -45,7 +45,6 @@ private const val NOW = "now"
 private const val PEOPLE = "people"
 private const val TOP = "top"
 private const val HAIRLINE = "hairline"
-private const val NUMBER = "number"
 /** The sheet of glass whose highest part is [first]. */
 private data class Pane(val first: HomeZone)
 
@@ -68,13 +67,13 @@ internal fun blocks(zones: List<HomeZone>): List<List<HomeZone>> = zones.fold(em
  * moves because it appeared where there was no room. While a widget is in the hand ([moving]) the now line keeps its
  * place and the grid grows into what is above it. The [people] who wait are over the wallpaper at the top of the
  * screen, and only there: with no room for them besides what is going on now, the dots on their apps have to do.
- * The sheet the apps stand on is the [tank], with its [number] at the surface of the water.
+ * The sheet the apps stand on is the [tank].
  * [top] is the height of the status bar. While home is put away ([gone]) nothing is there to touch.
  */
 @Composable
 internal fun HomeStack(
     zones: List<HomeZone>, searchOnTop: Boolean, top: Int, moving: Boolean, measured: HomeMeasure, modifier: Modifier = Modifier, gone: () -> Boolean = { false },
-    tank: Tank? = null, number: @Composable () -> Unit = {}, people: @Composable () -> Unit = {}, now: @Composable () -> Unit, zone: @Composable (HomeZone) -> Unit,
+    tank: Tank? = null, people: @Composable () -> Unit = {}, now: @Composable () -> Unit, zone: @Composable (HomeZone) -> Unit,
 ) {
     val seen = animateFloatAsState(if (measured.facesFit) 1f else 0f, Tint.motion.page(), label = "faces")
     Layout(
@@ -86,7 +85,6 @@ internal fun HomeStack(
                 val whole = if (z == HomeZone.WIDGETS || z == HomeZone.SEARCH) Modifier.gathered() else Modifier
                 Box(Modifier.layoutId(z).then(whole), propagateMinConstraints = true) { zone(z) }
             }
-            if (tank != null) Box(Modifier.layoutId(NUMBER).clears().floatsOn(tank)) { number() }
             if (searchOnTop) Box(Modifier.layoutId(TOP).gathered(), propagateMinConstraints = true) { zone(HomeZone.SEARCH) }
             Box(Modifier.layoutId(NOW).gathered(), propagateMinConstraints = true) { now() }
             Box(Modifier.layoutId(PEOPLE).gathered().graphicsLayer { alpha = seen.value }) { people() }
@@ -133,12 +131,10 @@ internal fun HomeStack(
         val below = stack.firstOrNull { HomeZone.ROW in it } ?: stack.firstOrNull { it.first() != HomeZone.WIDGETS }
         val panes = stack.filter { it.first() != HomeZone.WIDGETS }.associateWith { b -> parts.first { it.layoutId == Pane(b.first()) }.measure(Constraints.fixed(w, height(b))) }
         val full = stack.firstOrNull { HomeZone.ROW in it } ?: stack.firstOrNull { HomeZone.DOCK in it }
-        val figure = parts.firstOrNull { it.layoutId == NUMBER }?.measure(Constraints(maxWidth = w))
         val hairline = parts.first { it.layoutId == HAIRLINE }.measure(Constraints.fixed(w - 2 * side - 2 * edge, line1))
 
         layout(w, h) {
             val gone = gone()
-            val taken = mutableListOf<ClosedFloatingPointRange<Float>>()
             var y = h
             var lineY = h - line.height
             for (block in stack.asReversed()) {
@@ -150,16 +146,11 @@ internal fun HomeStack(
                         pane.place(0, y)
                         var at = y + edgeAt(block.first())
                         block.forEachIndexed { i, z ->
-                            placed.getValue(z).let {
-                                it.place(side, at)
-                                if (block === full && (z == HomeZone.PEOPLE || z == HomeZone.SEARCH)) taken += (at - y).toFloat()..(at - y + it.height).toFloat()
-                                at += it.height
-                            }
+                            placed.getValue(z).let { it.place(side, at); at += it.height }
                             val next = block.getOrNull(i + 1) ?: return@forEachIndexed
                             if (parted(z, next)) hairline.place(side + edge, at + between)
                             at += after(z, next)
                         }
-                        if (block === full && figure != null) figure.place(w - figure.width, y)
                     }
                 }
                 if (block === below) {
@@ -170,7 +161,7 @@ internal fun HomeStack(
                 y -= gap
             }
             if (!gone) {
-                tank?.stands(full?.first(), full?.let(::height) ?: 0, taken)
+                tank?.first = full?.first()
                 bar?.place(0, top)
                 if (line.height > 0) line.place(0, lineY, zIndex = 1f)
                 if (waiting > 0 || seen.value > 0f) faces.place(0, freeTop)
