@@ -12,7 +12,9 @@ import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppCatalog
 import com.muthukumar.augur.core.context.AppEntry
 import com.muthukumar.augur.core.context.AppLauncher
+import com.muthukumar.augur.core.context.Ascend
 import com.muthukumar.augur.core.context.Atlas
+import com.muthukumar.augur.core.context.Brain
 import com.muthukumar.augur.core.context.Calls
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.ContactBook
@@ -121,6 +123,7 @@ class HomeViewModel @Inject constructor(
     val own: OwnFeed,
     val northstar: Northstar,
     val atlas: Atlas,
+    ascend: Ascend,
     private val box: OneBox,
     val calls: Calls,
     val tiles: TileController,
@@ -179,7 +182,9 @@ class HomeViewModel @Inject constructor(
     /** The people he calls, who to call now first. */
     val callers: StateFlow<List<ToCall>> = calls.people(cameHome).shapes(Shape.PEOPLE).kept(emptyList())
     val chosenCallers: StateFlow<List<String>> = calls.chosen.kept(emptyList())
-    val things: StateFlow<List<Now>> = feed.things(_now, cameHome, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }).kept(emptyList())
+    /** How much head you have left today, from Ascend; null keeps home as it is without it. */
+    val brain: StateFlow<Brain?> = ascend.brain(_now).kept(null)
+    val things: StateFlow<List<Now>> = feed.things(_now, cameHome, permissions, rows.row.filterNotNull().map { it.snapshot.placeId }, brain).kept(emptyList())
 
     private val _cover = MutableStateFlow<Cover>(Cover.None)
     val cover: StateFlow<Cover> = _cover.asStateFlow()

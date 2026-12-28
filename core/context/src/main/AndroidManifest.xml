@@ -19,6 +19,7 @@
     <uses-permission android:name="com.muthukumar.fluency.permission.AUGUR" />
     <uses-permission android:name="com.braine.app.permission.AUGUR" />
     <uses-permission android:name="com.muthukumar.parcel.permission.AUGUR" />
+    <uses-permission android:name="com.muthukumar.ascend.permission.AUGUR" />
 
     <queries>
         <!-- His own apps, which answer on home and in search. -->
@@ -28,6 +29,7 @@
         <package android:name="com.muthukumar.fluency" />
         <package android:name="com.braine.app" />
         <package android:name="com.muthukumar.parcel" />
+        <package android:name="com.muthukumar.ascend" />
         <!-- The apps that play music offer it to cars and assistants through this service. -->
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />

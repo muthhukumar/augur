@@ -6,6 +6,7 @@ import com.muthukumar.augur.core.context.Game
 import com.muthukumar.augur.core.context.Installing
 import com.muthukumar.augur.core.context.Music
 import com.muthukumar.augur.core.context.Note
+import com.muthukumar.augur.core.context.OverLimit
 import com.muthukumar.augur.core.context.PermissionState
 import com.muthukumar.augur.core.context.Power
 import com.muthukumar.augur.core.context.Reading
@@ -37,6 +38,8 @@ sealed interface Now {
 
     /** Something just didn't work. */
     data class Said(val text: String) : Now { override val id get() = text }
+    /** In the red zone: the app that went past its limit, with [left] of 100 to go. Swiped away, it stays away that day. */
+    data class Over(val past: OverLimit, val left: Int, val app: AppEntry?, val day: Long) : Now { override val id get() = "over:${past.pkg}:$day" }
     data class Needs(val missing: Missing) : Now { override val id get() = missing }
     /** An app is being installed. */
     data class Arriving(val app: Installing) : Now { override val id get() = "install:${app.session}" }

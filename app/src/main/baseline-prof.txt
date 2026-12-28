@@ -1,5 +1,6 @@
 # Compile Augur's own code ahead of time. Without it the first search, edit mode or sheet after an
-# update runs interpreted and drops frames. Libraries (Compose included) bring their own profiles.
+# update runs interpreted and drops frames. Compose brings its own profile. Tint has no rules of its own, so
+# its code is compiled here too.
 HSPLcom/muthukumar/augur/**->**(**)**
 Lcom/muthukumar/augur/**;
 HSPLdev/tint/**->**(**)**

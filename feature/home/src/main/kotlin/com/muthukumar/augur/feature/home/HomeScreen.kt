@@ -145,6 +145,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     val tileStates by vm.tileStates.collectAsStateWithLifecycle()
     val tiles by vm.tileSettings.collectAsStateWithLifecycle()
     val limits by vm.limits.collectAsStateWithLifecycle()
+    val brain by vm.brain.collectAsStateWithLifecycle()
     val waiters by vm.waiters.collectAsStateWithLifecycle()
     val callers by vm.callers.collectAsStateWithLifecycle()
     val news: (String) -> AppNews = { AppNews(limits[it], waiting[it]?.size ?: 0) }
@@ -188,10 +189,12 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     ) {
         // What fills the disc of an app with a daily limit, or of one that is being installed, moves while he can see it.
         val filling = limits.values.any { it.part > 0f && it.part < 1f } || things.any { it is Now.Arriving }
-        val water = rememberWater(on = filling && !aside.isGone && !covered, visit)
+        val water = rememberWater(on = (filling || brain != null) && !aside.isGone && !covered, visit)
+        val tank = rememberTank(brain, water)
         CompositionLocalProvider(LocalWater provides water) { HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
             moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
+            tank, number = { brain?.let { BrainNumber(it, hands::openAscend) } },
             people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) { measured.lineRests = it } },
         ) { zone ->

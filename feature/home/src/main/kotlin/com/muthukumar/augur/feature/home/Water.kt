@@ -7,11 +7,14 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * What the discs are filled with. Its surface is never quite still: two slow waves run against each other, and the whole
@@ -55,8 +58,32 @@ internal class Water(private val time: State<Float>) {
         body.close()
     }
 
+    /**
+     * The same water in a tank of [size] that is [part] full, for the sheet of glass: its outline into [body], its surface
+     * into [line]. A wave is [high] and [long] here, however wide the tank is.
+     */
+    fun fill(body: Path, line: Path?, size: Size, part: Float, high: Float, long: Float, behind: Boolean = false) {
+        val t = time.value
+        val h = min(high * (1 + SWAY * sway(t)), size.height * min(part, 1 - part))
+        val level = size.height * (1 - part) + h * .3f * sin(.75f * t) - if (behind) h * .9f else 0f
+        val way = if (behind) -1 else 1
+        val lag = if (behind) 2.2f else 0f
+        body.rewind()
+        line?.rewind()
+        for (i in 0..TANK_STEPS) {
+            val x = size.width * i / TANK_STEPS
+            val k = TURN * x / long
+            val y = level + h * (.62f * sin(k - way * 1.3f * t + .6f + lag) + .38f * sin(1.7f * k + way * .9f * t + 1.2f + 2 * lag))
+            if (i == 0) { body.moveTo(x, y); line?.moveTo(x, y) } else { body.lineTo(x, y); line?.lineTo(x, y) }
+        }
+        body.lineTo(size.width, size.height)
+        body.lineTo(0f, size.height)
+        body.close()
+    }
+
     companion object {
         private const val STEPS = 28
+        private const val TANK_STEPS = 60
         private const val TURN = 2 * PI.toFloat()
         /** How high the waves are, in parts of the disc's radius, and how much higher right after he comes home. */
         private const val HIGH = .075f
@@ -73,7 +100,8 @@ internal fun rememberWater(on: Boolean, visit: Int): Water {
     // At this pace a wave moves less than a third of a pixel at a time.
     val time = rememberDrift(on, every = 30_000_000L)
     val water = remember(time) { Water(time) }
-    LaunchedEffect(visit, on) { if (on) water.picksUp() }
+    // With animations off it would stay as it is while it sways.
+    LaunchedEffect(visit, on) { if (on && currentCoroutineContext()[MotionDurationScale]?.scaleFactor != 0f) water.picksUp() }
     return water
 }
 

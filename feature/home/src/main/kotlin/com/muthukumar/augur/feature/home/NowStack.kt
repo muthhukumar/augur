@@ -277,6 +277,7 @@ private fun groundOf(now: Now, look: Look, touch: NowTouch): Ground {
     val hue = app?.let { rememberAppHue(it.key) { px -> touch.icon(it, px) } }
     return when {
         now is Now.Said || now is Now.Needs -> Grounds.wrong
+        now is Now.Over -> Grounds.over
         app != null && hue != null -> Grounds.deep(hue)
         app != null -> Grounds.quiet()
         else -> Grounds.deep(
@@ -296,6 +297,7 @@ private fun appOf(now: Now): AppEntry? = when (now) {
     is Now.Before -> now.back.app
     is Now.Habit -> now.app
     is Now.New -> now.app
+    is Now.Over -> now.app
     is Now.Ongoing -> now.app
     is Now.Playing -> now.app
     is Now.Listen -> now.app
@@ -309,7 +311,7 @@ private fun appOf(now: Now): AppEntry? = when (now) {
 }
 
 /** Who says it: the app, or the part of the phone. */
-private fun source(now: Now): String = (if (now is Now.Choose) "Good morning" else appOf(now)?.label) ?: when (now) {
+private fun source(now: Now): String = (if (now is Now.Choose) "Good morning" else if (now is Now.Over) "Red zone" else appOf(now)?.label) ?: when (now) {
     is Now.Do -> "Northstar"
     is Now.Read -> "Atlas"
     is Now.Word -> "Fluency"
@@ -359,6 +361,7 @@ private fun RowScope.Actions(now: Now, ground: Ground, touch: NowTouch) {
         is Now.Habit -> Go(if (now.scan != null) "Scan" else "Open", ground) { touch.open(now) }
         is Now.New -> Go("Open", ground) { touch.open(now) }
         is Now.Needs -> Go("Fix", ground) { touch.open(now) }
+        is Now.Over -> Go("See why", ground) { touch.open(now) }
         is Now.Night -> Go("Alarms", ground) { touch.open(now) }
         is Now.NamePlace -> { Go("Home", ground) { touch.name(now, "Home") }; Go("Office", ground) { touch.name(now, "Office") } }
         is Now.Playing, is Now.Listen -> PlayButton(now, touch, 40.dp)
@@ -457,7 +460,7 @@ private fun Mark(now: Now, size: Dp, ink: Color, touch: NowTouch) {
             is Now.NamePlace -> AugurIcons.Place
             is Now.Gap -> Icons.Pulse
             is Now.Ongoing -> now.note.ongoing!!.icon
-            is Now.Said, is Now.Needs -> Icons.Warn
+            is Now.Said, is Now.Needs, is Now.Over -> Icons.Warn
             else -> Icons.Spark
         },
         tint = ink, size = size,
@@ -506,6 +509,7 @@ private fun ArrivingIcon(app: Installing, size: Dp) {
 internal fun words(now: Now): Pair<String, String?> = when (now) {
     is Now.Said -> now.text to null
     is Now.Needs -> now.missing.title to now.missing.without
+    is Now.Over -> "${now.past.label} is ${span(now.past.over)} past your ${span(now.past.limit)}" to "${now.left} left of your brain today"
     is Now.Arriving -> "Installing ${now.app.label ?: "an app"}" to
         listOfNotNull("${(now.app.progress * 100).toInt()}%", now.app.bytes?.let { "of ${megabytes(it)}" }).joinToString(" ")
     is Now.Ongoing -> {
