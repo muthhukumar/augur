@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.viewModelScope
 import com.muthukumar.augur.core.context.AppEntry
+import com.muthukumar.augur.core.context.Ascend
 import com.muthukumar.augur.core.context.Contact
 import com.muthukumar.augur.core.context.Friend
 import com.muthukumar.augur.core.context.Northstar
@@ -105,6 +106,7 @@ internal class HomeHands(
     override fun open(now: Now) = when (now) {
         is Now.Said -> vm.dismiss(now)
         is Now.Needs -> actions.fix(now.missing)
+        is Now.Over -> openAscend(null)
         is Now.Arriving -> Unit
         is Now.Ongoing -> open(now.note)
         is Now.Playing -> attempt { vm.openPlayer(now.music.pkg) }
@@ -127,6 +129,9 @@ internal class HomeHands(
     }
 
     override fun answer(word: Now.Word, knew: Boolean) { haptics.confirm(); attempt { vm.own.answer(word.word, knew) } }
+
+    /** Where the number in the water comes from, and why it is what it is. */
+    fun openAscend(at: Rect?) = attempt { vm.apps.value.firstOrNull { it.pkg == Ascend.PKG }?.let { vm.open(it, LaunchSource.ONGOING, null, launch.rect(at), launch.bundle(at)) } == true }
 
     // ---- his day
 

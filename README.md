@@ -65,6 +65,9 @@ permissions.
   turns the phone quiet and grey until it rings. The hours are yours, learned from when you put the phone away.
 - **Small things from your own apps** — a word from Fluency in the morning, answered on home; Braine's next game in the
   evening until you have played one; and one line when Parcel has updated an app, with what is new in it.
+- **How much head you have left** — with Ascend on the phone, the glass your apps stand on is a tank: the water behind
+  them sinks through the day, with the number at its surface. In the red zone it turns red, and a card says which app
+  went past its limit, and by how much. A tap on the number opens Ascend.
 - **People you call** — you choose who, Augur learns when from the phone's call log. At the time you usually
   talk, or after a missed call, that person opens up with a call button. A tap on a face calls.
 - **People, not numbers** — who is waiting for an answer, by face.

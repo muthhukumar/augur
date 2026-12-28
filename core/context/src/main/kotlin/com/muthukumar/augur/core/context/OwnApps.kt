@@ -52,10 +52,10 @@ internal class Door(private val context: Context, private val authority: String)
     /**
      * What [read] makes of the app's answer to [path], asked when [visits] says he came home, unless that was a moment ago,
      * and whenever the app says that [path] changed. Asking starts the app, so it isn't done more often than it tells
-     * something new. No answer isn't "nothing": what it said last still holds then, and it is asked again next time.
+     * something new; [fresh] is how long an answer holds. No answer isn't "nothing": what it said last still holds then, and it is asked again next time.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun <T> live(path: String, visits: Flow<Long>, read: (Bundle) -> T?): Flow<T?> {
+    fun <T> live(path: String, visits: Flow<Long>, fresh: Long = FRESH_MS, read: (Bundle) -> T?): Flow<T?> {
         var changed = 0
         val told = callbackFlow {
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -69,7 +69,7 @@ internal class Door(private val context: Context, private val authority: String)
         var asked = 0L
         var seen: Pair<Int, Int>? = null
         return combine(visits, changes, ::Pair).mapLatest { (visit, change) ->
-            if (last == null || change != seen || visit - asked >= FRESH_MS) {
+            if (last == null || change != seen || visit - asked >= fresh) {
                 val answer = ask(path)
                 if (answer != null) {
                     last = if (answer.getBoolean("ready")) read(answer) else null
@@ -202,6 +202,30 @@ class Parcel @Inject constructor(@ApplicationContext private val context: Contex
     }
 
     companion object { const val PKG = "com.muthukumar.parcel" }
+}
+
+/** An app that went past its daily limit: [over] minutes past [limit]. */
+data class OverLimit(val pkg: String, val label: String, val over: Int, val limit: Int)
+
+/** How much head you have [left] today, 0 to 100. In the [red] zone it is nearly used up, and [past] is the app that did it, when one did. */
+data class Brain(val left: Int, val red: Boolean, val past: OverLimit?)
+
+/** Your brain capacity, from Ascend. It sinks all day and Ascend never says so, so it is asked at every one of [brain]'s ticks. */
+@Singleton
+class Ascend @Inject constructor(@ApplicationContext private val context: Context) {
+    private val door = Door(context, "$PKG.augur")
+
+    fun brain(ticks: Flow<Long>): Flow<Brain?> = door.live("brain", ticks, fresh = FRESH_MS) { b ->
+        val red = b.getBoolean("red")
+        val past = OverLimit(b.getString("pkg").orEmpty(), b.getString("label").orEmpty(), b.getInt("over"), b.getInt("limit"))
+        Brain(b.getInt("left").coerceIn(0, 100), red, past.takeIf { red && it.label.isNotEmpty() && it.over > 0 })
+    }
+
+    companion object {
+        const val PKG = "com.muthukumar.ascend"
+        /** Coming home just before the minute turns asks once, not twice. */
+        private const val FRESH_MS = 15_000L
+    }
 }
 
 /**

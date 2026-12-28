@@ -1,6 +1,7 @@
 package com.muthukumar.augur.feature.home
 
 import com.muthukumar.augur.core.context.AppCatalog
+import com.muthukumar.augur.core.context.Brain
 import com.muthukumar.augur.core.context.EventIngestor
 import com.muthukumar.augur.core.context.InstallWatcher
 import com.muthukumar.augur.core.context.Moments
@@ -66,8 +67,8 @@ class NowFeed @Inject constructor(
     /** The app asked to play, until it does or can't. */
     private val asked = MutableStateFlow<String?>(null)
 
-    /** [place] is where the phone is, as far as home knows; it starts when the suggested apps are first there. [visits] is when he came home. */
-    fun things(now: Flow<Long>, visits: Flow<Long>, permissions: Flow<PermissionState>, place: Flow<Long?>): Flow<List<Now>> {
+    /** [place] is where the phone is, as far as home knows; it starts when the suggested apps are first there. [visits] is when he came home, [brain] what Ascend says is left of today. */
+    fun things(now: Flow<Long>, visits: Flow<Long>, permissions: Flow<PermissionState>, place: Flow<Long?>, brain: Flow<Brain?>): Flow<List<Now>> {
         val urgent = combine(said, permissions.map(Missing::of).distinctUntilChanged()) { text, missing -> listOfNotNull(text?.let(Now::Said), missing?.let(Now::Needs)) }
         val tasks = combine(notes.ongoing.onEach { up -> tasksAway.update { left -> left.intersect(up.map { it.key }.toSet()) } }, tasksAway) { up, left ->
             up.filter { it.ongoing != OngoingKind.MEDIA && it.key !in left }.map { Now.Ongoing(it, catalog.find(it.pkg)) }
@@ -78,17 +79,20 @@ class NowFeed @Inject constructor(
         val apps = combine(installs.installing, installs.fresh(now)) { arriving, fresh -> arriving.map(Now::Arriving) to fresh.map(Now::New) }
         val questions = combine(log.gaps(), places.places(), settings.data, now) { gaps, places, s, t -> listOfNotNull(gap(gaps, s, t), place(places, s), settling(s, t)) }
         val habits = combine(usual(now), before(now), night(now), battery(now)) { app, back, night, power -> Known(listOfNotNull(app), listOfNotNull(back, night), listOfNotNull(power)) }
-        val day = combine(today.things(now, visits, place), own.things(now, visits, today.nights.filterNotNull()).onStart { emit(Own()) }, ::Pair)
+        val day = combine(today.things(now, visits, place), own.things(now, visits, today.nights.filterNotNull()).onStart { emit(Own()) }, over(now, brain), ::Triple)
         return combine(combine(urgent, habits, day, ::Triple), doing, apps, questions, away) { (first, known, his), busy, (arriving, fresh), last, gone ->
-            val (day, own) = his
+            val (day, own, over) = his
             // Closing the day tells about the alarm itself, and is alone while it plays.
             if (day.first.any { it is Now.Close && it.closing != null }) return@combine day.first
             val then = if (day.first.any { it is Now.Close || it is Now.Quiet }) known.then.filter { it !is Now.Night } else known.then
             // A word or a game comes after one task, or two of them would always keep it out of the list.
-            (first + day.first + known.first + arriving + busy + day.then.take(1) + own.then + day.then.drop(1) + then + fresh + own.last + known.last + last).filter { it.id !in gone }
+            (first + listOfNotNull(over) + day.first + known.first + arriving + busy + day.then.take(1) + own.then + day.then.drop(1) + then + fresh + own.last + known.last + last).filter { it.id !in gone }
         }
             .distinctUntilChanged()
     }
+
+    /** The app that used up your head today, when one did. */
+    private fun over(now: Flow<Long>, brain: Flow<Brain?>): Flow<Now?> = combine(now, brain) { t, b -> b?.past?.let { Now.Over(it, b.left, catalog.find(it.pkg), day(t)) } }
 
     /** What Augur alone knows about this moment, by how pressing it is. */
     private class Known(val first: List<Now>, val then: List<Now>, val last: List<Now>)
@@ -144,6 +148,7 @@ class NowFeed @Inject constructor(
     suspend fun dismiss(now: Now) {
         when (now) {
             is Now.Said -> said.value = null
+            is Now.Over -> away.update { it + now.id }
             is Now.Ongoing -> tasksAway.update { it + now.note.key }
             is Now.Playing -> musicAway.value = now.music.startedTs
             is Now.Listen -> quietUntil.value = clock.millis() + QUIET_MS
