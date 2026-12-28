@@ -46,10 +46,13 @@ internal class SearchIcons(
     val photo: suspend (Contact) -> Bitmap?,
 )
 
-/** Loads the icons search opens with while home is at rest, so that they are there in its first frame. */
+/**
+ * Loads the icons search opens with while home is at rest, so that they are there in its first frame. They are given to
+ * the GPU here too, one by one: otherwise that first frame uploads all of them at once, and he waits for it.
+ */
 suspend fun warmSearch(host: SearchHost, density: Density) {
     val px = with(density) { PICTURE.roundToPx() }
-    host.apps.collectLatest { apps -> for (app in apps) host.icon(app, px)?.let { IconMemo.put(app.key, px, it) } }
+    host.apps.collectLatest { apps -> for (app in apps) host.icon(app, px)?.let { IconMemo.put(app.key, px, it); it.prepareToDraw() } }
 }
 
 /** Where something is in the window, asked for when it is tapped. */

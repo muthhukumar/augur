@@ -2,3 +2,5 @@
 # update runs interpreted and drops frames. Libraries (Compose included) bring their own profiles.
 HSPLcom/muthukumar/augur/**->**(**)**
 Lcom/muthukumar/augur/**;
+HSPLdev/tint/**->**(**)**
+Ldev/tint/**;
