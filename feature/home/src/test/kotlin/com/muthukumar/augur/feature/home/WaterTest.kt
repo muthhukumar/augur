@@ -63,6 +63,16 @@ class WaterTest {
         assertTrue("angle should stay near upside down, was ${slosh.angle}", abs(slosh.angle) > 2.8f)
     }
 
+    @Test fun `laying the phone flat levels water that was tilted`() {
+        val slosh = Slosh()
+        slosh.step(0f, g, 0f, 0f)
+        feed(slosh, -g, 0f, 0f, 3f)
+        assertEquals(0f, angleDiff(slosh.angle, (PI / 2).toFloat()), .02f)
+        feed(slosh, 0f, 0f, g, 3f)
+        assertEquals(0f, slosh.angle, .005f)
+        assertEquals(0f, slosh.velocity, .01f)
+    }
+
     @Test fun `flat phone stays steady without jittering`() {
         val slosh = Slosh()
         slosh.step(0f, 0f, g, 0f)
