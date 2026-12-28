@@ -129,6 +129,57 @@ class WaterTest {
         assertEquals(hz50.angle, hz15.angle, .02f)
     }
 
+    @Test fun `near-flat negative y pocket holds steady instead of flipping sideways on noise`() {
+        val slosh = Slosh()
+        slosh.step(0f, 0f, g, 0f)
+        val gz = kotlin.math.sqrt(g * g - 1.85f * 1.85f)
+        repeat(80) { i ->
+            val rawX = if (i % 2 == 0) .05f else -.05f
+            slosh.step(rawX, -1.85f, gz, dt)
+            assertTrue("expected no sideways flip, was ${slosh.angle}", abs(slosh.angle) < .2f)
+        }
+    }
+
+    @Test fun `rotation changes preserve world angle and velocity across full ring`() {
+        val slosh = Slosh()
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_0)
+        val beforeVel = slosh.velocity
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_90)
+        assertEquals(0f, slosh.angle, 1e-4f)
+        assertEquals(beforeVel, slosh.velocity, 1e-4f)
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_180)
+        assertEquals(0f, angleDiff(slosh.angle, (PI / 2).toFloat()), 1e-4f)
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_270)
+        assertEquals(0f, angleDiff(slosh.angle, PI.toFloat()), 1e-4f)
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_0)
+        assertEquals(0f, angleDiff(slosh.angle, (-PI / 2).toFloat()), 1e-4f)
+        slosh.step(g, 0f, 0f, 0f, Surface.ROTATION_270)
+        assertEquals(0f, angleDiff(slosh.angle, PI.toFloat()), 1e-4f)
+    }
+
+    @Test fun `huge dt matches clamped MAX_DT step and tilted shake settles to tilt`() {
+        val huge = Slosh()
+        val clamped = Slosh()
+        huge.step(0f, g, 0f, 0f)
+        clamped.step(0f, g, 0f, 0f)
+        huge.step(18f, g, 0f, 100f)
+        clamped.step(18f, g, 0f, .05f)
+        assertEquals(clamped.angle, huge.angle, 1e-5f)
+        assertEquals(clamped.velocity, huge.velocity, 1e-5f)
+        assertEquals(clamped.shake, huge.shake, 1e-5f)
+
+        val s = g * sin(PI / 4).toFloat()
+        val c = g * cos(PI / 4).toFloat()
+        val tilted = Slosh()
+        tilted.step(-s, c, 0f, 0f)
+        feed(tilted, -s + 14f, c, 0f, .1f)
+        assertTrue(tilted.shake > .2f)
+        feed(tilted, -s, c, 0f, 6f)
+        assertEquals(0f, angleDiff(tilted.angle, (PI / 4).toFloat()), .005f)
+        assertEquals(0f, tilted.velocity, .01f)
+        assertEquals(0f, tilted.shake, .01f)
+    }
+
     @Test fun `upside-down seed stays strictly in negative pi to pi`() {
         val slosh = Slosh()
         slosh.step(0f, -g, 0f, 0f)

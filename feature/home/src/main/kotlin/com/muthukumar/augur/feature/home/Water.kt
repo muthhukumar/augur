@@ -100,7 +100,7 @@ internal class Slosh {
             gravZ = fz
             lastRotation = rot
             seeded = true
-            target = tiltTarget(gravX, gravY)
+            target = tiltTarget(gravX, gravY, 0f)
             angle = target
             velocity = 0f
             shake = 0f
@@ -132,7 +132,7 @@ internal class Slosh {
         val linX = fx - gravX
         val linY = fy - gravY
         val linZ = fz - gravZ
-        val desired = tiltTarget(gravX, gravY)
+        val desired = tiltTarget(gravX, gravY, target)
         val follow = clamped / (TAU_TILT + clamped)
         target = wrapAngle(target + wrapAngle(desired - target) * follow)
         if (desired == 0f && abs(target) < SNAP_ANGLE) target = 0f
@@ -156,15 +156,19 @@ internal class Slosh {
         }
     }
 
-    private fun tiltTarget(gx: Float, gy: Float): Float {
+    private fun tiltTarget(gx: Float, gy: Float, fallback: Float): Float {
         val inPlane = hypot(gx, gy)
         if (inPlane >= FLAT_FULL) return wrapAngle(atan2(gx, gy))
         if (inPlane <= FLAT_MIN) return 0f
         // Blend in-plane gravity smoothly toward upright across the shallow zone so near-flat tilt scales authority
-        // without snapping straight to 90 degrees or depending on sensor sample rate.
+        // without snapping straight to 90 degrees or depending on sensor sample rate. Hold the previous target in
+        // the tiny cancellation pocket where gy < 0 opposes the upright bias so small x noise cannot flip ±90°.
         val u = (inPlane - FLAT_MIN) / (FLAT_FULL - FLAT_MIN)
         val w = u * u * (3f - 2f * u)
-        return wrapAngle(atan2(gx * w, gy * w + (1f - w) * FLAT_FULL))
+        val bx = gx * w
+        val by = gy * w + (1f - w) * FLAT_FULL
+        if (hypot(bx, by) < MIN_BLEND_MAG) return fallback
+        return wrapAngle(atan2(bx, by))
     }
 
     companion object {
@@ -177,6 +181,7 @@ internal class Slosh {
         private const val SHAKE_G_GAP = 2.5f
         private const val FLAT_MIN = 1.2f
         private const val FLAT_FULL = 2.5f
+        private const val MIN_BLEND_MAG = .5f
         private const val OMEGA = 8.5f
         private const val ZETA = .3f
         private const val KICK = 2.4f
@@ -387,10 +392,10 @@ private fun rememberSlosh(on: Boolean): SloshState {
                     shake.floatValue = 0f
                     return@collectLatest
                 }
-                val sensors = context.getSystemService(SensorManager::class.java) ?: return@collectLatest
-                val accel = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return@collectLatest
                 val slosh = Slosh()
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    val sensors = context.getSystemService(SensorManager::class.java) ?: return@repeatOnLifecycle
+                    val accel = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return@repeatOnLifecycle
                     var lastNs = 0L
                     val listener = object : SensorEventListener {
                         override fun onSensorChanged(e: SensorEvent) {
@@ -403,7 +408,7 @@ private fun rememberSlosh(on: Boolean): SloshState {
                         }
                         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
                     }
-                    sensors.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)
+                    if (!sensors.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)) return@repeatOnLifecycle
                     try {
                         awaitCancellation()
                     } finally {
