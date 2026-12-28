@@ -5,10 +5,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,7 +23,9 @@ import com.muthukumar.augur.core.context.Brain
 import com.muthukumar.augur.core.context.OverLimit
 import com.muthukumar.augur.core.data.HomeZone
 import com.muthukumar.augur.core.design.AugurTheme
+import kotlin.math.PI
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,5 +71,25 @@ class TankTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Brain", substring = true).assertDoesNotExist()
         assertEquals(before, zones.map { at(it.name) })
+    }
+
+    @Test fun `tilted square fill covers full icon at 100 percent and leaves nothing at 0`() {
+        val water = Water(mutableFloatStateOf(0f), mutableFloatStateOf((PI / 4).toFloat()), mutableFloatStateOf(0f))
+        val body = Path()
+        val line = Path()
+        val square = Path().apply { addRect(Rect(0f, 0f, 100f, 100f)) }
+        val clipped = Path()
+        val size = Size(100f, 100f)
+
+        water.fill(body, line, size, 1f, high = 3.75f, long = 100f, steps = 28)
+        clipped.op(square, body, PathOperation.Difference)
+        assertTrue("expected entire tilted square covered at 100%", clipped.isEmpty)
+
+        water.fill(body, line, size, 0f, high = 3.75f, long = 100f, steps = 28)
+        clipped.op(square, body, PathOperation.Intersect)
+        assertTrue("expected no water in tilted square at 0%", clipped.isEmpty)
+
+        water.shape(body, line, Offset(50f, 50f), 50f, .5f, own = 0f)
+        assertTrue(!body.isEmpty && !line.isEmpty)
     }
 }

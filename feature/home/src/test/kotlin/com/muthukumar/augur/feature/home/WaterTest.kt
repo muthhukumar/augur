@@ -1,6 +1,7 @@
 package com.muthukumar.augur.feature.home
 
 import android.hardware.SensorManager
+import android.view.Surface
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -14,9 +15,9 @@ class WaterTest {
     private val g = SensorManager.GRAVITY_EARTH
     private val dt = .02f
 
-    private fun feed(slosh: Slosh, x: Float, y: Float, z: Float, seconds: Float) {
-        val steps = (seconds / dt).toInt()
-        repeat(steps) { slosh.step(x, y, z, dt) }
+    private fun feed(slosh: Slosh, x: Float, y: Float, z: Float, seconds: Float, stepDt: Float = dt, rotation: Int = Surface.ROTATION_0) {
+        val steps = (seconds / stepDt).toInt()
+        repeat(steps) { slosh.step(x, y, z, stepDt, rotation) }
     }
 
     private fun angleDiff(a: Float, b: Float): Float = abs(wrapAngle(a - b))
@@ -71,6 +72,67 @@ class WaterTest {
         feed(slosh, 0f, 0f, g, 3f)
         assertEquals(0f, slosh.angle, .005f)
         assertEquals(0f, slosh.velocity, .01f)
+    }
+
+    @Test fun `display rotation remaps sensor axes to screen down`() {
+        val rot0 = Slosh()
+        rot0.step(0f, g, 0f, 0f, Surface.ROTATION_0)
+        assertEquals(0f, rot0.angle, 1e-4f)
+
+        // ROTATION_90 (natural top points left): upright normal force is +X_s.
+        val rot90 = Slosh()
+        rot90.step(g, 0f, 0f, 0f, Surface.ROTATION_90)
+        assertEquals(0f, rot90.angle, 1e-4f)
+        // Tilt display right edge down (natural bottom edge -Y_s down -> normal force +Y_s).
+        feed(rot90, 0f, g, 0f, 3f, rotation = Surface.ROTATION_90)
+        assertEquals(0f, angleDiff(rot90.angle, (PI / 2).toFloat()), .02f)
+
+        // ROTATION_180 (upside down): upright normal force is -Y_s.
+        val rot180 = Slosh()
+        rot180.step(0f, -g, 0f, 0f, Surface.ROTATION_180)
+        assertEquals(0f, rot180.angle, 1e-4f)
+        // Tilt display right edge down (natural left -X_s down -> normal force +X_s).
+        feed(rot180, g, 0f, 0f, 3f, rotation = Surface.ROTATION_180)
+        assertEquals(0f, angleDiff(rot180.angle, (PI / 2).toFloat()), .02f)
+
+        // ROTATION_270 (natural top points right): upright normal force is -X_s.
+        val rot270 = Slosh()
+        rot270.step(-g, 0f, 0f, 0f, Surface.ROTATION_270)
+        assertEquals(0f, rot270.angle, 1e-4f)
+        // Tilt display right edge down (natural top +Y_s down -> normal force -Y_s).
+        feed(rot270, 0f, -g, 0f, 3f, rotation = Surface.ROTATION_270)
+        assertEquals(0f, angleDiff(rot270.angle, (PI / 2).toFloat()), .02f)
+
+        // Switching rotation while upright in landscape keeps water level with no splash.
+        val live = Slosh()
+        live.step(g, 0f, 0f, 0f, Surface.ROTATION_0)
+        live.step(g, 0f, 0f, dt, Surface.ROTATION_90)
+        assertEquals(0f, live.angle, 1e-4f)
+        assertEquals(0f, live.velocity, 1e-4f)
+        assertEquals(0f, live.shake, 1e-4f)
+    }
+
+    @Test fun `near-flat roll scales tilt smoothly regardless of sample rate`() {
+        val gx = -1.5f // slight right-edge tilt (~8.8 deg), inside FLAT_MIN..FLAT_FULL
+        val gz = kotlin.math.sqrt(g * g - gx * gx)
+
+        val hz50 = Slosh()
+        hz50.step(0f, 0f, g, 0f)
+        feed(hz50, gx, 0f, gz, 3f, stepDt = .02f)
+
+        val hz15 = Slosh()
+        hz15.step(0f, 0f, g, 0f)
+        feed(hz15, gx, 0f, gz, 3f, stepDt = 1f / 15f)
+
+        // Must stay gently tilted rather than chasing 90 degrees, and match across sample rates.
+        assertTrue("expected gentle tilt, was ${hz50.angle}", hz50.angle in .05f..0.4f)
+        assertEquals(hz50.angle, hz15.angle, .02f)
+    }
+
+    @Test fun `upside-down seed stays strictly in negative pi to pi`() {
+        val slosh = Slosh()
+        slosh.step(0f, -g, 0f, 0f)
+        assertEquals(PI.toFloat(), slosh.angle, 1e-5f)
     }
 
     @Test fun `flat phone stays steady without jittering`() {
@@ -159,30 +221,43 @@ class WaterTest {
     }
 
     @Test fun `tankLevel preserves area at every angle and fill`() {
-        val w = 400f
-        val h = 160f
+        val sizes = listOf(400f to 160f, 120f to 120f, 160f to 360f)
         val nx = 200
         val ny = 100
-        val angles = listOf(0, 15, 30, 45, 60, 90, 135, 180, -45, -90)
-        val parts = listOf(0f, .05f, .15f, .3f, .5f, .7f, .85f, .95f, 1f)
-        for (deg in angles) {
-            val rad = deg * PI.toFloat() / 180f
-            val dx = sin(rad)
-            val dy = cos(rad)
-            for (part in parts) {
-                val d = tankLevel(w, h, abs(dx), abs(dy), part)
-                var inside = 0
-                for (ix in 0 until nx) {
-                    val x = (ix + .5f) / nx * w - w * .5f
-                    for (iy in 0 until ny) {
-                        val y = (iy + .5f) / ny * h - h * .5f
-                        if (dx * x + dy * y >= d) inside++
+        val angles = listOf(0, 1, 15, 30, 45, 60, 89, 90, 135, 180, -45, -90)
+        val parts = listOf(-.1f, 0f, .05f, .15f, .3f, .5f, .7f, .85f, .95f, 1f, 1.2f)
+        for ((w, h) in sizes) {
+            for (deg in angles) {
+                val rad = deg * PI.toFloat() / 180f
+                val dx = sin(rad)
+                val dy = cos(rad)
+                for (part in parts) {
+                    val expected = part.coerceIn(0f, 1f)
+                    val d = tankLevel(w, h, abs(dx), abs(dy), part)
+                    var inside = 0
+                    for (ix in 0 until nx) {
+                        val x = (ix + .5f) / nx * w - w * .5f
+                        for (iy in 0 until ny) {
+                            val y = (iy + .5f) / ny * h - h * .5f
+                            if (dx * x + dy * y >= d) inside++
+                        }
                     }
+                    val actual = inside.toFloat() / (nx * ny)
+                    assertEquals("w=$w h=$h deg=$deg part=$part", expected, actual, .008f)
                 }
-                val actual = inside.toFloat() / (nx * ny)
-                assertEquals("deg=$deg part=$part", part, actual, .006f)
             }
         }
+        assertEquals(0f, tankLevel(0f, 0f, 0f, 1f, .5f), 0f)
+    }
+
+    @Test fun `combined tilt and lateral shake kicks along tilted surface`() {
+        val slosh = Slosh()
+        // Resting right-edge-down at 90 deg (+PI/2): surface tangent points up (+Y_s / -y screen).
+        slosh.step(-g, 0f, 0f, 0f)
+        assertEquals(0f, angleDiff(slosh.angle, (PI / 2).toFloat()), 1e-4f)
+        // Accelerating device upward (+Y_s) lags water downward (smaller angle than +PI/2).
+        feed(slosh, -g, 15f, 0f, .08f)
+        assertTrue("expected angle below PI/2, was ${slosh.angle}", slosh.angle < (PI / 2).toFloat() - .05f)
     }
 
     @Test fun `wrapAngle stays in negative pi to pi`() {

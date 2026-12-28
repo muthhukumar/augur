@@ -84,20 +84,25 @@ internal fun Modifier.holds(tank: Tank?, zone: HomeZone): Modifier = if (tank ==
     val fill = Brush.verticalGradient(colors, startY = size.height * (1 - part) - edge, endY = size.height)
     val back = colors.first()
     val stroke = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round)
+    var lastAngle = 0f
+    var lastBrush: Brush = fill
     onDrawBehind {
         val a = tank.water.angle
-        val brush = if (a == 0f) fill else {
-            val dx = sin(a)
-            val dy = cos(a)
-            val sMax = .5f * (abs(dx) * size.width + abs(dy) * size.height)
-            val d = tankLevel(size.width, size.height, abs(dx), abs(dy), part)
-            val startAt = d - edge
-            Brush.linearGradient(colors, start = Offset(center.x + dx * startAt, center.y + dy * startAt), end = Offset(center.x + dx * sMax, center.y + dy * sMax))
+        if (a != lastAngle) {
+            lastAngle = a
+            lastBrush = if (a == 0f) fill else {
+                val dx = sin(a)
+                val dy = cos(a)
+                val sMax = .5f * (abs(dx) * size.width + abs(dy) * size.height)
+                val d = tankLevel(size.width, size.height, abs(dx), abs(dy), part)
+                val startAt = d - edge
+                Brush.linearGradient(colors, start = Offset(center.x + dx * startAt, center.y + dy * startAt), end = Offset(center.x + dx * sMax, center.y + dy * sMax))
+            }
         }
         tank.water.fill(body, null, size, part, 5.dp.toPx(), 230.dp.toPx(), behind = true)
         drawPath(body, back, alpha = tank.strength * .38f)
         tank.water.fill(body, line, size, part, 5.dp.toPx(), 230.dp.toPx())
-        drawPath(body, brush, alpha = tank.strength)
+        drawPath(body, lastBrush, alpha = tank.strength)
         drawPath(line, tank.line, style = stroke)
     }
 }

@@ -189,7 +189,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
     ) {
         // What fills the disc of an app with a daily limit, or of one that is being installed, moves while he can see it.
         val filling = limits.values.any { it.part > 0f && it.part < 1f } || things.any { it is Now.Arriving }
-        val water = rememberWater(on = (filling || brain != null) && !aside.isGone && !covered, visit)
+        val water = rememberWater(on = (filling || (brain?.left ?: 0) > 0) && !aside.isGone && !covered, visit)
         val tank = rememberTank(brain, water)
         CompositionLocalProvider(LocalWater provides water) { HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },

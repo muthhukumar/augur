@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -498,9 +499,18 @@ private fun ArrivingIcon(app: Installing, size: Dp) {
     Box(Modifier.size(size)) {
         fill(.25f, Modifier)
         fill(1f, Modifier.fillMaxSize().drawWithContent {
-            water.shape(body, line, center, this.size.minDimension / 2, app.progress, own = 1f)
-            clipPath(body) { this@drawWithContent.drawContent() }
-            drawPath(line, Color.White.copy(alpha = .5f), style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
+            val r = this.size.minDimension / 2
+            val stroke = Stroke(1.dp.toPx(), cap = StrokeCap.Round)
+            val lineColor = Color.White.copy(alpha = .5f)
+            if (app.icon != null) {
+                water.fill(body, line, this.size, app.progress, high = r * .075f, long = r * 2f, steps = 28)
+                clipPath(body) { this@drawWithContent.drawContent() }
+                if (app.progress > 0f && app.progress < 1f) clipRect { drawPath(line, lineColor, style = stroke) }
+            } else {
+                water.shape(body, line, center, r, app.progress, own = 1f)
+                clipPath(body) { this@drawWithContent.drawContent() }
+                if (app.progress > 0f && app.progress < 1f) drawPath(line, lineColor, style = stroke)
+            }
         })
     }
 }
