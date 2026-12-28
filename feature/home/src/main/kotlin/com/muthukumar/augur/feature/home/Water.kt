@@ -110,6 +110,10 @@ internal class Slosh {
                 val w = (inPlane - FLAT_MIN) / (FLAT_FULL - FLAT_MIN)
                 target = wrapAngle(target + wrapAngle(rawTarget - target) * w)
             }
+        } else {
+            // Lying flat there is no in-plane tilt to follow, so level out instead of keeping the last tilt.
+            val level = clamped / (TAU_TILT + clamped)
+            target = wrapAngle(target + wrapAngle(-target) * level)
         }
 
         val steps = if (clamped > SUB_DT) 2 else 1
@@ -225,22 +229,20 @@ internal class Water(
         val way = if (behind) -1 else 1
         val lag = if (behind) 2.2f else 0f
         val back = if (behind) high * .55f else 0f
-        // Extend the polygon beyond a square icon's corners (sqrt(2) * r) so rotated clips never notch.
+        // Extend the surface beyond a square icon's corners (sqrt(2) * r) so rotated clips never notch; inside the disc
+        // the samples and waves are exactly the same as before (s runs 0..1 across the disc and beyond it).
         val reach = radius * SHAPE_REACH
         body.rewind()
         line?.rewind()
         var on = false
-        var lastDepth = level
         for (i in 0..STEPS) {
-            val x = i / STEPS.toFloat()
-            val u = radius * (2f * x - 1f)
-            val wave = .62f * sin(TURN * 1.05f * x - way * 1.6f * t + own + lag) + .38f * sin(TURN * 1.7f * x + way * 1.05f * t + 2 * own + lag)
+            val u = -reach + 2f * reach * i / STEPS
+            val s = (u + radius) / (2f * radius)
+            val wave = .62f * sin(TURN * 1.05f * s - way * 1.6f * t + own + lag) + .38f * sin(TURN * 1.7f * s + way * 1.05f * t + 2 * own + lag)
             val v = level + ebb + high * wave - back
             val px = center.x + rx * u + dx * v
             val py = center.y + ry * u + dy * v
-            if (i == 0) body.moveTo(center.x - rx * reach + dx * v, center.y - ry * reach + dy * v)
-            body.lineTo(px, py)
-            if (i == STEPS) lastDepth = v
+            if (i == 0) body.moveTo(px, py) else body.lineTo(px, py)
             if (line != null) {
                 val ox = px - center.x
                 val oy = py - center.y
@@ -250,7 +252,6 @@ internal class Water(
                 } else on = false
             }
         }
-        body.lineTo(center.x + rx * reach + dx * lastDepth, center.y + ry * reach + dy * lastDepth)
         body.lineTo(center.x + rx * reach + dx * reach, center.y + ry * reach + dy * reach)
         body.lineTo(center.x - rx * reach + dx * reach, center.y - ry * reach + dy * reach)
         body.close()
@@ -296,7 +297,7 @@ internal class Water(
     }
 
     companion object {
-        private const val STEPS = 28
+        private const val STEPS = 42
         private const val TANK_STEPS = 60
         private const val TURN = 2 * PI.toFloat()
         private const val SHAPE_REACH = 1.5f
