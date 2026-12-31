@@ -99,7 +99,7 @@ SPRINGS = {"snappy": (0.9, 700, "Chips, toggles, segmented indicator, press rele
            "drag": (0.8, 1500, "Anything under a finger: widget swipe, row paging, card swipe-away")}
 # Northstar's "bouncy" spring is intentionally not used: Augur has no completion moment.
 
-MIN_SDK = 37  # Android 17; user decision 27 Nov 2026 (spec said 29)
+MIN_SDK = 37  # Android 17 (spec said 29)
 
 # moment: (View constant, minApi, fallback, when)
 HAPTICS = [
@@ -158,8 +158,6 @@ def css_type_classes():
         out.append(f".t-{name}{{font-family:{family};font-size:{size}px;line-height:{lh}px;font-weight:{w};letter-spacing:{ls}px}}")
     return "\n".join(out)
 
-
-# ---------------------------------------------------------------- Kotlin
 
 def kotlin_theme():
     def kcolor(v):
@@ -232,8 +230,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// ------------------------------------------------------------------ colour
-
 @Immutable
 data class AugurColors(
 {color_fields}
@@ -246,8 +242,6 @@ val AugurDarkColors = AugurColors(
 val AugurLightColors = AugurColors(
 {light}
 )
-
-// ------------------------------------------------------------------ space, radius, size
 
 object AugurSpace {{
 {space}
@@ -270,8 +264,6 @@ object AugurOpacity {{
     const val dotInactive = 0.40f
 }}
 
-// ------------------------------------------------------------------ type
-
 @Immutable
 data class AugurType(
 {type_fields}
@@ -293,8 +285,6 @@ object AugurFonts {{
     val Mono = variableFamily(R.font.geist_mono_variable)
 }}
 
-// ------------------------------------------------------------------ motion
-
 object AugurMotion {{
 {motion}
 {easing}
@@ -314,8 +304,6 @@ class AugurMotionScheme(val reduced: Boolean) {{
     fun <T> exit(): FiniteAnimationSpec<T> = tween(if (reduced) AugurMotion.instantMs else AugurMotion.fastMs, easing = AugurMotion.exit)
 }}
 
-// ------------------------------------------------------------------ haptics
-
 /**
  * Augur's haptic map. Spec: LONG_PRESS on sheets, CONFIRM on corrections; the rest follows Northstar.
  * minSdk is {MIN_SDK}, so every constant is available and no fallbacks are needed.
@@ -333,8 +321,6 @@ fun rememberAugurHaptics(): AugurHaptics {{
     val view = LocalView.current
     return remember(view) {{ AugurHaptics(view) }}
 }}
-
-// ------------------------------------------------------------------ theme
 
 val LocalAugurColors = staticCompositionLocalOf {{ AugurDarkColors }}
 val LocalAugurType = staticCompositionLocalOf {{ augurType(FontFamily.Default, FontFamily.Monospace) }}
@@ -402,8 +388,6 @@ fun AugurTheme(
 }}
 '''
 
-
-# ---------------------------------------------------------------- contrast check
 
 def _lin(c):
     c /= 255

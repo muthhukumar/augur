@@ -27,8 +27,6 @@ class RankerTest {
     private fun Ranker.order(c: Ctx, apps: List<String>, model: RankerModel? = RankerModel.SHIPPED) =
         rank(c, apps.map { Cand(it.substringBefore('/'), it.substringAfter('/', "").ifEmpty { null }) }, model).map { it.cand.key }
 
-    // ---------------------------------------------------------------- the log
-
     @Test
     fun `launches that arrive late end up as if they had come in order`() {
         val session = 7L
@@ -52,8 +50,6 @@ class RankerTest {
         assertEquals(5_000, log.before(Long.MAX_VALUE))
         assertEquals(1_234, log.before(at(0, 0) + 1_234 * 60_000L))
     }
-
-    // ---------------------------------------------------------------- the signals
 
     @Test
     fun `an app you open at night comes first at night and not at noon`() {
@@ -180,8 +176,6 @@ class RankerTest {
         assertEquals(1.0, ranked.sumOf { it.p }, 1e-12)
         assertTrue(ranked.all { it.reason == null })
     }
-
-    // ---------------------------------------------------------------- the model and its training
 
     @Test
     fun `a model round-trips, and one from another version is refused`() {

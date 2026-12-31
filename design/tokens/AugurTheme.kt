@@ -37,8 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// ------------------------------------------------------------------ colour
-
 @Immutable
 data class AugurColors(
     /** Ground of every full-screen surface that is not home: search, onboarding, settings. */
@@ -157,8 +155,6 @@ val AugurLightColors = AugurColors(
     homeShadow = Color(0x00FFFFFF),
 )
 
-// ------------------------------------------------------------------ space, radius, size
-
 object AugurSpace {
     val space0 = 0.dp
     val space05 = 2.dp
@@ -231,8 +227,6 @@ object AugurOpacity {
     const val dotInactive = 0.40f
 }
 
-// ------------------------------------------------------------------ type
-
 @Immutable
 data class AugurType(
     /** Onboarding titles */
@@ -288,8 +282,6 @@ object AugurFonts {
     val Mono = variableFamily(R.font.geist_mono_variable)
 }
 
-// ------------------------------------------------------------------ motion
-
 object AugurMotion {
     /** Press feedback. */
     const val instantMs = 90
@@ -339,8 +331,6 @@ class AugurMotionScheme(val reduced: Boolean) {
     fun <T> exit(): FiniteAnimationSpec<T> = tween(if (reduced) AugurMotion.instantMs else AugurMotion.fastMs, easing = AugurMotion.exit)
 }
 
-// ------------------------------------------------------------------ haptics
-
 /**
  * Augur's haptic map. Spec: LONG_PRESS on sheets, CONFIRM on corrections; the rest follows Northstar.
  * minSdk is 37, so every constant is available and no fallbacks are needed.
@@ -373,8 +363,6 @@ fun rememberAugurHaptics(): AugurHaptics {
     val view = LocalView.current
     return remember(view) { AugurHaptics(view) }
 }
-
-// ------------------------------------------------------------------ theme
 
 val LocalAugurColors = staticCompositionLocalOf { AugurDarkColors }
 val LocalAugurType = staticCompositionLocalOf { augurType(FontFamily.Default, FontFamily.Monospace) }

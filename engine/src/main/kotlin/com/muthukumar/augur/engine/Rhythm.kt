@@ -8,7 +8,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The rhythm wallpaper's data (launcher step 6, idea 7): your 168-bucket hour-of-week activity.
+ * The rhythm wallpaper's data: your 168-bucket hour-of-week activity.
  *
  * [levels] holds 0..1 per hour of the week (Monday 00 = 0): the mean launches per week in that hour
  * over the last [WEEKS] weeks, square-rooted so a quiet hour still shows next to a busy one, then

@@ -47,8 +47,6 @@ class PlacesLogTest {
         headphones = headphones, charging = charging, screenOnHourOfWeek = 0, contextTs = 0, prevPkg = prevPkg,
     )
 
-    // ---------------------------------------------------------------- placeRows
-
     @Test fun `places are ordered by visits and marked here only when it is the current place`() {
         val rows = placeRows(
             listOf(place(1, "Gym", 4), place(2, "Home", 30), place(3, "Work", 12)),
@@ -90,8 +88,6 @@ class PlacesLogTest {
         assertEquals("Maps", row.blocked.single().label)
         assertEquals("Maps", row.blocked.single().app?.label)
     }
-
-    // ---------------------------------------------------------------- launchWords
 
     @Test fun `a launch names its source and only what was known`() {
         assertEquals(
@@ -140,8 +136,6 @@ class PlacesLogTest {
         }
         assertFalse(launchWords(launch(motion = Motion.UNKNOWN), { "?" }, { "?" }).contains("known"))
     }
-
-    // ---------------------------------------------------------------- gapWords
 
     @Test fun `a closed gap on one day shows the two times`() {
         val gap = LogGap(start = at(2026, 1, 15, 9, 10), end = at(2026, 1, 15, 11, 45))

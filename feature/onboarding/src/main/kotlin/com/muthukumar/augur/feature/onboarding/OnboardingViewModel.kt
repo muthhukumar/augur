@@ -117,8 +117,6 @@ class OnboardingViewModel @Inject constructor(
 
     suspend fun icon(app: AppEntry, px: Int): Bitmap? = catalog.icon(app, px)
 
-    // ---------------------------------------------------------------- the dock
-
     private suspend fun readDock(): DockSetup {
         val used = readMsADay()
         val apps = catalog.apps.value.sortedByDescending { used[it.pkg] ?: 0L }.distinctBy { it.pkg }
@@ -154,8 +152,6 @@ class OnboardingViewModel @Inject constructor(
             go(Step.HOME)
         }
     }
-
-    // ---------------------------------------------------------------- the first read
 
     /** Augur holds the home role: read the phone's usage once, then let home open. */
     fun finish() {

@@ -25,8 +25,6 @@ class PermissionsWallpaperTest {
         lockService, dndAccess, writeSettings, calendar, contacts, callLog, phone,
     )
 
-    // ---------------------------------------------------------------- permissionWords
-
     @Test fun `all permissions on is said as all eleven`() {
         assertEquals("All 11 are on", permissionWords(allOn()))
     }
@@ -49,8 +47,6 @@ class PermissionsWallpaperTest {
         assertEquals("2 that Augur needs are off", permissionWords(allOn(defaultHome = false, preciseLocation = false, lockService = false)))
         assertEquals("8 of 11 on", permissionWords(allOn(notificationAccess = false, calendar = false, contacts = false)))
     }
-
-    // ---------------------------------------------------------------- toneWords
 
     @Test fun `chosen light or dark text says it was your choice`() {
         assertEquals(

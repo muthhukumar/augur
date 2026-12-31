@@ -122,8 +122,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { _captureTargets.value = withContext(Dispatchers.IO) { tiles.captureTargets() } }
     }
 
-    // ---------------------------------------------------------------- home
-
     private val lockReady = MutableStateFlow(emptySet<LockMethod>())
     private fun readLock() { lockReady.value = LockMethod.entries.filterTo(HashSet(), screenLock::ready) }
 
@@ -162,8 +160,6 @@ class SettingsViewModel @Inject constructor(
 
     /** The system screen that turns the chosen way to lock on. */
     fun lockIntent(): Intent = screenLock.grantIntent(home.value?.lock?.method ?: LockMethod.ACCESSIBILITY)
-
-    // ---------------------------------------------------------------- what it learned
 
     private val _learned = MutableStateFlow(LearnedRead())
     val learned: StateFlow<LearnedRead> = _learned.asStateFlow()
@@ -222,8 +218,6 @@ class SettingsViewModel @Inject constructor(
     /** The page has played [run] to its end, or its failure was put aside. */
     fun learningSeen(run: LearnRun) { _learning.update { if (it?.id == run.id) null else it } }
 
-    // ---------------------------------------------------------------- places
-
     private val here = MutableStateFlow<Long?>(null)
 
     val places: StateFlow<List<PlaceRow>?> = combine(placeDao.places(), homeDao.appMeta(), catalog.apps, here, ::placeRows).shown(null)
@@ -244,8 +238,6 @@ class SettingsViewModel @Inject constructor(
             }
         }
     }
-
-    // ---------------------------------------------------------------- wallpaper
 
     val wallpaperChoices: StateFlow<WallpaperChoices?> = settings.data.map { s ->
         WallpaperChoices(
@@ -315,8 +307,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // ---------------------------------------------------------------- permissions
-
     private val _permissions = MutableStateFlow(permissionsReader.read())
     val permissions: StateFlow<PermissionState> = _permissions.asStateFlow()
 
@@ -326,8 +316,6 @@ class SettingsViewModel @Inject constructor(
         _permissions.value = now
         readLock()
     }
-
-    // ---------------------------------------------------------------- data
 
     private val _kept = MutableStateFlow<Kept?>(null)
     val kept: StateFlow<Kept?> = _kept.asStateFlow()
@@ -388,8 +376,6 @@ class SettingsViewModel @Inject constructor(
                 .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "$now failed", it); _dataWork.value = failed(it.why()) }
         }
     }
-
-    // ---------------------------------------------------------------- log
 
     private val dayStart = MutableStateFlow(startOfToday())
     private fun startOfToday() = LocalDate.now(clock.withZone(zone)).atStartOfDay(zone).toInstant().toEpochMilli()

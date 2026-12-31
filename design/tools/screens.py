@@ -30,8 +30,6 @@ def st(**kw):
                     for k, v in kw.items())
 
 
-# ------------------------------------------------------------------ system chrome
-
 def status_bar(time, home=True):
     cls = "sb ht" if home else "sb"
     sig = ('<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><path d="M1 11h2V8H1zM5 11h2V6H5zM9 11h2V3H9zM13 11h2V0h-2z" fill="currentColor"/></svg>')
@@ -53,8 +51,6 @@ def wallpaper():
             '<path d="M0 360c110-40 230 10 412-40V640H0Z" fill="var(--wp-h3)"/></svg></div>'
             '<div class="hscrim"></div>')
 
-
-# ------------------------------------------------------------------ home pieces
 
 def chip(text, icon=None, focus=None, y=0):
     ic = glyph(icon, 16) if icon else ""
@@ -125,8 +121,7 @@ def home(time, *, row, chip_=None, widget=None, dots=(3, 0), pinned=None, card=N
     return "".join(out)
 
 
-# ------------------------------------------------------------------ widgets (third-party content, drawn generically)
-
+# Widget samples stand in for third-party content and are drawn generically.
 def w_agenda(office=False):
     if office:
         rows = [("10:30", "Design review", "Room 4 · in 6 min", "var(--wc-1)", True),
@@ -169,8 +164,6 @@ def w_weather():
             f'<div class="wx-h">{hrs}</div></div>', 140)
 
 
-# ------------------------------------------------------------------ cards (72 dp, one at a time)
-
 def card(icon, title, body, tone="", trailing=""):
     return (f'<div class="abs hcard {tone}" style="{st(left=16, top=CARD_Y, width=380, height=CARD_H)}">'
             f'<span class="cic">{glyph(icon, 20)}</span><span class="ctx"><b>{e(title)}</b><small>{body}</small></span>{trailing}</div>')
@@ -204,8 +197,6 @@ def card_score():
             f'<span class="sc-n">7<small>/10</small></span><span class="ctx"><b>Your next app was in the row 7 times in 10</b>'
             f'<small>This week · up from 6 in 10 · <u>Corrections (4)</u></small></span></div>')
 
-
-# ------------------------------------------------------------------ sheets, menus
 
 def sheet(content, height, scrim=True):
     s = '<div class="abs scrim"></div>' if scrim else ""
@@ -250,8 +241,6 @@ def widget_menu(top):
             f'<div class="mh">Agenda · Calendar</div>{r}</div>')
 
 
-# ------------------------------------------------------------------ markers (annotation layer)
-
 def tap(x, y, text, dx=30, dy=-14, long=False, haptic=None):
     ring = '<i class="r2"></i>' if long else ""
     h = f'<em>{e(haptic)}</em>' if haptic else ""
@@ -273,8 +262,6 @@ def swipe(x1, y1, x2, y2, text, lx=None, ly=None):
 def event(text, y=44):
     return f'<div class="mke" style="{st(top=y)}">{glyph("bolt", 14)}{e(text)}</div>'
 
-
-# ------------------------------------------------------------------ canvas screens
 
 def canvas(time, body, nav=True):
     return f'{status_bar(time, False)}{body}{nav_handle(False) if nav else ""}'
@@ -352,8 +339,6 @@ def results_shortcut():
             + '</div>')
 
 
-# ------------------------------------------------------------------ app-open frames (for flows)
-
 def app_open(key, title, time="10:25"):
     lab, col, g, _ = APPS[key]
     lines = "".join(f'<div class="skl" style="width:{w}%"></div>' for w in (92, 70, 84, 60, 88, 52, 76))
@@ -361,8 +346,6 @@ def app_open(key, title, time="10:25"):
                         f'{glyph(g, 22, "#fff")}<span>{e(lab)}</span></div>'
                         f'<div class="abs appbody" style="{st(left=16, top=112, width=380)}"><b class="t-title3">{e(title)}</b>{lines}</div>')
 
-
-# ------------------------------------------------------------------ onboarding
 
 def ob(step, title, sentence, illo, primary, secondary=None, tag="Required", extra="", disabled=False, time="09:02"):
     seg = "".join(f'<i class="{"on" if i < step else ""}"></i>' for i in range(6))
@@ -435,8 +418,6 @@ def ob_denied():
               '<div class="blocked">' + glyph("lock", 14) + ' Continue unlocks once location is allowed.</div>')
 
 
-# ------------------------------------------------------------------ system frames (flows only)
-
 def sys_dialog(title, body, buttons, under, icon="walk"):
     b = "".join(f'<div class="sdb{" pri" if i == 0 else ""}">{e(t)}</div>' for i, t in enumerate(buttons))
     return (under + '<div class="abs scrim"></div>'
@@ -468,8 +449,6 @@ def sys_role(under):
             '<span class="ro"><i></i><span class="aug24 sys"></span>System launcher</span></div>'
             '<div class="sdbs"><div class="sdb">Cancel</div><div class="sdb pri">Set as default</div></div></div>')
 
-
-# ------------------------------------------------------------------ settings
 
 def settings_frame(title, body, time="21:14"):
     return canvas(time, f'<div class="abs sbar" style="{st(left=4, top=36, width=48, height=48)}">{glyph("chev-l", 24)}</div>'
@@ -531,8 +510,6 @@ def st_focus():
             f'<div class="t-overline sec2">Tagged apps</div><div class="grp tags">{t}</div>')
     return settings_frame("Focus", body)
 
-
-# ------------------------------------------------------------------ widget picker
 
 def widget_picker():
     groups = [("calendar", [("Agenda", "4 × 2", w_agenda()[0]), ("Month", "4 × 3", None)]),

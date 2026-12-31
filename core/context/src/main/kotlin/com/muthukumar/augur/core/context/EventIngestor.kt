@@ -59,7 +59,7 @@ data class IngestResult(val inserted: Int, val launches: Int, val gap: Boolean, 
  * nothing twice.
  *
  * Launches:
- * - Home-originated (M2): Augur writes the `Launch` row itself before starting the app
+ * - Home-originated: Augur writes the `Launch` row itself before starting the app
  *   ([AppLauncher]), and the app's own `ACTIVITY_RESUMED` within [HOME_MATCH_MS] isn't a second launch.
  * - Everything else: an `ACTIVITY_RESUMED` of a package other than the excluded ones, when the
  *   previously resumed package in the session was a different one. `NOTIFICATION` if the

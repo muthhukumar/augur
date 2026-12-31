@@ -47,7 +47,6 @@ G = {
     "dumbbell": '<path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/>',
     "plane": '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
     "home": '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
-    # UI glyphs
     "search": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     "x": '<path d="M18 6 6 18M6 6l12 12"/>',
     "chev-r": '<path d="m9 18 6-6-6-6"/>',
@@ -87,7 +86,6 @@ G = {
     "send": '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
     "nav": '<path d="m3 11 19-9-9 19-2-8z"/>',
     "keyboard": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/>',
-    # Launcher step 4: tiles.
     "flashlight": '<path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z"/><path d="M7 6h10M12 13v2"/>',
     "bluetooth": '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
     "rotate": '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',

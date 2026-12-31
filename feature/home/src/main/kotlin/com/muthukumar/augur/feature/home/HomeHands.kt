@@ -44,8 +44,6 @@ internal class HomeHands(
     override suspend fun sign(app: AppEntry, px: Int): Bitmap? = vm.sign(app, px)
     override suspend fun icon(shortcut: ShortcutEntry, px: Int): Bitmap? = vm.icon(shortcut, px)
 
-    // ---- home's parts
-
     override fun open(entry: RowEntry, at: Rect?) = attempt { vm.open(entry, launch.rect(at), launch.bundle(at)) }
     override fun open(app: AppEntry, slot: Int, at: Rect?) = attempt { vm.open(app, LaunchSource.DOCK, slot, launch.rect(at), launch.bundle(at)) }
     override fun use(tile: Tile, at: Rect?) = use(tile, TileSource.STRIP, at)
@@ -69,12 +67,8 @@ internal class HomeHands(
         vm.land(carried, slot)
     }
 
-    // ---- who is waiting
-
     override suspend fun face(w: Waiter, px: Int): Bitmap? = vm.face(w, px)
     override fun open(w: Waiter) = attempt { vm.open(w.note) }
-
-    // ---- the people he calls
 
     override suspend fun photo(f: Friend, px: Int): Bitmap? = vm.photo(f, px)
     override fun call(f: Friend) {
@@ -100,8 +94,6 @@ internal class HomeHands(
 
     /** Into one of his own apps, to the thing itself. */
     private fun go(intent: Intent) { if (actions.start(intent)) vm.widgets.onLaunch() else { haptics.reject(); vm.say("That app isn’t on this phone anymore") } }
-
-    // ---- what is going on now
 
     override fun open(now: Now) = when (now) {
         is Now.Said -> vm.dismiss(now)
@@ -132,8 +124,6 @@ internal class HomeHands(
 
     /** Where the water comes from, and why it stands where it does. */
     private fun openAscend() = attempt { vm.apps.value.firstOrNull { it.pkg == Ascend.PKG }?.let { vm.open(it, LaunchSource.ONGOING, null, launch.rect(null), launch.bundle(null)) } == true }
-
-    // ---- his day
 
     override fun finish(task: Now.Do) { haptics.confirm(); attempt { vm.day.finish(task.task) } }
     override fun undo(task: Now.Do) { haptics.tick(); attempt { vm.day.undo(task.task, task.mark) } }
@@ -175,8 +165,6 @@ internal class HomeHands(
     override fun skip(ahead: Boolean) { haptics.tick(); vm.skip(ahead) }
     override fun seek(ms: Long) { haptics.tick(); vm.seekTo(ms) }
 
-    // ---- a held app
-
     override suspend fun facts(app: AppEntry, entry: RowEntry?): AppFacts = vm.facts(app, entry)
     override fun open(note: Note) { vm.homePressed(); attempt { vm.open(note) } }
     override fun open(action: ShortcutEntry) { vm.homePressed(); attempt { vm.open(action, LaunchSource.PEEK) } }
@@ -197,12 +185,8 @@ internal class HomeHands(
 
     override fun change(zone: HomeZone) = vm.hold(Held.Part(zone, vm.held.value?.at))
 
-    // ---- widgets
-
     override fun hold(group: WidgetGroup, w: HomeWidget, at: Rect?) = vm.hold(Held.Widget(group.key, w.id, at))
     override fun moving(on: Boolean) { if (on) vm.hold(null); onMoving(on) }
-
-    // ---- search
 
     val search = object : SearchHost {
         override val apps = vm.apps

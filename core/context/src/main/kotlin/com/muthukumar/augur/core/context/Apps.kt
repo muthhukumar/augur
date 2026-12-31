@@ -53,7 +53,7 @@ data class ShortcutEntry(
     val appLabel: String,
     val user: UserHandle,
     internal val info: ShortcutInfo,
-    /** Step 5 idea 3: a cached conversation shortcut, i.e. a person in a messaging app. */
+    /** A cached conversation shortcut, i.e. a person in a messaging app. */
     val person: Boolean = false,
 ) {
     val key: String get() = "$pkg/$id#${user.hashCode()}"
@@ -234,7 +234,7 @@ class AppCatalog @Inject constructor(
     }
 
     /**
-     * People (step 5 idea 3): the conversation shortcuts apps cache for the people who message you
+     * People: the conversation shortcuts apps cache for the people who message you
      * (`FLAG_MATCH_CACHED`), with a stable id per person per app. Only the default home can read them.
      */
     suspend fun people(): List<ShortcutEntry> = peopleCache ?: withContext(Dispatchers.IO) {

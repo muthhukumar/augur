@@ -18,7 +18,7 @@ import java.io.File
 
 /**
  * Spec: "the encrypted database can't be opened without the key". Instrumented, not Robolectric:
- * SQLCipher's native library exists only for Android ABIs (approved deviation, M1).
+ * SQLCipher's native library exists only for Android ABIs (approved deviation).
  */
 @RunWith(AndroidJUnit4::class)
 class EncryptedDatabaseTest {
@@ -41,8 +41,6 @@ class EncryptedDatabaseTest {
         context.deleteDatabase(name)
         marker.delete()
     }
-
-    // ---- M4: raw key (no PBKDF2)
 
     @Test fun aNewDatabaseUsesTheRawKeyNotThePassphrase() {
         val secret = DatabaseKey(context).passphrase()

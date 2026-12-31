@@ -1,7 +1,7 @@
 package com.muthukumar.augur.engine
 
 /**
- * Tile prediction (launcher step 4): which built-in actions (flashlight, lock, DND, …) home offers
+ * Tile prediction: which built-in actions (flashlight, lock, DND, …) home offers
  * as quick actions.
  *
  * The candidates are the tiles plus one [APP] candidate that stands for "opens an app from home".

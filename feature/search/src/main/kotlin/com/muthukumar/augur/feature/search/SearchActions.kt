@@ -32,8 +32,6 @@ fun parseAsk(query: String, now: ZonedDateTime): Ask? {
     return alarm(text, now) ?: alarmDraft(text) ?: timer(text) ?: reach(text) ?: sum(text)
 }
 
-// ---- alarm
-
 private const val TIME = """(\d{1,2})(?:[:. ](\d{2}))? ?(?:([ap])\.?(?:m\.?)?)?"""
 private val ALARM = listOf(
     Regex("""(?:set )?(?:an? )?(?:alarm|wake(?: me)?(?: up)?)(?: at| for)? $TIME""", RegexOption.IGNORE_CASE),
@@ -77,8 +75,6 @@ private fun alarmDraft(text: String): Ask? {
     return Ask.AlarmDraft(hours, m, suffix)
 }
 
-// ---- timer
-
 private val TIMER = listOf(
     Regex("""(?:set |start )?(?:an? )?timer(?: for| of)? (.+)""", RegexOption.IGNORE_CASE),
     Regex("""(?:set |start )?(?:an? )?(.+?) timer""", RegexOption.IGNORE_CASE),
@@ -103,8 +99,6 @@ private fun timer(text: String): Ask? {
 }
 
 private fun amount(digits: String): Long = if (digits.isEmpty()) 0 else digits.toLong()
-
-// ---- call and message
 
 private val REACH = Regex("""(call|phone|ring|dial|text|message|msg|sms) (?:to )?(.+)""", RegexOption.IGNORE_CASE)
 private val WRITE = setOf("text", "message", "msg", "sms")
@@ -135,8 +129,6 @@ internal fun isDate(text: String): Boolean = DATE.matches(text)
 internal fun looksLikeName(text: String): Boolean = NAME.matches(text)
 
 private val NAME = Regex("""(?=.{3,30}$)\p{L}[\p{L}\p{M}.'’-]*(?: [\p{L}\p{M}.'’-]+){0,2}""")
-
-// ---- sums
 
 private fun sum(text: String): Ask? = evaluate(text)?.let { Ask.Sum(text, it) }
 

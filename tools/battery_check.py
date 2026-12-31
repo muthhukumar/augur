@@ -69,7 +69,6 @@ def main() -> int:
     print(f"Augur ({uid}) · battery stats since the last charge/reset: {since.group(1) if since else 'unknown'}\n")
     ok = True
 
-    # 1. Wakelocks.
     wl = re.findall(r"Wake lock (\S+)(.*)", sec)
     own = [(n, rest) for n, rest in wl if not n.startswith("*")]
     print("1. Wakelocks held by Augur:", "none" if not own else "FOUND")
@@ -101,7 +100,6 @@ def main() -> int:
         print(f"     {'✗' if e in bad else '✓'} {e}")
     ok &= not bad
 
-    # 3. Jobs.
     jobs = re.findall(r"Job #?([^#@\s]+)#?[^:]*: ([^\n]+)", sec)
     js = adb("shell", "dumpsys", "jobscheduler", PKG)
     unknown = []

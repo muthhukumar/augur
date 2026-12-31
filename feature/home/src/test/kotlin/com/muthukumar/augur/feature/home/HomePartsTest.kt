@@ -80,8 +80,6 @@ class HomePartsTest {
         AugurTheme { row().let { Suggestions(it, HomeLayout.DEFAULT, it?.lit().orEmpty(), news, null, canCarry = true, touch) } }
     }
 
-    // ------------------------------------------------------------ the suggested apps
-
     @Test fun `only the few he probably wants are in colour`() {
         assertEquals(setOf("a"), row("a", "b", "c", "d", p = listOf(.7, .1, .05, .05)).lit())
         assertEquals(setOf("a", "b", "c"), row("a", "b", "c", "d", "e", p = listOf(.2, .15, .12, .08, .08)).lit())
@@ -121,8 +119,6 @@ class HomePartsTest {
         compose.onNodeWithTag("tile:a", useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Opened 23 of 20 times today"))
     }
 
-    // ------------------------------------------------------------ holding and carrying
-
     @Test fun `a tap opens, a hold shows the card, and a hold that moves carries the app`() {
         val touch = FakeTouch()
         suggestions({ row("a", "b", "c", "d", "e", "f", "g", "h") }, touch)
@@ -153,8 +149,6 @@ class HomePartsTest {
         compose.waitForIdle()
         assertEquals(listOf("hold", "carry", "cancel"), touch.did)
     }
-
-    // ------------------------------------------------------------ what is going on now
 
     private class FakeNow : NowTouch {
         val gone = mutableListOf<Now>()
@@ -377,8 +371,6 @@ class HomePartsTest {
         assertEquals(listOf("5 min", "1 h", "7 h 35", "8 h 05"), listOf(5, 60, 455, 485).map(::span))
     }
 
-    // ------------------------------------------------------------ his limit
-
     private fun days(vararg opens: Int) = AppDays(List(3) { 600 }, opens.map { n -> List(n) { 480 + it * 10 } })
 
     @Test fun `the card says what a limit would have meant`() {
@@ -400,8 +392,6 @@ class HomePartsTest {
         assertEquals(1, done)
         assertEquals(55f, most!!.toFloat(), 2f)
     }
-
-    // ------------------------------------------------------------ out of the wallpaper's way
 
     private var shownForm by mutableStateOf(AwayForm.BUBBLE)
     private lateinit var pinched: Aside
@@ -527,8 +517,6 @@ class HomePartsTest {
         assertTrue(aside.isAway && aside.isGone)
     }
 
-    // ------------------------------------------------------------ the people he calls
-
     private class FakeCalls : CallTouch {
         val did = mutableListOf<String>()
         override suspend fun photo(f: Friend, px: Int) = null
@@ -562,8 +550,6 @@ class HomePartsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Missed call", useUnmergedTree = true).assertIsDisplayed()
     }
-
-    // ------------------------------------------------------------ the music
 
     private fun song(playing: Boolean = true) = Now.Playing(
         Music(
@@ -611,8 +597,6 @@ class HomePartsTest {
         compose.onNodeWithTag("now:music").assertExists()
         compose.onNodeWithTag("now:First").assertExists()
     }
-
-    // ------------------------------------------------------------ how home stacks up
 
     private val zones = HomeZone.entries - HomeZone.PEOPLE
 
@@ -672,8 +656,6 @@ class HomePartsTest {
         compose.waitForIdle()
         compose.onNodeWithTag("people").assertIsNotDisplayed()
     }
-
-    // ------------------------------------------------------------ the bare wallpaper
 
     @Test fun `turning double-tap off works without leaving home`() {
         var on by mutableStateOf(true)

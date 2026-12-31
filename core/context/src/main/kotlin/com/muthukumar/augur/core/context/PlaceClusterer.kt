@@ -35,8 +35,6 @@ class PlaceClusterer(private val zone: ZoneId) {
         wifi(observations.filter { it.bssid != null }) +
             stays(observations.filter { it.bssid == null && it.lat != null && it.lng != null })
 
-    // ---------------------------------------------------------------- Wi-Fi
-
     private fun wifi(obs: List<PlaceObservation>): List<Cluster> {
         val visits = runs(obs.sortedBy { it.ts }) { prev, next -> next.ts - prev.ts <= VISIT_GAP_MS }
             .map { run -> day(run.first().ts) to run.mapNotNull { it.bssid }.toSet() }
@@ -74,8 +72,6 @@ class PlaceClusterer(private val zone: ZoneId) {
             )
         }.sortedBy { it.bssids.min() }
     }
-
-    // ---------------------------------------------------------------- location stays
 
     private data class Stay(val day: Long, val lat: Double, val lng: Double, val fixes: List<PlaceObservation>)
 
@@ -117,8 +113,6 @@ class PlaceClusterer(private val zone: ZoneId) {
             Cluster(emptySet(), lat, lng, max(radius, MIN_RADIUS_M).toFloat(), g.size)
         }
     }
-
-    // ---------------------------------------------------------------- helpers
 
     private fun day(ts: Long): Long = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate().toEpochDay()
 

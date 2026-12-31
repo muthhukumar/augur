@@ -48,8 +48,7 @@ enum class TileSource { STRIP, SEARCH, SHEET, MENU, DOUBLE_TAP }
  */
 enum class FeedbackKind { NOT_NOW, NEVER_HERE, PIN, WIDGET_PIN, WIDGET_SWIPE, WIDGET_DWELL, WIDGET_TAP, BOUNCE, PEEK_SAVED, PEEK_OPENED }
 
-// ------------------------------------------------------------------ raw tables (append-only)
-
+// Raw tables below are append-only: counts and replay are derived from these rows.
 @Entity(indices = [Index("ts"), Index("pkg", "ts")])
 data class UsageEvent(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -82,7 +81,7 @@ data class LockEvent(val ts: Long, val type: Int)
 /**
  * One screen session (SCREEN_INTERACTIVE → SCREEN_NON_INTERACTIVE). Its id doubles as
  * [UsageEvent.sessionId]. `unlockTs` is filled once, when the session's KEYGUARD_HIDDEN arrives;
- * `homeShownTs` stays null until Augur is the home app (M2).
+ * `homeShownTs` stays null until Augur is the home app.
  */
 @Entity(indices = [Index("ts")])
 data class ScreenOn(
@@ -140,7 +139,7 @@ data class Shown(
     val score: Float,
     val rungMask: Int,
     val modelVersion: Int,
-    /** M6: the visible slot (1–8) a ROW entry sat in; null when it was only logged by rank. Slot churn needs it. */
+    /** The visible slot (1–8) a ROW entry sat in; null when it was only logged by rank. Slot churn needs it. */
     val slot: Int? = null,
 )
 
@@ -194,7 +193,7 @@ data class NonLaunchPackage(
 )
 
 /**
- * One use of a built-in action ("tile", launcher step 4): flashlight, lock, DND and the rest. Kept
+ * One use of a built-in action ("tile"): flashlight, lock, DND and the rest. Kept
  * out of [Launch] on purpose: the ranker, replay and the hit rate read `Launch`, and an action isn't
  * an app. Its candidate key is `tile/<tile>`; `TileRanker` learns from these rows plus home app launches.
  */
@@ -221,8 +220,6 @@ data class MusicPlay(
     val contextId: Long,
 )
 
-// ------------------------------------------------------------------ before the log
-
 /**
  * How much an app was used before Augur's log began (onboarding reads 30 days of usage stats). It
  * ranks the app until the app has a launch of its own; replay never reads it.
@@ -234,8 +231,6 @@ data class UsageSeed(
     val lastTs: Long,
 )
 
-// ------------------------------------------------------------------ configuration
-
 @Entity
 data class Place(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -246,8 +241,6 @@ data class Place(
     val radiusM: Float,
     val visitCount: Int,
 )
-
-// ------------------------------------------------------------------ user choices (M2)
 
 /** Per-app user choices: dock slot (0–6) and places where the app is never suggested. */
 @Entity(primaryKeys = ["pkg"])
@@ -279,8 +272,6 @@ data class WidgetSlot(
     @ColumnInfo(defaultValue = "-1") val stack: Int = -1,
 )
 
-// ------------------------------------------------------------------ evaluation (M3)
-
 /**
  * One ranking's result from one weekly check. [rung] is `eval.ReplayRun.LEARNED`, `HABIT` or `SHIPPED`.
  * [top4] is the share of launches on the row's first page; [rest] the same without the most-opened app.
@@ -299,8 +290,6 @@ data class ReplayResult(
     val windowEnd: Long,
     @ColumnInfo(defaultValue = "NULL") val rest: Double? = null,
 )
-
-// ------------------------------------------------------------------ the learned ranker
 
 /**
  * One trained ranker. [weights] is `engine.RankerModel.encode()`. [replayTop4] is how that week's check scored it.

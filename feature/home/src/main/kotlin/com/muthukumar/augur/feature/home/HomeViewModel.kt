@@ -204,8 +204,6 @@ class HomeViewModel @Inject constructor(
 
     private fun <T> Flow<T>.kept(first: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, first)
 
-    // ---------------------------------------------------------------- coming and going
-
     private var resumedAt = 0L
 
     fun onResume() {
@@ -254,8 +252,6 @@ class HomeViewModel @Inject constructor(
 
     fun say(text: String) = feed.say(text)
 
-    // ---------------------------------------------------------------- opening things
-
     /** What was started last and when, until home is next up. */
     private var starting: Pair<String, Long>? = null
 
@@ -289,8 +285,6 @@ class HomeViewModel @Inject constructor(
         widgets.onLaunch()
         return notes.open(note).also { if (!it) say("That notification doesn't open anything") }
     }
-
-    // ---------------------------------------------------------------- the music
 
     /** Pauses the music or goes on. When its player has closed, it is asked to start again. */
     suspend fun playPause(m: Music): Boolean = player.toggle() || play(m.pkg)
@@ -328,8 +322,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    // ---------------------------------------------------------------- what a held app says and does
-
     suspend fun facts(app: AppEntry, entry: RowEntry?): AppFacts = withContext(Dispatchers.Default) {
         AppFacts(
             days = limitsStore.days(app.pkg, clock.millis()),
@@ -364,8 +356,6 @@ class HomeViewModel @Inject constructor(
         _held.value = null
         runCatching { catalog.openAppInfo(app, null) }.onFailure { say("Android couldn't show ${app.label}'s page") }
     }
-
-    // ---------------------------------------------------------------- the dock
 
     /** [app] gets a place in the dock: the first free one, or one more. */
     fun keepInDock(app: AppEntry) {
@@ -402,14 +392,10 @@ class HomeViewModel @Inject constructor(
         rows.clear(app.pkg)
     }
 
-    // ---------------------------------------------------------------- the people he calls
-
     fun chooseCaller(key: String) { viewModelScope.launch { calls.choose(key) } }
     fun dropCaller(key: String) { viewModelScope.launch { calls.drop(key) } }
     fun callIntent(f: Friend): Intent = calls.intent(f)
     suspend fun photo(f: Friend, px: Int): Bitmap? = calls.photo(f, px)
-
-    // ---------------------------------------------------------------- how home is laid out
 
     fun putAway(away: Boolean) { viewModelScope.launch { settings.updateData { HomeLayouts.write(it, HomeLayouts.of(it).copy(putAway = away)) } } }
 
@@ -428,14 +414,10 @@ class HomeViewModel @Inject constructor(
 
     fun refused(info: AppWidgetProviderInfo) { _refused.value = info.provider.flattenToString() }
 
-    // ---------------------------------------------------------------- the now line
-
     fun dismiss(now: Now) { viewModelScope.launch { feed.dismiss(now) } }
     /** In the view model: it is saved even when the card has gone. */
     suspend fun choose(task: Todo): Boolean = viewModelScope.async { day.choose(task) }.await()
     fun name(place: Now.NamePlace, name: String) { viewModelScope.launch { feed.name(place, name) } }
-
-    // ---------------------------------------------------------------- search
 
     /** Asks his own apps for [query]. */
     fun ask(query: String): Flow<List<Asked>> = box.ask(query)

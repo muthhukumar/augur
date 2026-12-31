@@ -195,8 +195,6 @@ class DayFeed @Inject constructor(
         return listOf(said, task.place).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    // ---- what he does with a task
-
     private fun mark(task: Todo, mark: Mark?) = marks.update { if (mark == null) it - task.id else it + (task.id to (task to mark)) }
 
     suspend fun finish(task: Todo): Boolean {
@@ -228,8 +226,6 @@ class DayFeed @Inject constructor(
     /** This one matters most today: it leads until he has done it. */
     suspend fun choose(task: Todo): Boolean = northstar.star(task.id).also { if (it) opened() }
     suspend fun opened() { settings.updateData { it.toBuilder().setDayOpened(date(clock.millis()).toEpochDay()).build() } }
-
-    // ---- closing the day
 
     /** Moves what is left to the day he wakes up to. Then the alarm, and then quiet. */
     fun close() {

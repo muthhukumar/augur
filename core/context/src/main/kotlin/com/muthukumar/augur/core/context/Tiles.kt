@@ -277,8 +277,6 @@ class TileController @Inject constructor(
         TileNeed.NO_FLASH -> null
     }
 
-    // ---- sheets
-
     /** Timer sheet: start a countdown of [minutes] in the clock app, without its UI. */
     fun timerIntent(minutes: Int): Intent = Intent(AlarmClock.ACTION_SET_TIMER)
         .putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
@@ -344,8 +342,6 @@ class TileController @Inject constructor(
         val pm = context.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
-
-    // ---- reads
 
     private fun nextEvent(): Meeting? = meetings.upcoming(clock.millis()).firstOrNull()
 

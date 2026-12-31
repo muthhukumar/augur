@@ -189,8 +189,6 @@ class HomeActivity : ComponentActivity(), HomeActions {
         return true
     }
 
-    // ---------------------------------------------------------------- widgets
-
     override fun addWidget(info: AppWidgetProviderInfo) {
         val p = Pending(vm.widgetHost.allocate(), info)
         pending = p
@@ -224,8 +222,6 @@ class HomeActivity : ComponentActivity(), HomeActions {
         window.decorView.performHapticFeedback(HapticFeedbackConstants.REJECT)
     }
 
-    // ---------------------------------------------------------------- leaving home
-
     private fun appPage() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
 
     override fun fix(missing: Missing) {
@@ -253,8 +249,6 @@ class HomeActivity : ComponentActivity(), HomeActions {
     }
 
     override fun start(intent: Intent): Boolean = runCatching { startActivity(intent) }.onFailure { Log.w("AugurHome", "no activity for $intent", it) }.isSuccess
-
-    // ---------------------------------------------------------------- the wallpaper
 
     /** Sent again on resume: a new wallpaper starts without it. */
     private var wallpaperBand: Pair<Int, Int>? = null

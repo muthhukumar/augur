@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Crop and position for a gallery wallpaper (launcher step 6). The frame is the screen; the image is
+ * Crop and position for a gallery wallpaper. The frame is the screen; the image is
  * drawn at [scale] with its top-left at ([x], [y]) in frame pixels, and always covers the frame.
  */
 data class CropView(val scale: Float, val x: Float, val y: Float)

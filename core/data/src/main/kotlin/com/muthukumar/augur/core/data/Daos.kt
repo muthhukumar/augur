@@ -221,8 +221,6 @@ interface LogDao {
     @Query("SELECT COUNT(*) FROM Launch")
     suspend fun launchCount(): Int
 
-    // ---- the log page
-
     @Query(
         "SELECT l.id AS launchId, l.ts AS ts, l.pkg AS pkg, l.source AS source, l.screenOnId AS screenOnId, " +
             "c.placeId AS placeId, c.motion AS motion, c.headphones AS headphones, c.charging AS charging, " +

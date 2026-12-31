@@ -83,7 +83,7 @@ object SearchMatcher {
     }
 
     /**
-     * Ranks [items] for [query]: match kind first, then [score] (blended p; equal for all in M2),
+     * Ranks [items] for [query]: match kind first, then [score] (blended p),
      * then label A–Z. Items that don't match are dropped.
      */
     fun <T> rank(items: List<T>, query: String, label: (T) -> String, score: (T) -> Double = { 0.0 }): List<Pair<T, MatchKind>> =

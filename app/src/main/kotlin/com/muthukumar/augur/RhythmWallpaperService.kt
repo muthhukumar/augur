@@ -184,8 +184,6 @@ class RhythmWallpaperService : WallpaperService() {
             Scene(week, if (stale) now else scene.builtTs, style, s.rhythmRise)
         }
 
-        // -------------------------------------------------------------- rise (opt-in)
-
         private val frame = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 if (!visible) return
@@ -208,8 +206,6 @@ class RhythmWallpaperService : WallpaperService() {
         }
 
         private fun ease(p: Float): Float = 1f - (1f - p) * (1f - p) * (1f - p)
-
-        // -------------------------------------------------------------- drawing
 
         private fun draw(progress: Float) {
             if (width == 0 || height == 0) return

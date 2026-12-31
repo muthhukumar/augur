@@ -72,8 +72,6 @@ class WidgetGridTest {
         assertEquals(Cell(2, 0, 3, 1), out.single().cell)
     }
 
-    // ------------------------------------------------------------ saved slots
-
     private fun slot(id: Int, c: Cell? = null, stack: Int = id, order: Int = 0) =
         WidgetSlot(id, "p/.W$id", order, null, c?.col ?: -1, c?.row ?: -1, c?.spanX ?: 0, c?.spanY ?: 0, stack)
 

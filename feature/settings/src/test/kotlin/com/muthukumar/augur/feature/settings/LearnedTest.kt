@@ -32,8 +32,6 @@ class LearnedTest {
 
     private fun ranker(habitOnly: Boolean = false) = RankerState.newBuilder().setHabitOnly(habitOnly).build()
 
-    // ---------------------------------------------------------------- Ready.words
-
     @Test fun `ready shows plain counts when up to ten were wanted`() {
         assertEquals("7 of 10", Ready(7, 10).words)
         assertEquals("3 of 7", Ready(3, 7).words)
@@ -61,8 +59,6 @@ class LearnedTest {
         assertEquals(Ready(0, 0), emptyList<DayReady>().total())
         assertEquals(Ready(0, 0), emptyList<DayReady>().lastWeek())
     }
-
-    // ---------------------------------------------------------------- clueShares
 
     @Test fun `clue shares are empty when nothing was measured`() {
         assertEquals(emptyList<ClueShare>(), clueShares(emptyMap()))
@@ -97,8 +93,6 @@ class LearnedTest {
         assertEquals(0f, shares[1].share, 0f)
     }
 
-    // ---------------------------------------------------------------- hourDetail
-
     @Test fun `an hour with no opens says so even when an app led it`() {
         assertEquals("Nothing opened", hourDetail(WeekHour(0, "com.slack"), "Slack"))
         assertEquals("Nothing opened", hourDetail(WeekHour(0, null), null))
@@ -111,8 +105,6 @@ class LearnedTest {
         assertEquals("1,000 opens, Slack the most", hourDetail(WeekHour(1000, "com.slack"), "Slack"))
         assertEquals("12 opens, Slack the most", hourDetail(WeekHour(12, "com.slack"), "Slack"))
     }
-
-    // ---------------------------------------------------------------- checkWords
 
     @Test fun `no check yet says when the first one runs`() {
         val words = checkWords(ranker(), emptyList(), null, at(2026, 1, 4, 12), zone)
@@ -190,8 +182,6 @@ class LearnedTest {
         assertEquals("Checked", words.headline)
         assertEquals(listOf(CheckBar("What it came with", 43, inUse = false)), words.bars)
     }
-
-    // ---------------------------------------------------------------- doneWords
 
     @Test fun `learning with no launches says there was nothing to check`() {
         assertEquals(

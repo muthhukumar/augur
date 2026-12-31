@@ -94,8 +94,6 @@ class HomeWidgets @Inject constructor(
         if (spec != _grid.value) _grid.value = spec
     }
 
-    // ---------------------------------------------------------------- changing it
-
     private fun save(next: List<WidgetSlot>) {
         slots = next
         scope.launch { homeDao.upsertWidgets(next) }
@@ -146,8 +144,6 @@ class HomeWidgets @Inject constructor(
         if (on) feedback(FeedbackKind.WIDGET_PIN, w)
     }
 
-    // ---------------------------------------------------------------- what a stack shows
-
     /** The widget a stack shows on return home: a pinned one until its pin runs out, else the one ranked first. */
     override fun best(g: WidgetGroup): Int? {
         val now = clock.millis()
@@ -161,8 +157,6 @@ class HomeWidgets @Inject constructor(
         w.pinnedUntil?.takeIf { it > clock.millis() }?.let { return "Stays until ${TIME.withZone(zone).format(Instant.ofEpochMilli(it))}" }
         return rows.latest()?.widgets?.firstOrNull { it.widgetId == w.id }?.why ?: "The stack learns from what you tap, keep and swipe away"
     }
-
-    // ---------------------------------------------------------------- what you do with them
 
     private var visitStart = 0L
     private var used = false
@@ -193,8 +187,6 @@ class HomeWidgets @Inject constructor(
     private fun feedback(kind: FeedbackKind, w: HomeWidget) {
         scope.launch { log.insertFeedback(Feedback(0, clock.millis(), kind, w.pkg, w.id, session.contextId())) }
     }
-
-    // ---------------------------------------------------------------- sizes
 
     private fun defaultSpans(s: WidgetSlot, spec: GridSpec): Pair<Int, Int> =
         host.info(s.appWidgetId)?.let { limitsOf(it, spec) }?.let { it.defX to it.defY } ?: (2 to 2)

@@ -169,8 +169,6 @@ class MusicPlayer @Inject constructor(
 
     private fun remembers(pkg: String) = pkg == worked || pkg in catalog.players
 
-    // ---- working it
-
     private fun player(): MediaController? = _music.value?.let { m -> players.firstOrNull { it.packageName == m.pkg } }
 
     /** Pauses or goes on. False when its player is gone. */

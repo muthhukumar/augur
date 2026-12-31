@@ -279,8 +279,6 @@ def frame_css():
     return FONTS + FRAME_CSS % {"static": T.css_static(), "light": LIGHT, "dark": DARK, "types": T.css_type_classes()}
 
 
-# ------------------------------------------------------------------ content
-
 PRIYA = {"key": "chat", "initial": "P", "color": "#0E7490", "badge": "chat", "label": "Message Priya"}
 NAV_HOME = {"key": "maps", "glyph": "home", "badge": "maps", "label": "Navigate home"}
 R_MORNING = ["mail", "news", "fit", "transit"]
@@ -310,7 +308,6 @@ def state(group, sid, title, notes):
     return deco
 
 
-# Home --------------------------------------------------------------------------
 @state("Home", "home-morning", "Weekday morning at home",
        ["Tue 08:12 · Home (Wi-Fi) · Still · no headphones. No confirmed mode, so the chip row is empty.",
         "Widget: Agenda (calendar). Dots show 3 widgets; swipe sideways for the next.",
@@ -350,7 +347,6 @@ def _():
     return S.home("11:05", row=R_FOCUS, widget=S.w_tasks(), dots=(3, 0), chip_=("Office", "building", "until 13:00"))
 
 
-# Home edge cases -----------------------------------------------------------------
 @state("Home edge cases", "edge-first-run", "First run (seeded)",
        ["Row comes from L0 seeded with 30 days of usage stats.",
         "The first-run card explains that suggestions improve over the first week. Swipe it away to dismiss.",
@@ -381,7 +377,6 @@ def _():
     return S.home("08:15", row=R_MORNING, widget=S.w_agenda(), dots=(3, 0), card=S.card_gap())
 
 
-# Action sheet ---------------------------------------------------------------------
 @state("Prediction action sheet", "sheet-action", "Long-press on a predicted app",
        ["Opened by a long-press on Team Chat in slot 1 (LONG_PRESS haptic).",
         "“Why this?” is one line built from the strongest reason: time, place and count.",
@@ -391,7 +386,6 @@ def _():
     return h_office(overlay=S.action_sheet("teamchat", WHY_TEAMCHAT))
 
 
-# Search -------------------------------------------------------------------------
 @state("Search", "search-zero", "Zero query",
        ["Opened by tapping the search pill or swiping up on empty home space; the keyboard opens with it.",
         "Ranks 1–8 for this moment as a grid, then the full A–Z list below (the only app list). Dragging the list down hides the keyboard.",
@@ -419,7 +413,6 @@ def _():
     return S.search_screen("amma", S.results_shortcut())
 
 
-# Widget stack -------------------------------------------------------------------
 @state("Widget stack", "widget-dots", "Stack dots",
        ["Three widgets in the stack; dots show the second (Weather) is in view.",
         "Swipe sideways to move one widget; the stack snaps with a SEGMENT_TICK. The stack takes the current widget's height (max 220 dp) and grows upwards, so the row never moves."])
@@ -449,7 +442,6 @@ def _():
     return h_office(pinned="58 min left")
 
 
-# Cards --------------------------------------------------------------------------
 @state("Cards", "card-place", "Place naming",
        ["After the 5th visit to an unnamed place. Tap Home or Office, or Skip. Asked once per place.",
         "Swipe away dismisses it like Skip."])
@@ -470,7 +462,6 @@ def _():
     return S.home("19:30", row=["photos" if False else "food", "music", "reader", "chat"], widget=S.w_weather(), dots=(3, 1), card=S.card_score())
 
 
-# Context sheet ------------------------------------------------------------------
 @state("Context sheet", "context-sheet", "Context sheet",
        ["Long-press on empty home space or tap the mode chip (LONG_PRESS haptic).",
         "Place, hour block, motion, mode and the rungs that are on, then links to Settings and Scorecard."])
@@ -478,7 +469,6 @@ def _():
     return h_office(overlay=S.context_sheet())
 
 
-# Onboarding ----------------------------------------------------------------------
 @state("Onboarding", "ob-1-welcome", "1 · Welcome",
        ["What Augur does and that nothing leaves the phone (the app has no internet permission)."])
 def _():
@@ -527,7 +517,6 @@ def _():
                 S.illo_default(), "Set as default home", None, "Required")
 
 
-# Settings -----------------------------------------------------------------------
 @state("Settings", "settings-intelligence", "Intelligence",
        ["Each rung shows on/off, why (the last replay result against the +2-point rule) and an override: Auto · On · Off. Overrides are logged.",
         "Advanced folds τ, stickiness margin and half-life.",
@@ -554,8 +543,6 @@ def _():
 def _():
     return S.st_focus()
 
-
-# ------------------------------------------------------------------ flows
 
 def F_open():
     return [
@@ -637,8 +624,6 @@ FLOWS = [
 
 STATE_BY_ID = {}
 
-# ------------------------------------------------------------------ interaction notes data
-
 GESTURES = [
     ("Prediction-row icon", "Tap", "Launch. Writes a Launch row first (source PREDICTION_ROW, slot), then LauncherApps.startMainActivity() / startShortcut().", "none"),
     ("Prediction-row icon", "Long-press", "Action sheet: Why this?, Not now, Never here, Pin to dock, App info.", "LONG_PRESS"),
@@ -686,8 +671,6 @@ EMPTY_ERROR = [
     ("Notifications shade call unavailable", "Swipe down does nothing (no error).", "—"),
 ]
 
-
-# ------------------------------------------------------------------ page shells
 
 PAGE_TOKENS = """
 :root{--bg:#F4F4F2;--fg:#171717;--fg2:#4D4D4D;--fg3:#737373;--line:#E3E3E0;--card:#FFFFFF;--chip:#EBEBEB;--ok:#1E7A3C;--bad:#C0272D;--link:#0068D6;color-scheme:light}
@@ -752,8 +735,6 @@ def thumb(inner, scale, theme=None, aria=""):
     return (f'<div class="thumb" style="width:{w}px;height:{h}px">'
             f'<div class="scr"{f" data-theme={chr(34)}{theme}{chr(34)}" if theme else ""} style="transform:scale({scale})" role="img" aria-label="{e(aria)}">{inner}</div></div>')
 
-
-# ------------------------------------------------------------------ writers
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -837,8 +818,6 @@ def build_notes():
             f'<li>Text on home glass reaches ≥ 4.5:1 even over a pure white (dark theme) or pure black (light theme) wallpaper; see the contrast table on the index.</li></ul></div>')
     write(os.path.join(OUT, "notes.html"), full_doc("Augur interaction notes", body))
 
-
-# ------------------------------------------------------------------ checks
 
 GATE_TASKS = [
     ("Open a predicted app from the row in 1 tap", "home-office → tap the slot-1 icon (Team Chat)", "flow-open-predicted", "1 tap"),
