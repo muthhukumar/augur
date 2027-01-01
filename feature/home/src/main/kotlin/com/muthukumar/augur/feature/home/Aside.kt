@@ -211,22 +211,25 @@ internal fun Modifier.pinchedAside(aside: Aside, onStart: () -> Unit): Modifier 
             if (aside.isAway) return@awaitEachGesture
             var fingers = 0
             var apart = 0f // how far they are apart when home is whole
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val down = event.changes.filter { it.pressed }
-                if (down.isEmpty()) break
-                if (fingers > 0) event.changes.forEach { it.consume() }
-                if (down.size < 2) continue
-                val size = apart(down).coerceAtLeast(1f)
-                if (down.size != fingers) {
-                    if (fingers == 0) { start(); event.changes.forEach { it.consume() } }
-                    // One finger more or less moves their middle, not home.
-                    fingers = down.size
-                    apart = size / (1f - aside.progress / LEADS)
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.filter { it.pressed }
+                    if (down.isEmpty()) break
+                    if (fingers > 0) event.changes.forEach { it.consume() }
+                    if (down.size < 2) continue
+                    val size = apart(down).coerceAtLeast(1f)
+                    if (down.size != fingers) {
+                        if (fingers == 0) { start(); event.changes.forEach { it.consume() } }
+                        // One finger more or less moves their middle, not home.
+                        fingers = down.size
+                        apart = size / (1f - aside.progress / LEADS)
+                    }
+                    aside.follow((1f - size / apart) * LEADS)
                 }
-                aside.follow((1f - size / apart) * LEADS)
+            } finally {
+                if (fingers > 0) aside.letGo()
             }
-            if (fingers > 0) aside.letGo()
         }
     }
 }

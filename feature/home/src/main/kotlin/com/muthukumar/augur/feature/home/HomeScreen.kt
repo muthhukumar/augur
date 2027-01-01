@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -108,8 +110,9 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
         // Search stands on the wallpaper itself, so home makes room for it.
         val here by animateFloatAsState(if (cover == Cover.Search) 0f else 1f, Tint.motion.page(), label = "here")
         val covered by remember { derivedStateOf { here == 0f } }
+        val shown by remember { derivedStateOf { here == 1f } }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = here }) {
-            CompositionLocalProvider(LocalAside provides aside, LocalArrival provides arrival) { HomePage(vm, actions, hands, drag, aside, layout, tone, visit, moving, covered) }
+            CompositionLocalProvider(LocalAside provides aside, LocalArrival provides arrival) { HomePage(vm, actions, hands, drag, aside, layout, tone, visit, moving, covered, shown) }
         }
         HeldMenu(vm, held.takeIf { it !is Held.App && cover != Cover.Search }, hands, actions, onPutAway = { aside.settle(away = true) }.takeIf { !aside.isAway })
     }
@@ -133,7 +136,7 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions, tone: HomeTone) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, layout: HomeLayout, tone: HomeTone, visit: Int, moving: Boolean, covered: Boolean) {
+private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, drag: DockDrag, aside: Aside, layout: HomeLayout, tone: HomeTone, visit: Int, moving: Boolean, covered: Boolean, shown: Boolean) {
     val ranked by vm.row.collectAsStateWithLifecycle()
     val row = remember(ranked, layout.rowSlots) { ranked?.fitted(layout.rowSlots) }
     val dock by vm.dock.collectAsStateWithLifecycle()
@@ -170,6 +173,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
         if (aside.isAway) actions.wallpaperSpace(statusBar, screen.height) else actions.wallpaperSpace(measured.freeTop, measured.freeBottom)
     }
 
+    val shielded = !shown || !aside.isWhole
     Box(
         Modifier.fillMaxSize()
             .pointerInput(vm) {
@@ -180,7 +184,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             .swipes(onUp = hands::search, onDown = actions::showNotifications)
             .emptyTaps(doubleTap = !tiles.doubleTapOff, onDoubleTap = vm::lock, onHold = { vm.hold(Held.Home(Rect(it, Size.Zero))) })
             .semantics {
-                customActions = listOf(
+                if (!shielded) customActions = listOf(
                     CustomAccessibilityAction("Search") { hands.search(); true },
                     CustomAccessibilityAction("Home menu") { vm.hold(Held.Home(null)); true },
                 )
@@ -193,7 +197,8 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
         val tank = rememberTank(brain, water)
         CompositionLocalProvider(LocalWater provides water) { HomeStack(
             zones = layout.visible, searchOnTop = layout.search == SearchPosition.TOP, top = statusBar + with(density) { 6.dp.roundToPx() },
-            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp), gone = { aside.isGone || covered },
+            moving, measured, Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                .homeHidden(shielded), gone = { aside.isGone || covered },
             tank,
             people = { People(waiters, now, hands) },
             now = { NowStack(things, room = with(density) { measured.free.toDp() }, hands) { measured.lineRests = it } },
@@ -208,6 +213,7 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
                 HomeZone.SEARCH -> SearchBar(if (tiles.stripOff) emptyList() else row?.tiles.orEmpty(), tileStates, hands, alone = layout.search == SearchPosition.TOP)
             }
         } }
+        HomeShield(active = shielded)
         // Who wrote, and who to call: it lights up for them, and TalkBack says who.
         val called = remember(waiters, callers) { buildSet { waiters.forEach { add("${it.name} is waiting") }; callers.forEach { if (it.missedTs != null) add("${it.friend.name} called") else if (it.due) add("${it.friend.name}, about when you usually talk") } } }
         if (!covered) PutAway(aside, called, onOpen = { haptics.confirm(); aside.settle(away = false) }, onHold = { vm.hold(Held.Away(it)) })
@@ -223,6 +229,18 @@ private fun HomePage(vm: HomeViewModel, actions: HomeActions, hands: HomeHands, 
             }
         }
     }
+}
+
+/** Hides home's parts from TalkBack while they are not all there, so a hidden app can't be invoked through its semantics either. */
+internal fun Modifier.homeHidden(active: Boolean): Modifier = if (active) clearAndSetSemantics { } else this
+
+/** Takes every pointer while home is not all there, so nothing hidden or still moving can be opened; what is above it (the bubble) and what is behind it (home's own swipes and holds) still get their gestures. */
+@Composable
+internal fun BoxScope.HomeShield(active: Boolean) {
+    if (!active) return
+    Box(Modifier.matchParentSize().testTag("homeShield").pointerInput(Unit) {
+        awaitPointerEventScope { while (true) awaitPointerEvent() }
+    })
 }
 
 /** The card of the app he holds, on home or in search. */
